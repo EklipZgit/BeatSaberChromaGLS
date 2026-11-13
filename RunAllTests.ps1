@@ -32,6 +32,7 @@ param(
 
     [string]$Test = $null,
 
+    # Compile only: forwards -NoDeploy to BuildAllVersions.ps1 so nothing installs into the game.
     [switch]$NoDeploy
 )
 

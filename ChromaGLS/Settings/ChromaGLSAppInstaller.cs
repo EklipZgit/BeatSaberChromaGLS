@@ -24,6 +24,7 @@ namespace ChromaGLS.Settings
             Container.BindInstance(_config);
             Container.BindInstance(_updateCheck);
             Container.BindInstance(_updateInstaller);
+            Container.BindInterfacesAndSelfTo<FerrofluidReflectionPackService>().AsSingle().NonLazy();
         }
     }
 }
