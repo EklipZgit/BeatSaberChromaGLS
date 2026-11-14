@@ -38,14 +38,14 @@ namespace ChromaGLS.Settings
                 _ => throw new ArgumentOutOfRangeException(nameof(quality)),
             };
 
-        // Procedural floor-light reflections stay live without the optional room pack; None
-        // keeps the Low menu-light atlas rather than disposing it.
         internal static int GetMenuLightResolution(ReflectionQuality quality)
             => quality switch
             {
-                ReflectionQuality.Ultra => 16384,
+                ReflectionQuality.None => 0,
+                ReflectionQuality.Low => 1024,
                 ReflectionQuality.High => 8192,
-                _ => 1024,
+                ReflectionQuality.Ultra => 16384,
+                _ => throw new ArgumentOutOfRangeException(nameof(quality)),
             };
 
         internal static int GetRoomResolution(ReflectionQuality quality)

@@ -9,9 +9,13 @@ namespace ChromaGLS.Settings
         private int _ownColliderInstanceId;
         private int _floorColliderInstanceId;
         private volatile float _inverseInertiaScale = 1f;
+        private float _cubeImpactRotationalResistance = FerrofluidGrabPhysics.DefaultCubeImpactRotationalResistance;
         private bool _contactModifySubscribed;
 #if !PRE_V1_40_8
         private volatile float _contactDeltaTime;
+        private volatile bool _spinImpactActive;
+        private volatile float _contactMaximumKickSpeed;
+        private float _cubeImpactMaximumKickSpeed = FerrofluidGrabPhysics.DefaultCubeImpactMaximumKickSpeed;
         private float _ownMass;
         private float _speculativeContactOffset;
 #endif
@@ -40,14 +44,22 @@ namespace ChromaGLS.Settings
         {
 #if !PRE_V1_40_8
             _contactDeltaTime = deltaTime;
+            _contactMaximumKickSpeed = _cubeImpactMaximumKickSpeed;
 #endif
+            bool eligible = !_grabShape.IsSphere
 #if PRE_V1_40_8
-            _inverseInertiaScale = _grabShape.IsSphere || _attachTransform != null || _spinTestPhase != SpinPhase.Idle
-#else
-            _inverseInertiaScale = _grabShape.IsSphere || _spinTestPhase != SpinPhase.Idle
+                && _attachTransform == null
 #endif
-                ? 1f
-                : FerrofluidGrabPhysics.EvaluateCubeImpactInverseInertiaScale(Quaternion.Inverse(_body.rotation) * _body.angularVelocity);
+                && _spinTestPhase == SpinPhase.Idle;
+            Vector3 localAngularVelocity = Quaternion.Inverse(_body.rotation) * _body.angularVelocity;
+            bool active = eligible
+                && FerrofluidGrabPhysics.EvaluateCubeImpactInverseInertiaScale(localAngularVelocity) < 1f;
+#if !PRE_V1_40_8
+            _spinImpactActive = active;
+#endif
+            _inverseInertiaScale = active
+                ? FerrofluidGrabPhysics.EvaluateConfiguredCubeImpactInverseInertiaScale(localAngularVelocity, _cubeImpactRotationalResistance)
+                : 1f;
         }
 
         private void SubscribeContactModification()
@@ -68,7 +80,7 @@ namespace ChromaGLS.Settings
             _contactModifySubscribed = false;
         }
 
-        // Physics-thread callback: only cached IDs, mass, offset, and the volatile scale/dt may be read here.
+        // Physics-thread callback: only cached IDs, mass, offset, and the volatile spin state may be read here.
         private void OnContactModify(PhysicsScene scene, NativeArray<ModifiableContactPair> contacts)
         {
             float scale = _inverseInertiaScale;
@@ -77,6 +89,8 @@ namespace ChromaGLS.Settings
                 return;
 #endif
 #if !PRE_V1_40_8
+            bool spinActive = _spinImpactActive;
+            float maximumKick = _contactMaximumKickSpeed;
             float deltaTime = _contactDeltaTime;
 #endif
 
@@ -113,9 +127,9 @@ namespace ChromaGLS.Settings
                         continue;
                     }
 
-                    if (scale < 1f)
+                    if (spinActive)
                     {
-                        float cap = FerrofluidGrabPhysics.EvaluateCubeImpactMaxImpulse(_ownMass, closing, pair.GetBounciness(c), acceptedCount);
+                        float cap = FerrofluidGrabPhysics.EvaluateConfiguredCubeImpactMaxImpulse(_ownMass, closing, pair.GetBounciness(c), acceptedCount, maximumKick);
                         pair.SetMaxImpulse(c, Mathf.Min(pair.GetMaxImpulse(c), cap));
                     }
                 }

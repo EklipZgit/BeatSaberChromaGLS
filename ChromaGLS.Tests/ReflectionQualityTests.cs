@@ -83,7 +83,7 @@ public class ReflectionQualityTests
         Assert.That(resolution!.Invoke(null, new[] { quality }), Is.EqualTo(expected));
     }
 
-    [TestCase("None", 1024)]
+    [TestCase("None", 0)]
     [TestCase("Low", 1024)]
     [TestCase("High", 8192)]
     [TestCase("Ultra", 16384)]

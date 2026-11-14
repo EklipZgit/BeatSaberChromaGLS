@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.IO;
 using System.Reflection;
 using BeatSaberMarkupLanguage;
@@ -52,11 +53,43 @@ namespace ChromaGLS.Settings
         }
 
         [UsedImplicitly]
+        [UIValue("ferrofluid-cube-floor-static-friction")]
+        public float CubeFloorStaticFriction
+        {
+            get => _config.FerrofluidCubeFloorStaticFriction;
+            set => Preview(config => config.FerrofluidCubeFloorStaticFriction = value);
+        }
+
+        [UsedImplicitly]
+        [UIValue("ferrofluid-floor-friction")]
+        public float FloorFriction
+        {
+            get => _config.FerrofluidFloorFriction;
+            set => Preview(config => config.FerrofluidFloorFriction = value);
+        }
+
+        [UsedImplicitly]
         [UIValue("ferrofluid-cube-corner-friction")]
         public float CubeCornerFriction
         {
             get => _config.FerrofluidCubeCornerFriction;
             set => Preview(config => config.FerrofluidCubeCornerFriction = value);
+        }
+
+        [UsedImplicitly]
+        [UIValue("ferrofluid-cube-impact-rotational-resistance")]
+        public float CubeImpactRotationalResistance
+        {
+            get => _config.FerrofluidCubeImpactRotationalResistance;
+            set => Preview(config => config.FerrofluidCubeImpactRotationalResistance = value);
+        }
+
+        [UsedImplicitly]
+        [UIValue("ferrofluid-cube-impact-maximum-kick-speed")]
+        public float CubeImpactMaximumKickSpeed
+        {
+            get => _config.FerrofluidCubeImpactMaximumKickSpeed;
+            set => Preview(config => config.FerrofluidCubeImpactMaximumKickSpeed = value);
         }
 
         [UsedImplicitly]
@@ -129,6 +162,14 @@ namespace ChromaGLS.Settings
         {
             get => _config.FerrofluidRoomReflectionStrength;
             set => Preview(config => config.FerrofluidRoomReflectionStrength = value);
+        }
+
+        [UsedImplicitly]
+        [UIValue("ferrofluid-info-button-room-reflection-scale")]
+        public float FerrofluidInfoButtonRoomReflectionScale
+        {
+            get => _config.FerrofluidInfoButtonRoomReflectionScale;
+            set => Preview(config => config.FerrofluidInfoButtonRoomReflectionScale = value);
         }
 
         [UsedImplicitly]
@@ -580,6 +621,14 @@ namespace ChromaGLS.Settings
         }
 
         [UsedImplicitly]
+        [UIValue("ferrofluid-primitive-tip-aspect-correction")]
+        public float FerrofluidPrimitiveTipAspectCorrection
+        {
+            get => _config.FerrofluidPrimitiveTipAspectCorrection;
+            set => Preview(config => config.FerrofluidPrimitiveTipAspectCorrection = value);
+        }
+
+        [UsedImplicitly]
         [UIValue("ferrofluid-primitive-flatten-radius")]
         public float FerrofluidPrimitiveFlattenRadius
         {
@@ -734,6 +783,10 @@ namespace ChromaGLS.Settings
 
             _parserParams?.EmitEvent("hide-ferro");
         }
+
+        [UsedImplicitly]
+        private string FormatCornerGrip(float value)
+            => value.ToString("F4", CultureInfo.InvariantCulture);
 
         private void Preview(Action<Config> update)
         {

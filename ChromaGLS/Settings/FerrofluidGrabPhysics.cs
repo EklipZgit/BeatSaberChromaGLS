@@ -97,24 +97,36 @@ namespace ChromaGLS.Settings
         internal const float DefaultCubeFaceDampingExponent = 2f;
         internal const float DefaultCubeFaceDampingStartAngle = 10f;
         internal const float FloorFriction = 0.15f;
-        internal const float MaximumCubeFloorFriction = 0.5f;
-        internal const float DefaultCubeFloorFriction = 0.25f;
-        internal const float DefaultCubeCornerFriction = 0.0125f;
+        internal const float MaximumCubeFloorFriction = 2f;
+        internal const float DefaultFloorFriction = 0.34f;
+        internal const float DefaultCubeFloorFriction = 0.27f;
+        internal const float DefaultCubeFloorStaticFriction = 0.25f;
+        internal const float DefaultCubeCornerFriction = 0.0141f;
         internal const float DefaultCubeFaceLandingStrength = 0.55f;
 
         // A corner top moving faster than 0.05 m/s slides, so the shared material's normal floor
         // grip applies; only an effectively stationary top keeps the low corner grip.
         internal const float CubeCornerMotionSpeedSquared = 0.05f * 0.05f;
 
-        // 6 m/s bounds the extra kick spin-generated contacts can add to a real bump without
-        // suppressing the translational bounce the incoming speed already justifies.
-        private const float CubeImpactMaximumKickSpeed = 6f;
+        // The extra spin-generated kick is bounded separately from the ordinary translational
+        // bounce the incoming speed already justifies.
+        internal const float DefaultCubeImpactMaximumKickSpeed = 2f;
+
+        // Collision-only angular response divisor; the real inertia tensor and free spin never change.
+        // Older engines only support the diagonal-corner bias, so their default keeps the legacy 2x.
+#if PRE_V1_40_8
+        internal const float DefaultCubeImpactRotationalResistance = 2f;
+#else
+        internal const float DefaultCubeImpactRotationalResistance = 16f;
+#endif
         internal const int EnclosureLayer = 3;
 
         internal const float FloorRestitution = 0.468f;
         internal const float ControllerMaximumAcceleration = 12f;
-        internal const float MaximumAngularSpeed = 20f * 2f * Mathf.PI;
-        internal const float FloorSpinAngularDeceleration = MaximumAngularSpeed / 90f;
+        internal const float MaximumAngularSpeed = 30f * 2f * Mathf.PI;
+
+        // Raising the controller spin cap must not also raise floor braking.
+        internal const float FloorSpinAngularDeceleration = (20f * 2f * Mathf.PI) / 90f;
 
         private const float ControllerStickDeadzone = 0.1f;
         private const int EnclosureProjectionPasses = 4;
@@ -223,6 +235,29 @@ namespace ChromaGLS.Settings
             return -Mathf.Sign(angularSpeed) * Mathf.Min(speed / deltaTime, deceleration);
         }
 
+        // Slerp between two measured rotations picks the shorter arc, which reports the wrong
+        // direction once a spin exceeds a half turn per frame. The measured angular velocities give
+        // the true winding, so follow the mean-velocity rotation and blend the small residual that
+        // keeps both measured endpoints exact.
+        internal static Quaternion InterpolateSpinRotation(
+            Quaternion previous,
+            Quaternion current,
+            Vector3 previousAngularVelocity,
+            Vector3 currentAngularVelocity,
+            float elapsedSeconds,
+            float fraction)
+        {
+            Vector3 meanAngularVelocity = (previousAngularVelocity + currentAngularVelocity) * 0.5f;
+            float angle = meanAngularVelocity.magnitude * elapsedSeconds * Mathf.Rad2Deg;
+            if (angle <= 180f)
+                return Quaternion.Slerp(previous, current, fraction);
+            Vector3 axis = meanAngularVelocity.normalized;
+            Quaternion predictedEnd = Quaternion.AngleAxis(angle, axis) * previous;
+            Quaternion correction = current * Quaternion.Inverse(predictedEnd);
+            return Quaternion.Slerp(Quaternion.identity, correction, fraction)
+                * Quaternion.AngleAxis(angle * fraction, axis) * previous;
+        }
+
         // The alignment derivative keeps this damping curve retreat-only. The final landing
         // step is resolved separately by EvaluateCubeFaceLandingAngularVelocity.
         internal static float EvaluateCubeFaceAngularDamping(
@@ -302,22 +337,15 @@ namespace ChromaGLS.Settings
             if (closingSpeed * deltaTime < theta)
                 return angularVelocity;
 
-            Quaternion destination = Quaternion.AngleAxis(
-                    Vector3.Dot(angularVelocity, normal) * deltaTime * Mathf.Rad2Deg,
-                    Vector3.up)
-                * Quaternion.FromToRotation(normal, Vector3.up)
-                * rotation;
-            Quaternion delta = destination * Quaternion.Inverse(rotation);
-            delta.ToAngleAxis(out float angle, out Vector3 axis);
-            if (angle > 180f)
-                angle -= 360f;
-
-            return Vector3.Lerp(angularVelocity, axis * (angle * Mathf.Deg2Rad / deltaTime), strength);
+            // Brake the existing tipping motion rather than steering toward a different pose error.
+            Vector3 normalSpin = normal * Vector3.Dot(angularVelocity, normal);
+            Vector3 tipping = angularVelocity - normalSpin;
+            float keep = theta / (closingSpeed * deltaTime);
+            return normalSpin + (tipping * Mathf.Lerp(1f, keep, strength));
         }
 
-        // The owned flat-face material multiplies against the floor, so the coefficient is the
-        // effective friction divided by the floor's own value; a ratio above one intentionally
-        // raises cube face grip past the shared Minimum cap without raising floor friction.
+        // Preserve the grip scale from the original 0.15 floor. Native Multiply combining
+        // lets the floor slider continue to scale cube-face grip independently.
         internal static float EvaluateCubeFloorMaterialFriction(float friction)
             => Mathf.Clamp(friction, 0f, MaximumCubeFloorFriction) / FloorFriction;
 
@@ -377,15 +405,18 @@ namespace ChromaGLS.Settings
         // lack the contact velocities and impulse controls the ghost filter and cap need,
         // so they keep the existing 2x diagonal-only bias unchanged.
         internal static float EvaluateCubeImpactInverseInertiaScale(Vector3 localAngularVelocity)
+            => EvaluateConfiguredCubeImpactInverseInertiaScale(localAngularVelocity, DefaultCubeImpactRotationalResistance);
+
+        internal static float EvaluateConfiguredCubeImpactInverseInertiaScale(Vector3 localAngularVelocity, float rotationalResistance)
         {
             if (localAngularVelocity.sqrMagnitude < 4f * Mathf.PI * Mathf.PI)
                 return 1f;
 #if PRE_V1_40_8
             return IsCubeCornerSpin(active: true, localAngularVelocity)
-                ? 0.5f
+                ? 1f / Mathf.Clamp(rotationalResistance, 1f, 16f)
                 : 1f;
 #else
-            return 0.125f;
+            return 1f / Mathf.Clamp(rotationalResistance, 1f, 16f);
 #endif
         }
 
@@ -404,7 +435,11 @@ namespace ChromaGLS.Settings
             => separation > contactOffset + (Mathf.Max(0f, linearClosingSpeed) * deltaTime);
 
         internal static float EvaluateCubeImpactMaxImpulse(float mass, float linearClosingSpeed, float restitution, int contactCount)
-            => mass * (CubeImpactMaximumKickSpeed + ((1f + restitution) * Mathf.Max(0f, linearClosingSpeed))) / contactCount;
+            => EvaluateConfiguredCubeImpactMaxImpulse(mass, linearClosingSpeed, restitution, contactCount, DefaultCubeImpactMaximumKickSpeed);
+
+        // Callers pass the count of accepted contacts, which is always positive before the cap runs.
+        internal static float EvaluateConfiguredCubeImpactMaxImpulse(float mass, float linearClosingSpeed, float restitution, int contactCount, float maximumKickSpeed)
+            => mass * (Mathf.Clamp(maximumKickSpeed, 0f, 10f) + ((1f + restitution) * Mathf.Max(0f, linearClosingSpeed))) / contactCount;
 
         internal static Vector3 EvaluatePivotSwingDampingForce(Vector3 pivotToCenter, Vector3 angularVelocity, float forceScale)
             => -forceScale * Vector3.Cross(angularVelocity, pivotToCenter);

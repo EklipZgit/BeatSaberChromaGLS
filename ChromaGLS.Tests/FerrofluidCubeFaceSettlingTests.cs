@@ -156,13 +156,30 @@ internal sealed class FerrofluidCubeFaceSettlingTests
         Quaternion rotation = Quaternion.Euler(0f, 0f, 3f);
         Vector3 omega = new Vector3(0f, 0f, -4f) + rotation * Vector3.up * 1f;
         Vector3 result = Land(rotation, omega, 0.02f);
-        Quaternion expected = Quaternion.AngleAxis(Vector3.Dot(omega, rotation * Vector3.up) * 0.02f * Mathf.Rad2Deg, Vector3.up)
-            * Quaternion.FromToRotation(rotation * Vector3.up, Vector3.up)
-            * rotation;
-        Quaternion delta = expected * Quaternion.Inverse(rotation);
-        delta.ToAngleAxis(out float angle, out Vector3 axis);
-        Vector3 fullCorrection = axis * (angle * Mathf.Deg2Rad / 0.02f);
-        Assert.That(Vector3.Distance(result, Vector3.Lerp(omega, fullCorrection, 0.5f)), Is.LessThan(0.002f));
+        Vector3 normal = rotation * Vector3.up;
+        Assert.That(Vector3.Dot(result, normal), Is.EqualTo(Vector3.Dot(omega, normal)).Within(0.00001f));
+    }
+
+    [TestCase(1f, 0f)]
+    [TestCase(-1f, 0f)]
+    [TestCase(1f, 37f)]
+    [TestCase(-1f, 37f)]
+    public void LandingBrakeDoesNotSteerTippingTowardsAnOrthogonalPoseError(float sign, float yaw)
+    {
+        Quaternion heading = Quaternion.AngleAxis(yaw, Vector3.up);
+        Quaternion rotation = heading
+            * Quaternion.AngleAxis(0.5f, Vector3.right)
+            * Quaternion.AngleAxis(sign, Vector3.forward);
+        Vector3 normal = rotation * Vector3.up;
+        Vector3 omega = heading * (Vector3.forward * (-2f * sign));
+        Vector3 result = Land(rotation, omega, 0.02f, 1f);
+        Vector3 beforeTip = omega - normal * Vector3.Dot(omega, normal);
+        Vector3 afterTip = result - normal * Vector3.Dot(result, normal);
+        Assert.That(afterTip.magnitude, Is.LessThan(beforeTip.magnitude), "this input must exercise the final-step brake");
+        Assert.That(Vector3.Cross(beforeTip, afterTip).magnitude, Is.LessThan(0.0001f),
+            "braking must not turn a small perpendicular pose error into new tipping momentum");
+        Assert.That(Vector3.Dot(beforeTip, afterTip), Is.GreaterThan(0f), "braking must not reverse the tip");
+        Assert.That(Vector3.Dot(result, normal), Is.EqualTo(Vector3.Dot(omega, normal)).Within(0.00001f));
     }
 
     [Test]

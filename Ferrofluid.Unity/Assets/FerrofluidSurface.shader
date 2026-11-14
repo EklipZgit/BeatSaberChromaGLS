@@ -31,6 +31,9 @@ Shader "ChromaGLS/FerrofluidSurface"
         [HideInInspector] _SpikeMoundCurvature ("Spike Mound Curvature", Float) = 2
         [HideInInspector] _PrimitiveSpikeHeightRadius ("Primitive Spike Height Radius", Float) = 0.31
         [HideInInspector] _PrimitiveSpikeTiltRadius ("Primitive Spike Tilt Radius", Float) = 0.73
+        // Defaults keep manually constructed materials at the pre-aspect behavior.
+        [HideInInspector] _PrimitiveTipAspectCorrection ("Primitive Tip Aspect Correction", Float) = 0
+        [HideInInspector] _PrimitiveTipFootprintFactor ("Primitive Tip Footprint Factor", Float) = 1
         [HideInInspector] _MagnetHeightAmplification ("Magnet Height Amplification", Float) = 1
         [HideInInspector] _RestPositionTex ("Rest Position", 2D) = "white" {}
         [HideInInspector] _DensityPressureTex ("Density Pressure", 2D) = "white" {}
@@ -222,6 +225,8 @@ Shader "ChromaGLS/FerrofluidSurface"
         float _SphereBulgeScale;
         float _PrimitiveSpikeHeightRadius;
         float _PrimitiveSpikeTiltRadius;
+        float _PrimitiveTipAspectCorrection;
+        float _PrimitiveTipFootprintFactor;
         float _MagnetHeightAmplification;
         // Rotate primitive UV folds away from the player-facing sides.
         float2 _PrimitiveYawCosSin;
@@ -482,6 +487,9 @@ Shader "ChromaGLS/FerrofluidSurface"
             float innerWeight;
             float strength;
             float openingStrength;
+            // World-space footprint radius used only by the tip aspect correction; zero on torus
+            // and padding sites so they keep the pure magnet-driven sharpening.
+            float footprintRadius;
         };
 
         void FerrofluidApplyMagnet(inout FerrofluidSiteField field, float3 position, float strength, float openingStrength, float radiusScale)
@@ -526,6 +534,7 @@ Shader "ChromaGLS/FerrofluidSurface"
 
             if (_SurfaceShapeMode < 0.5)
             {
+                field.footprintRadius = 0.0;
                 float2 siteUv = (tex2Dlod(_StateTex, float4(siteParticleUv, 0.0, 0.0)).xy * 0.5) + 0.5;
                 float3 siteEllipseNormal;
                 TorusSurface(siteUv, siteBasePosition, siteEllipseNormal);
@@ -549,7 +558,10 @@ Shader "ChromaGLS/FerrofluidSurface"
             else
             {
                 // The primitive buffer stores surface positions, whose normalized direction also gives the sphere normal.
-                siteBasePosition = tex2Dlod(_SiteSurfaceTex, float4(siteParticleUv, 0.0, 0.0)).xyz;
+                float4 siteSurface = tex2Dlod(_SiteSurfaceTex, float4(siteParticleUv, 0.0, 0.0));
+                siteBasePosition = siteSurface.xyz;
+                // Local spacing scaled by the world length of the local X axis.
+                field.footprintRadius = siteSurface.w * length(mul((float3x3)objectToWorld, float3(1, 0, 0))) / _PrimitiveTipFootprintFactor;
                 float3 siteDirection = normalize(siteBasePosition);
                 siteSurfaceNormal = _SurfaceShapeMode > 1.5
                     ? siteDirection
@@ -709,6 +721,15 @@ Shader "ChromaGLS/FerrofluidSurface"
             float frontFieldResponse;
             magneticHeightScale = FerrofluidMagneticHeightTarget(field, frontFieldResponse);
             apexSharpening = smoothstep(0.25, 0.6, frontFieldResponse);
+            if (_PrimitiveTipAspectCorrection > 0.0 && field.footprintRadius > 0.0)
+            {
+                // Use current extrusion rather than the magnet target. One extra spring fetch per site.
+                float actualHeight = _HeightFactor * _FluidHeightScale
+                    * tex2Dlod(_SpringStateTex, float4(siteParticleUv, 0.0, 0.0)).x
+                    * (1.0 - saturate(_PrimitiveGlobalSpikeFlatten * min(_MagneticFieldStrength, _MagnetHeightStrengthCap)));
+                float aspectWeight = 1.0 - smoothstep(0.5, 1.0, actualHeight / max(2.0 * field.footprintRadius, 0.000001));
+                apexSharpening = max(apexSharpening, _PrimitiveTipAspectCorrection * aspectWeight);
+            }
             spikeDirection = FerrofluidSingleSpikeDirection(field);
             if (_SecondaryMagneticFieldStrength > 0.0)
             {
@@ -858,7 +879,10 @@ Shader "ChromaGLS/FerrofluidSurface"
                     float sharpening;
                     SpikeDeformation(particleUv, direction, instantHeightScale, sharpening);
                     float spring = tex2Dlod(_SpringStateTex, float4(particleUv, 0.0, 0.0)).x;
-                    float selectedHeight = lerp(height.r, height.a, sharpening) * _SpikesEnabled;
+                    float selectedHeight = lerp(height.r, height.a, min(sharpening, 1.0));
+                    if (sharpening > 1.0)
+                        selectedHeight = _HeightFactor * FerrofluidTipHeightWarp(selectedHeight / _HeightFactor, 2.0 * (sharpening - 1.0));
+                    selectedHeight *= _SpikesEnabled;
                     float3 tapOffset = direction * selectedHeight * spring * _FluidHeightScale * (1.0 - globalSpikeFlatten);
                     float tapDensity = height.b;
                     float lutHeightScale = _SurfaceShapeMode > 0.5 ? max(spring - 0.26, 0.0) : spring;
@@ -1233,12 +1257,14 @@ Shader "ChromaGLS/FerrofluidSurface"
             clip(-1.0);
         #endif
             // Dither the fade because framebuffer alpha must stay zero to avoid bloom.
+            #if defined(FERROFLUID_DITHER_FADE)
             [branch]
             if (_FadeAlpha < 0.999)
             {
                 float fadeDither = frac(52.9829189 * frac(input.vertex.x * 0.06711056 + input.vertex.y * 0.00583715));
                 clip(_FadeAlpha - fadeDither);
             }
+            #endif
 
             [branch]
             if (_Exposure <= 0.000001)
@@ -1355,6 +1381,19 @@ Shader "ChromaGLS/FerrofluidSurface"
             return output;
         }
 
+        float4 FerrofluidDepthFragment(FerrofluidSurfaceVaryings input) : SV_Target
+        {
+            UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
+            // Fading and environment capture must not fill discarded pixels with depth.
+            #if defined(FERROFLUID_DITHER_FADE) || defined(FERROFLUID_ENVIRONMENT_CAPTURE)
+            clip(-1.0);
+            #endif
+            return 0.0;
+        }
+
+        #if !defined(FERROFLUID_DITHER_FADE) && !defined(FERROFLUID_ENVIRONMENT_CAPTURE)
+        [earlydepthstencil]
+        #endif
         float4 FerrofluidSurfaceFragment(FerrofluidSurfaceVaryings input, fixed facing : VFACE) : SV_Target
         {
             UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
@@ -1413,22 +1452,21 @@ Shader "ChromaGLS/FerrofluidSurface"
         }
         ENDCG
 
-        // Deformation can reverse local winding, so render both sides to avoid holes.
         Pass
         {
-            Name "FERROFLUID_SURFACE"
+            Name "FERROFLUID_DEPTH_PREPASS"
+            Tags { "LightMode"="Always" }
             Cull Off
             ZWrite On
             ZTest LEqual
-
+            ColorMask 0
             CGPROGRAM
             #pragma vertex FerrofluidSurfaceVertex
-            #pragma fragment FerrofluidSurfaceFragment
+            #pragma fragment FerrofluidDepthFragment
             #pragma multi_compile_instancing
             #pragma multi_compile_local _ FERROFLUID_CACHED_DEFORMATION
             #pragma multi_compile_local _ FERROFLUID_CACHED_NORMALS
-            #pragma multi_compile _ FERROFLUID_ROOM_REFLECTIONS FERROFLUID_NO_REFLECTIONS
-            #pragma multi_compile _ FERROFLUID_SPLIT_MENU_LIGHT_REFLECTIONS
+            #pragma multi_compile_local _ FERROFLUID_DITHER_FADE
             #pragma multi_compile _ FERROFLUID_ENVIRONMENT_CAPTURE
             ENDCG
         }
@@ -1504,6 +1542,7 @@ Shader "ChromaGLS/FerrofluidSurface"
             CGPROGRAM
             #pragma vertex FerrofluidShadingValidationVertex
             #pragma fragment FerrofluidShadingValidationFragment
+            #pragma multi_compile_local _ FERROFLUID_DITHER_FADE
             #pragma multi_compile _ FERROFLUID_ROOM_REFLECTIONS FERROFLUID_NO_REFLECTIONS
             #pragma multi_compile _ FERROFLUID_SPLIT_MENU_LIGHT_REFLECTIONS
             #pragma multi_compile _ FERROFLUID_ENVIRONMENT_CAPTURE
@@ -1544,6 +1583,28 @@ Shader "ChromaGLS/FerrofluidSurface"
             #pragma vertex FerrofluidNormalCacheVertex
             #pragma fragment FerrofluidNormalCacheFragment
             #pragma multi_compile_local _ FERROFLUID_CACHED_DEFORMATION
+            ENDCG
+        }
+
+        // Keep the simulation blit slots unchanged by appending beauty after the utility passes.
+        // Deformation can reverse local winding, so render both sides to avoid holes.
+        Pass
+        {
+            Name "FERROFLUID_SURFACE"
+            Cull Off
+            ZWrite On
+            ZTest LEqual
+
+            CGPROGRAM
+            #pragma vertex FerrofluidSurfaceVertex
+            #pragma fragment FerrofluidSurfaceFragment
+            #pragma multi_compile_instancing
+            #pragma multi_compile_local _ FERROFLUID_CACHED_DEFORMATION
+            #pragma multi_compile_local _ FERROFLUID_CACHED_NORMALS
+            #pragma multi_compile_local _ FERROFLUID_DITHER_FADE
+            #pragma multi_compile _ FERROFLUID_ROOM_REFLECTIONS FERROFLUID_NO_REFLECTIONS
+            #pragma multi_compile _ FERROFLUID_SPLIT_MENU_LIGHT_REFLECTIONS
+            #pragma multi_compile _ FERROFLUID_ENVIRONMENT_CAPTURE
             ENDCG
         }
     }

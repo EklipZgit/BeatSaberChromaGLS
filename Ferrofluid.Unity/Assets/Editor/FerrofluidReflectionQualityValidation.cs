@@ -116,6 +116,7 @@ namespace ChromaGLS.FerrofluidBundle
                 Action<RenderTexture, RenderTexture> post = (source, destination) =>
                 {
                     calls++;
+                    Check(expectedResolution != 0, "None must not invoke reflection postprocessing.");
                     Check(source.width == expectedResolution && source.height == expectedResolution, "The HDR staging image must use the selected resolution.");
                     Check(destination.width == expectedResolution && destination.height == expectedResolution, "The postprocessed target must match the selected resolution.");
                     Check(source.format == RenderTextureFormat.ARGBHalf && destination.format == RenderTextureFormat.RGB111110Float, "Quality must preserve the native HDR payload and packed cache format.");
@@ -145,6 +146,7 @@ namespace ChromaGLS.FerrofluidBundle
                 Change("High");
                 Synchronize();
                 Check(ReferenceEquals(high, Current()) && calls == 2, "Selecting the same tier must not allocate or rebake.");
+                expectedResolution = 0;
                 Change("None");
                 Synchronize();
                 Check(Current() == null && Shader.GetGlobalFloat("_FerrofluidMenuLightCount") == 0f, "None must clear storage and count.");
@@ -154,6 +156,8 @@ namespace ChromaGLS.FerrofluidBundle
                 Change("Low");
                 Synchronize();
                 Check(Current() != null && Current().width == 1024 && calls == 3, "Re-enabling Low must rebuild the saved source exactly once.");
+                Same(planes, Shader.GetGlobalMatrixArray("_FerrofluidMenuLightWorldToLocal"));
+                Check(bounds[0] == Shader.GetGlobalVectorArray("_FerrofluidMenuLightBounds")[0], "Re-enabling reflections must preserve the saved footprint.");
                 Check(cameras == 0, "Tier changes must never render scene cameras.");
 
                 void Change(string quality) => qualityMethod.Invoke(cache, new[] { Enum.Parse(qualityType, quality) });

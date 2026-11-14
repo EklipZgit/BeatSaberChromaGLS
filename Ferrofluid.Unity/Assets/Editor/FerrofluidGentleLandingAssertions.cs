@@ -43,6 +43,8 @@ namespace ChromaGLS.FerrofluidBundle
             public int rockingEpisodes;
             public float lateMaximumAngle;
             public float lateMaximumAngularSpeed;
+            public float maximumOutOfPlaneAngle;
+            public float maximumOutOfPlaneAngularSpeed;
         }
 
         internal static IEnumerable<Case> Cases(float deltaTime)
@@ -69,8 +71,14 @@ namespace ChromaGLS.FerrofluidBundle
             bool armed = false;
             bool outsideEpisode = false;
             int lateSamples = 0;
+            Vector3 tippingAxis = Vector3.Cross(test.Rotation * test.Face, Vector3.up).normalized;
             foreach (FerrofluidTopPhysicsAssertions.Sample sample in samples)
             {
+                Vector3 faceNormal = sample.Rotation * test.Face;
+                float outOfPlaneAngle = Mathf.Asin(Mathf.Clamp(Mathf.Abs(Vector3.Dot(faceNormal, tippingAxis)), 0f, 1f)) * Mathf.Rad2Deg;
+                result.maximumOutOfPlaneAngle = Mathf.Max(result.maximumOutOfPlaneAngle, outOfPlaneAngle);
+                Vector3 transverseSpin = sample.AngularVelocity - tippingAxis * Vector3.Dot(sample.AngularVelocity, tippingAxis);
+                result.maximumOutOfPlaneAngularSpeed = Mathf.Max(result.maximumOutOfPlaneAngularSpeed, transverseSpin.magnitude);
                 float angle = Vector3.Angle(sample.Rotation * test.Face, Vector3.up);
                 if (result.arrivalTime < 0f && angle <= 1f)
                     result.arrivalTime = sample.Time;
@@ -99,6 +107,8 @@ namespace ChromaGLS.FerrofluidBundle
             if (outsideEpisode)
                 result.rockingEpisodes++;
             List<string> failures = new();
+            if (result.maximumOutOfPlaneAngle > 0.25f)
+                failures.Add($"A planar tip developed {result.maximumOutOfPlaneAngle:F3} degrees of perpendicular rocking (limit 0.25).");
             if (result.arrivalTime <= 0f || result.arrivalTime > 2f)
                 failures.Add($"The cube must reach its face within two seconds (arrival={result.arrivalTime:F3}).");
             if (result.maximumAngleAfterArrival > 1.5f)

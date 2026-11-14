@@ -18,6 +18,7 @@ namespace ChromaGLS.Settings
             destination.FerrofluidBaseGreen = source.FerrofluidBaseGreen;
             destination.FerrofluidBaseBlue = source.FerrofluidBaseBlue;
             destination.FerrofluidRoomReflectionStrength = source.FerrofluidRoomReflectionStrength;
+            destination.FerrofluidInfoButtonRoomReflectionScale = source.FerrofluidInfoButtonRoomReflectionScale;
             destination.FerrofluidFeetReflectionStrength = source.FerrofluidFeetReflectionStrength;
             destination.FerrofluidParabolaReflectionStrength = source.FerrofluidParabolaReflectionStrength;
             destination.FerrofluidParabolaReflectionSaturation = source.FerrofluidParabolaReflectionSaturation;
@@ -63,6 +64,7 @@ namespace ChromaGLS.Settings
             destination.FerrofluidPrimitiveSpikeSize = source.FerrofluidPrimitiveSpikeSize;
             destination.FerrofluidPrimitiveTipRoundness = source.FerrofluidPrimitiveTipRoundness;
             destination.FerrofluidPrimitiveTipCapRounding = source.FerrofluidPrimitiveTipCapRounding;
+            destination.FerrofluidPrimitiveTipAspectCorrection = source.FerrofluidPrimitiveTipAspectCorrection;
             destination.FerrofluidPrimitiveFlattenRadius = source.FerrofluidPrimitiveFlattenRadius;
             destination.FerrofluidPrimitiveFlattenExponent = source.FerrofluidPrimitiveFlattenExponent;
             destination.FerrofluidPrimitiveGlobalFlatten = source.FerrofluidPrimitiveGlobalFlatten;
@@ -72,7 +74,11 @@ namespace ChromaGLS.Settings
             destination.FerrofluidCubeRoundness = source.FerrofluidCubeRoundness;
             destination.FerrofluidFloorAssistanceEnabled = source.FerrofluidFloorAssistanceEnabled;
             destination.FerrofluidCubeFloorFriction = source.FerrofluidCubeFloorFriction;
+            destination.FerrofluidCubeFloorStaticFriction = source.FerrofluidCubeFloorStaticFriction;
+            destination.FerrofluidFloorFriction = source.FerrofluidFloorFriction;
             destination.FerrofluidCubeCornerFriction = source.FerrofluidCubeCornerFriction;
+            destination.FerrofluidCubeImpactRotationalResistance = source.FerrofluidCubeImpactRotationalResistance;
+            destination.FerrofluidCubeImpactMaximumKickSpeed = source.FerrofluidCubeImpactMaximumKickSpeed;
             destination.FerrofluidCubeFaceLandingStrength = source.FerrofluidCubeFaceLandingStrength;
             destination.FerrofluidCubeFaceDampingStrength = source.FerrofluidCubeFaceDampingStrength;
             destination.FerrofluidCubeFaceDampingExponent = source.FerrofluidCubeFaceDampingExponent;

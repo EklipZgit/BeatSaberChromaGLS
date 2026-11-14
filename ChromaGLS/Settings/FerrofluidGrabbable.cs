@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 #if PRE_V1_42_1
 using FerroMaterial = UnityEngine.PhysicMaterial;
@@ -60,6 +61,7 @@ namespace ChromaGLS.Settings
         private bool _suspendInterpolation;
         private float _configuredRoundness = -1f;
         private float _incomingYVelocity;
+        private float _incomingFloorContactYVelocity;
         private float _faceDampingStrength = FerrofluidGrabPhysics.DefaultCubeFaceDampingStrength;
         private float _faceDampingExponent = FerrofluidGrabPhysics.DefaultCubeFaceDampingExponent;
         private float _faceDampingStartAngle = FerrofluidGrabPhysics.DefaultCubeFaceDampingStartAngle;
@@ -76,10 +78,8 @@ namespace ChromaGLS.Settings
         private FerrofluidPhysicsWorld? _world;
         private bool _worldRegistered;
         private float _physicsDeltaTime;
-        private Vector3 _previousPhysicsPosition;
-        private Quaternion _previousPhysicsRotation = Quaternion.identity;
-        private Vector3 _currentPhysicsPosition;
-        private Quaternion _currentPhysicsRotation = Quaternion.identity;
+        private readonly List<PhysicsRenderPose> _physicsPoseHistory = new(16);
+        private bool _physicsPoseStepSnapped;
 
         private enum SpinPhase : byte
         {
@@ -117,27 +117,55 @@ namespace ChromaGLS.Settings
 
         internal void CapturePreviousPhysicsPose()
         {
-            _previousPhysicsPosition = _currentPhysicsPosition;
-            _previousPhysicsRotation = _currentPhysicsRotation;
+            PhysicsRenderPose previous = _physicsPoseHistory[_physicsPoseHistory.Count - 1];
+            _physicsPoseHistory.Clear();
+            _physicsPoseHistory.Add(previous);
+            _physicsPoseStepSnapped = false;
         }
 
         internal void CaptureCurrentPhysicsPose()
         {
-            _currentPhysicsPosition = _body.position;
-            _currentPhysicsRotation = _body.rotation;
+            PhysicsRenderPose current = new(_body);
             if (_suspendInterpolation)
             {
                 // A floor snap teleports the body, so the renderer must jump and not glide.
                 _suspendInterpolation = false;
-                _previousPhysicsPosition = _currentPhysicsPosition;
-                _previousPhysicsRotation = _currentPhysicsRotation;
+                _physicsPoseStepSnapped = true;
             }
+
+            _physicsPoseHistory.Add(current);
         }
 
         internal void RenderPhysicsPose(float alpha)
-            => transform.SetPositionAndRotation(
-                Vector3.LerpUnclamped(_previousPhysicsPosition, _currentPhysicsPosition, alpha),
-                Quaternion.SlerpUnclamped(_previousPhysicsRotation, _currentPhysicsRotation, alpha));
+        {
+            if (_physicsPoseStepSnapped)
+            {
+                // Jump straight to the post-snap pose: blending measured spins through a teleport
+                // would let the angular-velocity predictor wind a full turn that never happened.
+                PhysicsRenderPose latest = _physicsPoseHistory[_physicsPoseHistory.Count - 1];
+                transform.SetPositionAndRotation(latest.Position, latest.Rotation);
+                return;
+            }
+
+            // Adjacent substep poses follow curved contact motion, and the captured angular
+            // velocities keep the rotation direction correct when a single substep covers more
+            // than a half turn, as a sphere at full spin does.
+            float sample = alpha * (_physicsPoseHistory.Count - 1);
+            int index = (int)sample;
+            int next = Mathf.Min(index + 1, _physicsPoseHistory.Count - 1);
+            float fraction = sample - index;
+            PhysicsRenderPose from = _physicsPoseHistory[index];
+            PhysicsRenderPose to = _physicsPoseHistory[next];
+            transform.SetPositionAndRotation(
+                Vector3.LerpUnclamped(from.Position, to.Position, fraction),
+                FerrofluidGrabPhysics.InterpolateSpinRotation(
+                    from.Rotation,
+                    to.Rotation,
+                    from.AngularVelocity,
+                    to.AngularVelocity,
+                    _physicsDeltaTime,
+                    fraction));
+        }
 
         private void RegisterPhysicsWorld()
         {
@@ -265,7 +293,7 @@ namespace ChromaGLS.Settings
                 _floorContactMaterial = new FerroMaterial("ferrofluid cube floor")
                 {
                     dynamicFriction = FerrofluidGrabPhysics.EvaluateCubeFloorMaterialFriction(FerrofluidGrabPhysics.DefaultCubeFloorFriction),
-                    staticFriction = FerrofluidGrabPhysics.EvaluateCubeFloorMaterialFriction(FerrofluidGrabPhysics.DefaultCubeFloorFriction),
+                    staticFriction = FerrofluidGrabPhysics.EvaluateCubeFloorMaterialFriction(FerrofluidGrabPhysics.DefaultCubeFloorStaticFriction),
                     frictionCombine = FerroMaterialCombine.Multiply,
                     bounciness = material.bounciness,
                     bounceCombine = material.bounceCombine,
@@ -309,10 +337,8 @@ namespace ChromaGLS.Settings
             _spinRadius = FerrofluidGrabPhysics.EvaluateSpinRadius(_grabShape);
             _colliderObject = colliderObject;
             _physicsDeltaTime = Time.fixedDeltaTime;
-            _currentPhysicsPosition = _body.position;
-            _currentPhysicsRotation = _body.rotation;
-            _previousPhysicsPosition = _currentPhysicsPosition;
-            _previousPhysicsRotation = _currentPhysicsRotation;
+            _physicsPoseHistory.Clear();
+            _physicsPoseHistory.Add(new PhysicsRenderPose(_body));
 #if !V1_29_1
             InitializeContactModification();
 #endif
@@ -342,10 +368,15 @@ namespace ChromaGLS.Settings
             _faceDampingExponent = Mathf.Clamp(config.FerrofluidCubeFaceDampingExponent, 0f, 6f);
             _faceDampingStartAngle = Mathf.Clamp(config.FerrofluidCubeFaceDampingStartAngle, 0f, 30f);
 
-            // The owned materials are retuned in place; the shared contact materials never are.
-            float floorFriction = FerrofluidGrabPhysics.EvaluateCubeFloorMaterialFriction(config.FerrofluidCubeFloorFriction);
-            _floorContactMaterial!.dynamicFriction = floorFriction;
-            _floorContactMaterial.staticFriction = floorFriction;
+            // Cube-specific grip changes retune the owned materials without altering other bodies.
+            _floorContactMaterial!.dynamicFriction = FerrofluidGrabPhysics.EvaluateCubeFloorMaterialFriction(config.FerrofluidCubeFloorFriction);
+            _floorContactMaterial.staticFriction = FerrofluidGrabPhysics.EvaluateCubeFloorMaterialFriction(config.FerrofluidCubeFloorStaticFriction);
+#if !V1_29_1
+            _cubeImpactRotationalResistance = config.FerrofluidCubeImpactRotationalResistance;
+#if !PRE_V1_40_8
+            _cubeImpactMaximumKickSpeed = config.FerrofluidCubeImpactMaximumKickSpeed;
+#endif
+#endif
             float cornerFriction = Mathf.Clamp(config.FerrofluidCubeCornerFriction, 0f, 0.05f);
             _cornerMaterial!.dynamicFriction = cornerFriction;
             _cornerMaterial.staticFriction = cornerFriction;
@@ -421,17 +452,23 @@ namespace ChromaGLS.Settings
             if (cornerTop || held)
             {
                 Quaternion inverse = Quaternion.Inverse(_body.rotation);
-                float gap = _body.position.y - _enclosure.FloorY
-                    - FerrofluidGrabPhysics.EvaluateSupportExtent(
-                        _grabShape,
-                        _body.rotation,
-                        Vector3.down);
+                float extent = FerrofluidGrabPhysics.EvaluateSupportExtentWithPoint(
+                    _grabShape,
+                    _body.rotation,
+                    Vector3.down,
+                    out Vector3 localSupportPoint);
+                float gap = _body.position.y - _enclosure.FloorY - extent;
+
+                // A grounded edge can sit nearly still while the center still moves fast, so the
+                // quiet-landing gates read the support point's own incoming normal speed.
+                _incomingFloorContactYVelocity = bodyVelocity.y
+                    + Vector3.Cross(_body.angularVelocity, _body.rotation * Vector3.Scale(localSupportPoint, _grabShape.HalfExtents * 2f)).y;
                 if (cornerTop
                     && _floorAssistanceEnabled
                     && gap <= 0.002f
                     && _forceStick.sqrMagnitude == 0f
                     && _spinStick.sqrMagnitude == 0f
-                    && Mathf.Abs(_incomingYVelocity) <= 0.75f
+                    && Mathf.Abs(_incomingFloorContactYVelocity) <= 0.75f
                     && bodyVelocity.sqrMagnitude <= CubeFaceSettlingMaximumSpeed * CubeFaceSettlingMaximumSpeed)
                 {
                     Vector3 candidate = FerrofluidGrabPhysics.EvaluateCubeFaceLandingAngularVelocity(
@@ -551,7 +588,7 @@ namespace ChromaGLS.Settings
                 || gap > 0.002f
                 || _forceStick.sqrMagnitude > 0f
                 || _spinStick.sqrMagnitude > 0f
-                || Mathf.Abs(_incomingYVelocity) > 0.75f
+                || Mathf.Abs(_incomingFloorContactYVelocity) > 0.75f
                 || BodyVelocity.sqrMagnitude > CubeFaceSettlingMaximumSpeed * CubeFaceSettlingMaximumSpeed)
             {
                 return;
@@ -933,6 +970,9 @@ namespace ChromaGLS.Settings
                     _playerRight,
                     _spinStick,
                     _spinRadius);
+                if (_attachTransform != null)
+                    angularAcceleration *= 2f;
+
                 _body.AddTorque(
                     FerrofluidGrabPhysics.EvaluateInertiaTorque(
                         angularAcceleration,
@@ -1085,6 +1125,22 @@ namespace ChromaGLS.Settings
                 Destroy(_floorContactMaterial);
             if (_cubeContactMesh != null)
                 Destroy(_cubeContactMesh);
+        }
+
+        // One captured substep endpoint for render interpolation; the angular velocity goes with
+        // the pose so the rotation helper can resolve spins over a half turn per substep.
+        private readonly struct PhysicsRenderPose
+        {
+            internal readonly Vector3 Position;
+            internal readonly Quaternion Rotation;
+            internal readonly Vector3 AngularVelocity;
+
+            internal PhysicsRenderPose(Rigidbody body)
+            {
+                Position = body.position;
+                Rotation = body.rotation;
+                AngularVelocity = body.angularVelocity;
+            }
         }
 
         // Collision messages fire on the rigidbody's GameObject, which lives in the owned physics

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -105,9 +106,35 @@ internal sealed class FerrofluidTweakModalTests
     public void CubeFloorPhysicsControlsPreviewLiveAndCancel()
     {
         XElement root = LoadBsml("ChromaGLS.Settings.ferrofluid-settings.bsml");
+        XElement? gripGroup = root.Descendants("vertical")
+            .FirstOrDefault(section => (string?)section.Elements().FirstOrDefault()?.Attribute("text") == "Contact grip");
+        Assert.That(gripGroup, Is.Not.Null, "The Contact grip group must lead the modal.");
+        Assert.That(
+            gripGroup!.Elements("slider-setting").Select(element => (string?)element.Attribute("value")).ToArray(),
+            Is.EqualTo(new[]
+            {
+                "ferrofluid-cube-floor-friction",
+                "ferrofluid-cube-floor-static-friction",
+                "ferrofluid-floor-friction",
+                "ferrofluid-cube-corner-friction",
+            }),
+            "the contact grip group must hold the slide, static, floor, and corner grip sliders");
+
+        XElement? spinGroup = root.Descendants("vertical")
+            .FirstOrDefault(section => (string?)section.Elements().FirstOrDefault()?.Attribute("text") == "Spin impacts");
+        Assert.That(spinGroup, Is.Not.Null, "The Spin impacts group must sit between grip and floor physics.");
+        Assert.That(
+            spinGroup!.Elements("slider-setting").Select(element => (string?)element.Attribute("value")).ToArray(),
+            Is.EqualTo(new[]
+            {
+                "ferrofluid-cube-impact-rotational-resistance",
+                "ferrofluid-cube-impact-maximum-kick-speed",
+            }),
+            "the spin impacts group must hold the resistance and kick sliders");
+
         XElement? floorGroup = root.Descendants("vertical")
             .FirstOrDefault(section => (string?)section.Elements().FirstOrDefault()?.Attribute("text") == "Cube floor physics");
-        Assert.That(floorGroup, Is.Not.Null, "The Cube floor physics group must lead the modal.");
+        Assert.That(floorGroup, Is.Not.Null, "The Cube floor physics group must stay below the grip controls.");
         Assert.That(
             (string?)floorGroup!.Elements("bool-setting").First().Attribute("value"),
             Is.EqualTo("ferrofluid-floor-assistance-enabled"),
@@ -116,28 +143,30 @@ internal sealed class FerrofluidTweakModalTests
             floorGroup!.Elements("slider-setting").Select(element => (string?)element.Attribute("value")).ToArray(),
             Is.EqualTo(new[]
             {
-                "ferrofluid-cube-floor-friction",
-                "ferrofluid-cube-corner-friction",
                 "ferrofluid-cube-face-landing-strength",
                 "ferrofluid-cube-face-damping-strength",
                 "ferrofluid-cube-face-damping-exponent",
                 "ferrofluid-cube-face-damping-start-angle",
             }),
-            "the floor physics group must hold the grip and landing sliders ahead of the damping controls");
-        foreach ((string binding, float maximum, float increment) in new[]
+            "the floor physics group must hold the landing and damping sliders after the grip controls");
+        foreach ((string binding, float minimum, float maximum, float increment) in new[]
         {
-            ("ferrofluid-cube-floor-friction", 0.5f, 0.005f),
-            ("ferrofluid-cube-corner-friction", 0.05f, 0.001f),
-            ("ferrofluid-cube-face-landing-strength", 1f, 0.05f),
-            ("ferrofluid-cube-face-damping-strength", 10f, 0.05f),
-            ("ferrofluid-cube-face-damping-exponent", 6f, 0.05f),
-            ("ferrofluid-cube-face-damping-start-angle", 30f, 0.5f),
+            ("ferrofluid-cube-floor-friction", 0f, 2f, 0.01f),
+            ("ferrofluid-cube-floor-static-friction", 0f, 2f, 0.01f),
+            ("ferrofluid-floor-friction", 0f, 1f, 0.01f),
+            ("ferrofluid-cube-corner-friction", 0f, 0.05f, 0.0001f),
+            ("ferrofluid-cube-impact-rotational-resistance", 1f, 16f, 0.25f),
+            ("ferrofluid-cube-impact-maximum-kick-speed", 0f, 10f, 0.1f),
+            ("ferrofluid-cube-face-landing-strength", 0f, 1f, 0.05f),
+            ("ferrofluid-cube-face-damping-strength", 0f, 10f, 0.05f),
+            ("ferrofluid-cube-face-damping-exponent", 0f, 6f, 0.05f),
+            ("ferrofluid-cube-face-damping-start-angle", 0f, 30f, 0.5f),
         })
         {
             XElement? slider = root.Descendants("slider-setting")
                 .SingleOrDefault(element => (string?)element.Attribute("value") == binding);
             Assert.That(slider, Is.Not.Null, $"ferrofluid-settings.bsml is missing the {binding} slider");
-            Assert.That((float)slider!.Attribute("min")!, Is.EqualTo(0f));
+            Assert.That((float)slider!.Attribute("min")!, Is.EqualTo(minimum));
             Assert.That((float)slider.Attribute("max")!, Is.EqualTo(maximum));
             Assert.That((float)slider.Attribute("increment")!, Is.EqualTo(increment));
         }
@@ -162,7 +191,11 @@ internal sealed class FerrofluidTweakModalTests
         foreach ((string property, float value) in new (string, float)[]
         {
             ("CubeFloorFriction", 0.14f),
+            ("CubeFloorStaticFriction", 0.31f),
+            ("FloorFriction", 0.42f),
             ("CubeCornerFriction", 0.04f),
+            ("CubeImpactRotationalResistance", 4f),
+            ("CubeImpactMaximumKickSpeed", 3f),
             ("CubeFaceLandingStrength", 0.7f),
             ("CubeFaceDampingStrength", 3f),
             ("CubeFaceDampingExponent", 3f),
@@ -174,10 +207,14 @@ internal sealed class FerrofluidTweakModalTests
             setter!.SetValue(ui, value);
         }
 
-        Assert.That(applies, Is.EqualTo(7), "each control writes through the preview callback");
+        Assert.That(applies, Is.EqualTo(11), "each control writes through the preview callback");
         Assert.That((bool)configType.GetProperty("FerrofluidFloorAssistanceEnabled")!.GetValue(live)!, Is.False);
         Assert.That((float)configType.GetProperty("FerrofluidCubeFloorFriction")!.GetValue(live)!, Is.EqualTo(0.14f));
+        Assert.That((float)configType.GetProperty("FerrofluidCubeFloorStaticFriction")!.GetValue(live)!, Is.EqualTo(0.31f));
+        Assert.That((float)configType.GetProperty("FerrofluidFloorFriction")!.GetValue(live)!, Is.EqualTo(0.42f));
         Assert.That((float)configType.GetProperty("FerrofluidCubeCornerFriction")!.GetValue(live)!, Is.EqualTo(0.04f));
+        Assert.That((float)configType.GetProperty("FerrofluidCubeImpactRotationalResistance")!.GetValue(live)!, Is.EqualTo(4f));
+        Assert.That((float)configType.GetProperty("FerrofluidCubeImpactMaximumKickSpeed")!.GetValue(live)!, Is.EqualTo(3f));
         Assert.That((float)configType.GetProperty("FerrofluidCubeFaceLandingStrength")!.GetValue(live)!, Is.EqualTo(0.7f));
         Assert.That((float)configType.GetProperty("FerrofluidCubeFaceDampingStrength")!.GetValue(live)!, Is.EqualTo(3f));
         Assert.That((float)configType.GetProperty("FerrofluidCubeFaceDampingExponent")!.GetValue(live)!, Is.EqualTo(3f));
@@ -185,18 +222,26 @@ internal sealed class FerrofluidTweakModalTests
 
         cancel.Invoke(session, null);
         Assert.That((bool)configType.GetProperty("FerrofluidFloorAssistanceEnabled")!.GetValue(live)!, Is.True);
-        Assert.That((float)configType.GetProperty("FerrofluidCubeFloorFriction")!.GetValue(live)!, Is.EqualTo(0.25f));
-        Assert.That((float)configType.GetProperty("FerrofluidCubeCornerFriction")!.GetValue(live)!, Is.EqualTo(0.0125f));
+        Assert.That((float)configType.GetProperty("FerrofluidCubeFloorFriction")!.GetValue(live)!, Is.EqualTo(0.27f));
+        Assert.That((float)configType.GetProperty("FerrofluidCubeFloorStaticFriction")!.GetValue(live)!, Is.EqualTo(0.25f));
+        Assert.That((float)configType.GetProperty("FerrofluidFloorFriction")!.GetValue(live)!, Is.EqualTo(0.34f));
+        Assert.That((float)configType.GetProperty("FerrofluidCubeCornerFriction")!.GetValue(live)!, Is.EqualTo(0.0141f));
+        Assert.That((float)configType.GetProperty("FerrofluidCubeImpactRotationalResistance")!.GetValue(live)!, Is.EqualTo(16f));
+        Assert.That((float)configType.GetProperty("FerrofluidCubeImpactMaximumKickSpeed")!.GetValue(live)!, Is.EqualTo(2f));
         Assert.That((float)configType.GetProperty("FerrofluidCubeFaceLandingStrength")!.GetValue(live)!, Is.EqualTo(0.55f));
         Assert.That((float)configType.GetProperty("FerrofluidCubeFaceDampingStrength")!.GetValue(live)!, Is.EqualTo(1.2f), "cancel restores defaults");
         Assert.That((float)configType.GetProperty("FerrofluidCubeFaceDampingExponent")!.GetValue(live)!, Is.EqualTo(2f));
         Assert.That((float)configType.GetProperty("FerrofluidCubeFaceDampingStartAngle")!.GetValue(live)!, Is.EqualTo(10f));
-        Assert.That(applies, Is.EqualTo(8), "cancel must reapply the opening values");
+        Assert.That(applies, Is.EqualTo(12), "cancel must reapply the opening values");
 
         open.Invoke(session, null);
         uiType.GetProperty("FloorAssistanceEnabled")!.SetValue(ui, false);
         uiType.GetProperty("CubeFloorFriction")!.SetValue(ui, 0.14f);
+        uiType.GetProperty("CubeFloorStaticFriction")!.SetValue(ui, 0.31f);
+        uiType.GetProperty("FloorFriction")!.SetValue(ui, 0.42f);
         uiType.GetProperty("CubeCornerFriction")!.SetValue(ui, 0.04f);
+        uiType.GetProperty("CubeImpactRotationalResistance")!.SetValue(ui, 4f);
+        uiType.GetProperty("CubeImpactMaximumKickSpeed")!.SetValue(ui, 3f);
         uiType.GetProperty("CubeFaceLandingStrength")!.SetValue(ui, 0.7f);
         uiType.GetProperty("CubeFaceDampingStrength")!.SetValue(ui, 3f);
         uiType.GetProperty("CubeFaceDampingExponent")!.SetValue(ui, 3f);
@@ -205,27 +250,35 @@ internal sealed class FerrofluidTweakModalTests
         cancel.Invoke(session, null);
         Assert.That((bool)configType.GetProperty("FerrofluidFloorAssistanceEnabled")!.GetValue(live)!, Is.False);
         Assert.That((float)configType.GetProperty("FerrofluidCubeFloorFriction")!.GetValue(live)!, Is.EqualTo(0.14f));
+        Assert.That((float)configType.GetProperty("FerrofluidCubeFloorStaticFriction")!.GetValue(live)!, Is.EqualTo(0.31f));
+        Assert.That((float)configType.GetProperty("FerrofluidFloorFriction")!.GetValue(live)!, Is.EqualTo(0.42f));
         Assert.That((float)configType.GetProperty("FerrofluidCubeCornerFriction")!.GetValue(live)!, Is.EqualTo(0.04f));
+        Assert.That((float)configType.GetProperty("FerrofluidCubeImpactRotationalResistance")!.GetValue(live)!, Is.EqualTo(4f));
+        Assert.That((float)configType.GetProperty("FerrofluidCubeImpactMaximumKickSpeed")!.GetValue(live)!, Is.EqualTo(3f));
         Assert.That((float)configType.GetProperty("FerrofluidCubeFaceLandingStrength")!.GetValue(live)!, Is.EqualTo(0.7f));
         Assert.That((float)configType.GetProperty("FerrofluidCubeFaceDampingStrength")!.GetValue(live)!, Is.EqualTo(3f));
         Assert.That((float)configType.GetProperty("FerrofluidCubeFaceDampingExponent")!.GetValue(live)!, Is.EqualTo(3f));
         Assert.That((float)configType.GetProperty("FerrofluidCubeFaceDampingStartAngle")!.GetValue(live)!, Is.EqualTo(12f));
-        Assert.That(applies, Is.EqualTo(15), "saving or canceling a closed session must not reapply");
+        Assert.That(applies, Is.EqualTo(23), "saving or canceling a closed session must not reapply");
 
         open.Invoke(session, null);
         Invoke(session, "Reset");
         Assert.That((bool)configType.GetProperty("FerrofluidFloorAssistanceEnabled")!.GetValue(live)!, Is.True);
-        Assert.That((float)configType.GetProperty("FerrofluidCubeFloorFriction")!.GetValue(live)!, Is.EqualTo(0.25f));
-        Assert.That((float)configType.GetProperty("FerrofluidCubeCornerFriction")!.GetValue(live)!, Is.EqualTo(0.0125f));
+        Assert.That((float)configType.GetProperty("FerrofluidCubeFloorFriction")!.GetValue(live)!, Is.EqualTo(0.27f));
+        Assert.That((float)configType.GetProperty("FerrofluidCubeFloorStaticFriction")!.GetValue(live)!, Is.EqualTo(0.25f));
+        Assert.That((float)configType.GetProperty("FerrofluidFloorFriction")!.GetValue(live)!, Is.EqualTo(0.34f));
+        Assert.That((float)configType.GetProperty("FerrofluidCubeCornerFriction")!.GetValue(live)!, Is.EqualTo(0.0141f));
+        Assert.That((float)configType.GetProperty("FerrofluidCubeImpactRotationalResistance")!.GetValue(live)!, Is.EqualTo(16f));
+        Assert.That((float)configType.GetProperty("FerrofluidCubeImpactMaximumKickSpeed")!.GetValue(live)!, Is.EqualTo(2f));
         Assert.That((float)configType.GetProperty("FerrofluidCubeFaceLandingStrength")!.GetValue(live)!, Is.EqualTo(0.55f));
         Assert.That((float)configType.GetProperty("FerrofluidCubeFaceDampingStrength")!.GetValue(live)!, Is.EqualTo(1.2f));
         Assert.That((float)configType.GetProperty("FerrofluidCubeFaceDampingExponent")!.GetValue(live)!, Is.EqualTo(2f));
         Assert.That((float)configType.GetProperty("FerrofluidCubeFaceDampingStartAngle")!.GetValue(live)!, Is.EqualTo(10f));
-        Assert.That(applies, Is.EqualTo(16), "reset must apply all defaults live");
+        Assert.That(applies, Is.EqualTo(24), "reset must apply all defaults live");
         ((IDisposable)ui).Dispose();
 
         Type ignoreType = typeof(IPA.Config.Stores.GeneratedStore).Assembly.GetType("IPA.Config.Stores.Attributes.IgnoreAttribute", true)!;
-        foreach (string name in new[] { "FerrofluidFloorAssistanceEnabled", "FerrofluidCubeFloorFriction", "FerrofluidCubeCornerFriction", "FerrofluidCubeFaceLandingStrength", "FerrofluidCubeFaceDampingStrength", "FerrofluidCubeFaceDampingExponent", "FerrofluidCubeFaceDampingStartAngle" })
+        foreach (string name in new[] { "FerrofluidFloorAssistanceEnabled", "FerrofluidCubeFloorFriction", "FerrofluidCubeFloorStaticFriction", "FerrofluidFloorFriction", "FerrofluidCubeCornerFriction", "FerrofluidCubeImpactRotationalResistance", "FerrofluidCubeImpactMaximumKickSpeed", "FerrofluidCubeFaceLandingStrength", "FerrofluidCubeFaceDampingStrength", "FerrofluidCubeFaceDampingExponent", "FerrofluidCubeFaceDampingStartAngle" })
             Assert.That(configType.GetProperty(name)!.IsDefined(ignoreType, true), Is.True, $"{name} must be session-only");
 
         Type tweakSettings = Plugin.GetType("ChromaGLS.Settings.FerrofluidTweakSettings", true)!;
@@ -234,12 +287,20 @@ internal sealed class FerrofluidTweakModalTests
         object target = Activator.CreateInstance(configType, nonPublic: true)!;
         configType.GetProperty("FerrofluidFloorAssistanceEnabled")!.SetValue(source, false);
         configType.GetProperty("FerrofluidCubeFloorFriction")!.SetValue(source, 0.08f);
+        configType.GetProperty("FerrofluidCubeFloorStaticFriction")!.SetValue(source, 0.41f);
+        configType.GetProperty("FerrofluidFloorFriction")!.SetValue(source, 0.33f);
         configType.GetProperty("FerrofluidCubeCornerFriction")!.SetValue(source, 0.04f);
+        configType.GetProperty("FerrofluidCubeImpactRotationalResistance")!.SetValue(source, 5f);
+        configType.GetProperty("FerrofluidCubeImpactMaximumKickSpeed")!.SetValue(source, 2f);
         configType.GetProperty("FerrofluidCubeFaceLandingStrength")!.SetValue(source, 0.3f);
         copy.Invoke(null, new[] { source, target });
         Assert.That((bool)configType.GetProperty("FerrofluidFloorAssistanceEnabled")!.GetValue(target)!, Is.False, "the explicit tweak copy must carry floor assistance");
         Assert.That((float)configType.GetProperty("FerrofluidCubeFloorFriction")!.GetValue(target)!, Is.EqualTo(0.08f), "the explicit tweak copy must carry floor friction");
+        Assert.That((float)configType.GetProperty("FerrofluidCubeFloorStaticFriction")!.GetValue(target)!, Is.EqualTo(0.41f), "the explicit tweak copy must carry face static grip");
+        Assert.That((float)configType.GetProperty("FerrofluidFloorFriction")!.GetValue(target)!, Is.EqualTo(0.33f), "the explicit tweak copy must carry floor friction");
         Assert.That((float)configType.GetProperty("FerrofluidCubeCornerFriction")!.GetValue(target)!, Is.EqualTo(0.04f), "the explicit tweak copy must carry corner friction");
+        Assert.That((float)configType.GetProperty("FerrofluidCubeImpactRotationalResistance")!.GetValue(target)!, Is.EqualTo(5f), "the explicit tweak copy must carry impact resistance");
+        Assert.That((float)configType.GetProperty("FerrofluidCubeImpactMaximumKickSpeed")!.GetValue(target)!, Is.EqualTo(2f), "the explicit tweak copy must carry the kick limit");
         Assert.That((float)configType.GetProperty("FerrofluidCubeFaceLandingStrength")!.GetValue(target)!, Is.EqualTo(0.3f), "the explicit tweak copy must carry landing strength");
     }
 
@@ -445,6 +506,35 @@ internal sealed class FerrofluidTweakModalTests
     }
 
     [Test]
+    public void CornerGripFormatterShowsFourDecimals()
+    {
+        CultureInfo previous = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("fr-FR");
+            Type configType = Plugin.GetType("ChromaGLS.Settings.Config", true)!;
+            object config = Activator.CreateInstance(configType, true)!;
+            Type host = Plugin.GetType("ChromaGLS.Settings.FerrofluidSettingsUI", true)!;
+            MethodInfo? formatter = host.GetMethod("FormatCornerGrip", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.That(formatter, Is.Not.Null, "the corner grip slider needs a four-decimal formatter");
+            object controller = Activator.CreateInstance(
+                host,
+                BindingFlags.Instance | BindingFlags.NonPublic,
+                null,
+                new[] { config, CreateTypedCallback(configType, _ => { }) },
+                null)!;
+            Assert.That(formatter!.Invoke(controller, new object[] { 0.0176f }), Is.EqualTo("0.0176"));
+            Assert.That(formatter.Invoke(controller, new object[] { 0.024f }), Is.EqualTo("0.0240"));
+            Assert.That(formatter.Invoke(controller, new object[] { 0f }), Is.EqualTo("0.0000"));
+            ((IDisposable)controller).Dispose();
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = previous;
+        }
+    }
+
+    [Test]
     public void EveryModalControlResolvesOnItsCompiledHost()
     {
         XElement view = LoadBsml("ChromaGLS.Settings.ferrofluid-settings.bsml");
@@ -517,12 +607,12 @@ internal sealed class FerrofluidTweakModalTests
     }
 
     [Test]
-    public void TweakModalGroupsControlsIntoFourteenTitledSections()
+    public void TweakModalGroupsControlsIntoSixteenTitledSections()
     {
         XElement root = LoadBsml("ChromaGLS.Settings.ferrofluid-settings.bsml");
         XElement scroll = root.Descendants().First(element => element.Name.LocalName == "scroll-view");
         XElement[] sections = scroll.Elements().First().Elements().Where(element => element.Name.LocalName == "vertical").ToArray();
-        Assert.That(sections.Length, Is.EqualTo(14), "the scroll content must organize controls into fourteen sections");
+        Assert.That(sections.Length, Is.EqualTo(16), "the scroll content must organize controls into sixteen sections");
         foreach (XElement section in sections)
         {
             XElement header = section.Elements().First();
@@ -531,17 +621,23 @@ internal sealed class FerrofluidTweakModalTests
             Assert.That((string?)header.Attribute("bold"), Is.EqualTo("true"));
         }
 
-        Assert.That((string?)sections[0].Elements().First().Attribute("text"), Is.EqualTo("Cube floor physics"), "the floor physics group must lead the scroll content");
+        Assert.That((string?)sections[0].Elements().First().Attribute("text"), Is.EqualTo("Contact grip"), "the contact grip group must lead the scroll content");
+        Assert.That((string?)sections[1].Elements().First().Attribute("text"), Is.EqualTo("Spin impacts"), "the spin impacts group must follow the grip controls");
+        Assert.That((string?)sections[2].Elements().First().Attribute("text"), Is.EqualTo("Cube floor physics"), "the floor physics group must follow the spin controls");
 
         XElement[] controls = sections.SelectMany(section => section.Elements().Skip(1)).ToArray();
-        Assert.That((string?)controls[0].Attribute("value"), Is.EqualTo("ferrofluid-floor-assistance-enabled"), "the floor assistance toggle must lead the list");
-        Assert.That((string?)controls[1].Attribute("value"), Is.EqualTo("ferrofluid-cube-floor-friction"));
-        Assert.That((string?)controls[2].Attribute("value"), Is.EqualTo("ferrofluid-cube-corner-friction"));
-        Assert.That((string?)controls[3].Attribute("value"), Is.EqualTo("ferrofluid-cube-face-landing-strength"));
-        Assert.That((string?)controls[7].Attribute("value"), Is.EqualTo("ferrofluid-body-enabled"), "the visibility toggles must follow the floor physics group");
-        Assert.That((string?)controls[8].Attribute("value"), Is.EqualTo("ferrofluid-spikes-enabled"));
-        Assert.That(controls.Skip(9).All(element => element.Name.LocalName != "bool-setting"), Is.True, "all on/off toggles must precede the remaining sliders");
-        Assert.That(controls.Count(element => element.Attribute("value") != null), Is.EqualTo(76), "all seventy-six control bindings must remain after regrouping");
+        Assert.That((string?)controls[0].Attribute("value"), Is.EqualTo("ferrofluid-cube-floor-friction"), "the face slide grip must lead the list");
+        Assert.That((string?)controls[1].Attribute("value"), Is.EqualTo("ferrofluid-cube-floor-static-friction"));
+        Assert.That((string?)controls[2].Attribute("value"), Is.EqualTo("ferrofluid-floor-friction"));
+        Assert.That((string?)controls[3].Attribute("value"), Is.EqualTo("ferrofluid-cube-corner-friction"));
+        Assert.That((string?)controls[4].Attribute("value"), Is.EqualTo("ferrofluid-cube-impact-rotational-resistance"), "the spin resistance must lead the spin impacts group");
+        Assert.That((string?)controls[5].Attribute("value"), Is.EqualTo("ferrofluid-cube-impact-maximum-kick-speed"));
+        Assert.That((string?)controls[6].Attribute("value"), Is.EqualTo("ferrofluid-floor-assistance-enabled"), "the floor assistance toggle must lead the floor physics group");
+        Assert.That((string?)controls[7].Attribute("value"), Is.EqualTo("ferrofluid-cube-face-landing-strength"));
+        Assert.That((string?)controls[11].Attribute("value"), Is.EqualTo("ferrofluid-body-enabled"), "the visibility toggles must follow the floor physics group");
+        Assert.That((string?)controls[12].Attribute("value"), Is.EqualTo("ferrofluid-spikes-enabled"));
+        Assert.That(controls.Skip(13).All(element => element.Name.LocalName != "bool-setting"), Is.True, "all on/off toggles must precede the remaining sliders");
+        Assert.That(controls.Count(element => element.Attribute("value") != null), Is.EqualTo(82), "all eighty-two control bindings must remain after regrouping");
         Assert.That(controls.Select(element => (string?)element.Attribute("value")).Distinct().Count(), Is.EqualTo(controls.Count(element => element.Attribute("value") != null)), "every binding must appear exactly once");
         Assert.That((string?)scroll.Elements().First().Attribute("spacing"), Is.EqualTo("5"), "section spacing must visually separate the groups");
     }

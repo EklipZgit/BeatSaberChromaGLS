@@ -188,18 +188,59 @@ namespace ChromaGLS.Settings
         private static bool _fluidSphereEnabled;
         private static bool _menuActive;
 
-        // The floor carries the shared 0.15 Minimum half of every pair; cube faces layer an
+        // The floor carries the shared Minimum half of every pair; cube faces layer an
         // owned Multiply material on top for their own tuned grip while bounce stays shared.
         internal static FerroMaterial CreateContactMaterial(bool floor)
             => new(floor ? "ChromaGLS Ferrofluid Floor Contact" : "ChromaGLS Ferrofluid Enclosure")
             {
                 bounciness = FerrofluidGrabPhysics.FloorRestitution,
-                dynamicFriction = floor ? FerrofluidGrabPhysics.FloorFriction : 0.6f,
-                staticFriction = floor ? FerrofluidGrabPhysics.FloorFriction : 0.6f,
+                dynamicFriction = floor ? FerrofluidGrabPhysics.DefaultFloorFriction : 0.6f,
+                staticFriction = floor ? FerrofluidGrabPhysics.DefaultFloorFriction : 0.6f,
                 bounceCombine = FerroMaterialCombine.Average,
                 frictionCombine = floor ? FerroMaterialCombine.Minimum : FerroMaterialCombine.Average,
                 hideFlags = HideFlags.DontSave,
             };
+
+        // Every floor collider shares this one owned material, so a session slider retunes all
+        // floor pairs in place instead of rebuilding the enclosure.
+        internal static void ConfigureFloorContactMaterial(FerroMaterial material, float friction)
+        {
+            float clamped = Mathf.Clamp(friction, 0f, 1f);
+            material.dynamicFriction = clamped;
+            material.staticFriction = clamped;
+        }
+
+        internal static Mesh CreateFloorContactMesh(Vector3 size)
+        {
+            Vector3 half = size * 0.5f;
+            Mesh mesh = new()
+            {
+                name = "ChromaGLS Ferrofluid Floor Mesh",
+                vertices = new[]
+                {
+                    new Vector3(-half.x, -half.y, -half.z),
+                    new Vector3(half.x, -half.y, -half.z),
+                    new Vector3(half.x, -half.y, half.z),
+                    new Vector3(-half.x, -half.y, half.z),
+                    new Vector3(-half.x, half.y, -half.z),
+                    new Vector3(half.x, half.y, -half.z),
+                    new Vector3(half.x, half.y, half.z),
+                    new Vector3(-half.x, half.y, half.z),
+                },
+                triangles = new[]
+                {
+                    4, 6, 5, 4, 7, 6,
+                    0, 1, 2, 0, 2, 3,
+                    3, 2, 6, 3, 6, 7,
+                    0, 4, 5, 0, 5, 1,
+                    0, 3, 7, 0, 7, 4,
+                    1, 5, 6, 1, 6, 2,
+                },
+                hideFlags = HideFlags.DontSave,
+            };
+            mesh.RecalculateBounds();
+            return mesh;
+        }
 
         internal static void BeginMenuSession()
         {
@@ -569,8 +610,11 @@ namespace ChromaGLS.Settings
             float spikeFactor = FerrofluidGpuSimulation.EvaluateSpikeShape(
                 config.FerrofluidSpikeBaseSize,
                 config.FerrofluidSpikeHeightScale).x;
-            float tipRoundness = Mathf.Clamp(config.FerrofluidPrimitiveTipRoundness, 0f, 1f);
-            float tipCapRounding = Mathf.Clamp01(config.FerrofluidPrimitiveTipCapRounding);
+            float tipRoundness = Mathf.Clamp01(config.FerrofluidPrimitiveTipRoundness);
+            float tipSharpness = shape == FerrofluidSurfaceShape.Torus
+                ? 0f
+                : Mathf.Clamp01(config.FerrofluidPrimitiveTipCapRounding);
+            float capRounding = shape == FerrofluidSurfaceShape.Torus ? 1f : 1f - tipSharpness;
             float cutoff = FerrofluidGpuSimulation.EvaluateSpikeBaseCutoff(config.FerrofluidSpikeBaseCutoff);
             float resultDistance = 1f;
             float nearestDistance = 10000000000f;
@@ -600,19 +644,34 @@ namespace ChromaGLS.Settings
 
             resultDistance = Mathf.Clamp01(resultDistance * spikeFactor);
 
-            if (tipCapRounding > 0f)
+            if (capRounding > 0f)
             {
-                resultDistance = AlmostIdentity(resultDistance, 0.12f * tipCapRounding, 0.02f * tipCapRounding);
+                resultDistance = AlmostIdentity(
+                    resultDistance,
+                    shape == FerrofluidSurfaceShape.Torus ? 0.3f : 0.12f * capRounding,
+                    shape == FerrofluidSurfaceShape.Torus ? 0.05f : 0.02f * capRounding);
             }
 
             float coneHeight = 1f - resultDistance;
             coneHeight = coneHeight * coneHeight * (3f - (2f * coneHeight));
             float roundedHeight = Mathf.Sqrt(Mathf.Max(0f, 1f - (resultDistance * resultDistance)));
-            float spikeHeight = Mathf.Lerp(coneHeight, roundedHeight, tipRoundness);
-            float sharpConeHeight = Mathf.Lerp(
-                Mathf.Clamp01((1f - resultDistance) / Mathf.Lerp(1f, 0.95f, tipCapRounding)),
+            float spikeHeight = Mathf.Lerp(
+                coneHeight,
                 roundedHeight,
-                tipRoundness);
+                shape == FerrofluidSurfaceShape.Torus ? 0.2f : tipRoundness);
+            float sharpConeHeight = Mathf.Lerp(
+                shape == FerrofluidSurfaceShape.Torus
+                    ? Mathf.Clamp01((1f - resultDistance) / 0.95f)
+                    : Mathf.Clamp01(1f - resultDistance),
+                roundedHeight,
+                shape == FerrofluidSurfaceShape.Torus ? 0f : tipRoundness);
+            if (shape != FerrofluidSurfaceShape.Torus)
+            {
+                float sharpWarp = 2f * tipSharpness;
+                spikeHeight = EvaluateTipHeightWarp(spikeHeight, sharpWarp);
+                sharpConeHeight = EvaluateTipHeightWarp(sharpConeHeight, sharpWarp);
+            }
+
             float boundaryVisibility = cutoff > 0f
                 ? Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((secondNearestDistance - nearestDistance) / cutoff))
                 : 1f;
@@ -692,6 +751,14 @@ namespace ChromaGLS.Settings
                 yawDegrees);
         }
 
+        // CPU copy of FerrofluidTipHeightWarp in FerrofluidCommon.cginc.
+        internal static float EvaluateTipHeightWarp(float h, float k)
+        {
+            float t = Mathf.Clamp01((2f * h) - 1f);
+            float d = 1f + (k * (1f - t) * t * t);
+            return h - (0.5f * k * (1f - t) * t * t * t / d);
+        }
+
         private static float AlmostIdentity(float x, float m, float n)
         {
             if (x > m)
@@ -752,6 +819,7 @@ namespace ChromaGLS.Settings
             private Vector3 _shadowLightDirection = new Vector3(0f, 1f, 1f).normalized;
             private FerroMaterial? _floorMaterial;
             private Collider? _floorCollider;
+            private Mesh? _floorMesh;
             private Transform? _headTransform;
             private FerrofluidCameraCollision? _cameraCollision;
             private FerrofluidMagnetController? _grabInput;
@@ -812,6 +880,8 @@ namespace ChromaGLS.Settings
 
             internal void ApplyConfiguration(Config config)
             {
+                if (_floorMaterial != null)
+                    ConfigureFloorContactMaterial(_floorMaterial, config.FerrofluidFloorFriction);
                 _cube?.ApplyConfiguration(config);
                 _sphere?.ApplyConfiguration(config);
                 _fluidCube?.ApplyConfiguration(config);
@@ -1096,6 +1166,7 @@ namespace ChromaGLS.Settings
 
                 _enclosureMaterial = CreateContactMaterial(floor: false);
                 _floorMaterial = CreateContactMaterial(floor: true);
+                ConfigureFloorContactMaterial(_floorMaterial, _config!.FerrofluidFloorFriction);
                 _grabInput = FerrofluidMagnetController.CreateForGrab();
                 _grabOwnership = new FerrofluidGrabOwnership();
                 EnsurePhysicsWorld();
@@ -1157,11 +1228,15 @@ namespace ChromaGLS.Settings
                     _enclosure.Center.x - (_enclosure.RearNormal.x * _enclosure.RearExtension * 0.5f),
                     _enclosure.FloorY - 0.5f,
                     _enclosure.Center.z - (_enclosure.RearNormal.z * _enclosure.RearExtension * 0.5f));
-                BoxCollider floorCollider = floor.AddComponent<BoxCollider>();
-                floorCollider.size = new Vector3(
+                Vector3 size = new(
                     ((_enclosure.Radius + 1f) * 2f) + (Mathf.Abs(_enclosure.RearNormal.x) * _enclosure.RearExtension),
                     1f,
                     ((_enclosure.Radius + 1f) * 2f) + (Mathf.Abs(_enclosure.RearNormal.z) * _enclosure.RearExtension));
+
+                // Box contacts can produce spurious sloped normals under the rounded cube.
+                _floorMesh = CreateFloorContactMesh(size);
+                MeshCollider floorCollider = floor.AddComponent<MeshCollider>();
+                floorCollider.sharedMesh = _floorMesh;
                 floorCollider.sharedMaterial = _floorMaterial;
                 _floorCollider = floorCollider;
             }
@@ -1266,10 +1341,21 @@ namespace ChromaGLS.Settings
                 DestroyPrimitive(ref _sphere);
                 DestroyPrimitive(ref _fluidCube);
                 DestroyPrimitive(ref _fluidSphere);
+
+                // Release the native mesh reference before the scene unloads asynchronously.
+                if (_floorCollider != null)
+                    ((MeshCollider)_floorCollider).sharedMesh = null;
+
                 if (_physicsWorld != null)
                 {
                     _physicsWorld.Dispose();
                     _physicsWorld = null;
+                }
+
+                if (_floorMesh != null)
+                {
+                    Destroy(_floorMesh);
+                    _floorMesh = null;
                 }
 
                 _menuNoteContacts = null;

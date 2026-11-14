@@ -38,6 +38,17 @@ float FerrofluidAlmostIdentity(float x, float m, float n)
     return ((a * t) + b) * t * t + n;
 }
 
+// Upper-half height warp shared by the primitive profile bake and the CPU mirror: exact
+// identity at and below half height and at the apex, C2-joined at h=0.5, and monotone for
+// 0 <= k <= 6. The rational bound keeps k=6 above 0.8*h so stronger sharpening cannot
+// collapse the tip height.
+float FerrofluidTipHeightWarp(float h, float k)
+{
+    float t = saturate(2.0 * h - 1.0);
+    float d = 1.0 + k * (1.0 - t) * t * t;
+    return h - 0.5 * k * (1.0 - t) * t * t * t / d;
+}
+
 float3 FerrofluidPrimitiveSphereDirection(float2 uv, float2 yawCosSin)
 {
     // Clamp rather than wrap: primitive UV edges meet at mirrored coordinates, not opposite edges.

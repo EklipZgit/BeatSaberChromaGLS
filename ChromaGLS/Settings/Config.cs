@@ -48,7 +48,7 @@ namespace ChromaGLS.Settings
         public virtual float FerrofluidLutOffset { get; set; } = 0.07f;
 
         [Ignore]
-        public virtual float FerrofluidReflectivity { get; set; } = 0.21f;
+        public virtual float FerrofluidReflectivity { get; set; } = 0.16f;
 
         [Ignore]
         public virtual float FerrofluidBaseRed { get; set; } = 0.01f;
@@ -60,13 +60,18 @@ namespace ChromaGLS.Settings
         public virtual float FerrofluidBaseBlue { get; set; } = 0.01f;
 
         [Ignore]
-        public virtual float FerrofluidRoomReflectionStrength { get; set; } = 1f;
+        public virtual float FerrofluidRoomReflectionStrength { get; set; } = 1.9f;
+
+        // The info-button ring keeps a fixed fraction of the shared room strength so it stays
+        // dimmer than the fidget toys without drifting when their slider moves.
+        [Ignore]
+        public virtual float FerrofluidInfoButtonRoomReflectionScale { get; set; } = 0.6f;
 
         [Ignore]
-        public virtual float FerrofluidFeetReflectionStrength { get; set; } = 1f;
+        public virtual float FerrofluidFeetReflectionStrength { get; set; } = 3f;
 
         [Ignore]
-        public virtual float FerrofluidParabolaReflectionStrength { get; set; } = 1f;
+        public virtual float FerrofluidParabolaReflectionStrength { get; set; } = 2f;
 
         [Ignore]
         public virtual float FerrofluidParabolaReflectionSaturation { get; set; } = 1f;
@@ -201,8 +206,14 @@ namespace ChromaGLS.Settings
         [Ignore]
         public virtual float FerrofluidPrimitiveTipRoundness { get; set; }
 
+        // Legacy identifier kept for capture/schema compatibility; 0 is a softer cap, 1 sharper.
         [Ignore]
-        public virtual float FerrofluidPrimitiveTipCapRounding { get; set; } = 0.81f;
+        public virtual float FerrofluidPrimitiveTipCapRounding { get; set; } = 1f;
+
+        // Compensates tip sharpness for each spike's actual height-to-width ratio so short or wide
+        // spikes can sharpen like the tall slender magnet-centre spikes already do.
+        [Ignore]
+        public virtual float FerrofluidPrimitiveTipAspectCorrection { get; set; } = 1f;
 
         // Flattening radius on the side facing away from the magnet, as a fraction of BulgeRadius.
         [Ignore]
@@ -233,7 +244,19 @@ namespace ChromaGLS.Settings
         public virtual float FerrofluidCubeFloorFriction { get; set; } = FerrofluidGrabPhysics.DefaultCubeFloorFriction;
 
         [Ignore]
+        public virtual float FerrofluidCubeFloorStaticFriction { get; set; } = FerrofluidGrabPhysics.DefaultCubeFloorStaticFriction;
+
+        [Ignore]
+        public virtual float FerrofluidFloorFriction { get; set; } = FerrofluidGrabPhysics.DefaultFloorFriction;
+
+        [Ignore]
         public virtual float FerrofluidCubeCornerFriction { get; set; } = FerrofluidGrabPhysics.DefaultCubeCornerFriction;
+
+        [Ignore]
+        public virtual float FerrofluidCubeImpactRotationalResistance { get; set; } = FerrofluidGrabPhysics.DefaultCubeImpactRotationalResistance;
+
+        [Ignore]
+        public virtual float FerrofluidCubeImpactMaximumKickSpeed { get; set; } = FerrofluidGrabPhysics.DefaultCubeImpactMaximumKickSpeed;
 
         [Ignore]
         public virtual float FerrofluidCubeFaceLandingStrength { get; set; } = FerrofluidGrabPhysics.DefaultCubeFaceLandingStrength;

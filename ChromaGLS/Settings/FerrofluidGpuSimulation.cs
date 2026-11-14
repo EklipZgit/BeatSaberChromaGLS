@@ -139,6 +139,8 @@ namespace ChromaGLS.Settings
         private static readonly int PrimitiveSpikeSizeId = Shader.PropertyToID("_PrimitiveSpikeSize");
         private static readonly int PrimitiveTipRoundnessId = Shader.PropertyToID("_PrimitiveTipRoundness");
         private static readonly int PrimitiveTipCapRoundingId = Shader.PropertyToID("_PrimitiveTipCapRounding");
+        private static readonly int PrimitiveTipAspectCorrectionId = Shader.PropertyToID("_PrimitiveTipAspectCorrection");
+        private static readonly int PrimitiveTipFootprintFactorId = Shader.PropertyToID("_PrimitiveTipFootprintFactor");
         private static readonly int PrimitiveSpikeSpacingId = Shader.PropertyToID("_PrimitiveSpikeSpacing");
         private static readonly int SpikeMoundCurvatureId = Shader.PropertyToID("_SpikeMoundCurvature");
         private static readonly int PrimitiveSpikeHeightRadiusId = Shader.PropertyToID("_PrimitiveSpikeHeightRadius");
@@ -579,6 +581,7 @@ namespace ChromaGLS.Settings
                 FerrofluidBaseGreen = live.FerrofluidBaseGreen,
                 FerrofluidBaseBlue = live.FerrofluidBaseBlue,
                 FerrofluidRoomReflectionStrength = live.FerrofluidRoomReflectionStrength,
+                FerrofluidInfoButtonRoomReflectionScale = live.FerrofluidInfoButtonRoomReflectionScale,
                 FerrofluidFeetReflectionStrength = live.FerrofluidFeetReflectionStrength,
                 FerrofluidParabolaReflectionStrength = live.FerrofluidParabolaReflectionStrength,
                 FerrofluidParabolaReflectionSaturation = live.FerrofluidParabolaReflectionSaturation,
@@ -729,10 +732,18 @@ namespace ChromaGLS.Settings
             _simulationMaterial.SetFloat(PrimitiveSpikeSizeId, Mathf.Clamp(config.FerrofluidPrimitiveSpikeSize, 0.3f, 2f));
             RecordSnapshotFloat(_simulationMaterial, PrimitiveSpikeSizeId, Mathf.Clamp(config.FerrofluidPrimitiveSpikeSize, 0.3f, 2f));
 
-            _simulationMaterial.SetFloat(PrimitiveTipRoundnessId, Mathf.Clamp(config.FerrofluidPrimitiveTipRoundness, 0f, 1f));
-            RecordSnapshotFloat(_simulationMaterial, PrimitiveTipRoundnessId, Mathf.Clamp(config.FerrofluidPrimitiveTipRoundness, 0f, 1f));
+            _simulationMaterial.SetFloat(PrimitiveTipRoundnessId, Mathf.Clamp01(config.FerrofluidPrimitiveTipRoundness));
+            RecordSnapshotFloat(_simulationMaterial, PrimitiveTipRoundnessId, Mathf.Clamp01(config.FerrofluidPrimitiveTipRoundness));
             _simulationMaterial.SetFloat(PrimitiveTipCapRoundingId, Mathf.Clamp01(config.FerrofluidPrimitiveTipCapRounding));
             RecordSnapshotFloat(_simulationMaterial, PrimitiveTipCapRoundingId, Mathf.Clamp01(config.FerrofluidPrimitiveTipCapRounding));
+            _surfaceMaterial.SetFloat(PrimitiveTipAspectCorrectionId, Mathf.Clamp(config.FerrofluidPrimitiveTipAspectCorrection, 0f, 4f));
+            RecordSnapshotFloat(_surfaceMaterial, PrimitiveTipAspectCorrectionId, Mathf.Clamp(config.FerrofluidPrimitiveTipAspectCorrection, 0f, 4f));
+
+            float tipFootprintFactor = EvaluatePrimitiveCellMetric(config.FerrofluidPrimitiveSpikeSize)
+                * HeightMapScaleFactor
+                * spikeShape.x;
+            _surfaceMaterial.SetFloat(PrimitiveTipFootprintFactorId, tipFootprintFactor);
+            RecordSnapshotFloat(_surfaceMaterial, PrimitiveTipFootprintFactorId, tipFootprintFactor);
             _surfaceMaterial.SetFloat(SpikeMoundCurvatureId, Mathf.Clamp(config.FerrofluidSpikeMoundCurvature, 1f, 4f));
             RecordSnapshotFloat(_surfaceMaterial, SpikeMoundCurvatureId, Mathf.Clamp(config.FerrofluidSpikeMoundCurvature, 1f, 4f));
             _surfaceMaterial.SetFloat(PrimitiveFlattenRadiusId, Mathf.Clamp(config.FerrofluidPrimitiveFlattenRadius, 0.05f, 2f));
@@ -879,8 +890,12 @@ namespace ChromaGLS.Settings
                 1f).linear;
             _surfaceMaterial.SetVector(BaseColorId, baseColor);
             RecordSnapshotVector(_surfaceMaterial, BaseColorId, baseColor);
+
+            // Only the info-button torus scales the shared room strength down; the fidget toys use it as set.
+            float roomStrength = Mathf.Clamp(config.FerrofluidRoomReflectionStrength, 0f, 4f)
+                * (_shape == FerrofluidSurfaceShape.Torus ? Mathf.Clamp01(config.FerrofluidInfoButtonRoomReflectionScale) : 1f);
             Vector4 strengths = new(
-                Mathf.Clamp(config.FerrofluidRoomReflectionStrength, 0f, 4f),
+                roomStrength,
                 Mathf.Clamp(config.FerrofluidFeetReflectionStrength, 0f, 4f),
                 Mathf.Clamp(config.FerrofluidParabolaReflectionStrength, 0f, 8f),
                 Mathf.Clamp01(config.FerrofluidParabolaReflectionSaturation));
@@ -902,7 +917,17 @@ namespace ChromaGLS.Settings
                 return;
             }
 
+            bool ditherBefore = _lastFadeAlpha < 0.999f;
+            bool ditherAfter = fadeAlpha < 0.999f;
             _lastFadeAlpha = fadeAlpha;
+            if (ditherBefore != ditherAfter)
+            {
+                if (ditherAfter)
+                    _surfaceMaterial.EnableKeyword("FERROFLUID_DITHER_FADE");
+                else
+                    _surfaceMaterial.DisableKeyword("FERROFLUID_DITHER_FADE");
+            }
+
             _surfaceMaterial.SetFloat(FadeAlphaId, fadeAlpha);
             RecordSnapshotFloat(_surfaceMaterial, FadeAlphaId, fadeAlpha);
         }
@@ -1069,8 +1094,20 @@ namespace ChromaGLS.Settings
                 {
                     if (primitive)
                     {
-                        Quaternion previous = Quaternion.Slerp(_previousPrimitiveRotation, rotationNow, (float)globalStep / totalSteps);
-                        Quaternion next = Quaternion.Slerp(_previousPrimitiveRotation, rotationNow, (globalStep + 1f) / totalSteps);
+                        Quaternion previous = FerrofluidGrabPhysics.InterpolateSpinRotation(
+                            _previousPrimitiveRotation,
+                            rotationNow,
+                            _previousPrimitiveAngularVelocity,
+                            _pendingPrimitiveAngularVelocity,
+                            elapsedSeconds,
+                            (float)globalStep / totalSteps);
+                        Quaternion next = FerrofluidGrabPhysics.InterpolateSpinRotation(
+                            _previousPrimitiveRotation,
+                            rotationNow,
+                            _previousPrimitiveAngularVelocity,
+                            _pendingPrimitiveAngularVelocity,
+                            elapsedSeconds,
+                            (globalStep + 1f) / totalSteps);
                         Vector3 previousLinear = Vector3.Lerp(_previousPrimitiveLinearVelocity, _pendingPrimitiveLinearVelocity, (float)globalStep / totalSteps);
                         Vector3 nextLinear = Vector3.Lerp(_previousPrimitiveLinearVelocity, _pendingPrimitiveLinearVelocity, (globalStep + 1f) / totalSteps);
                         Vector3 previousAngular = Vector3.Lerp(_previousPrimitiveAngularVelocity, _pendingPrimitiveAngularVelocity, (float)globalStep / totalSteps);
