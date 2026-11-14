@@ -6,6 +6,10 @@ Shader "Hidden/ChromaGLS/ParabolicFloorReflection"
         _BakeBounds ("World XZ Bounds", Vector) = (0, 0, 1, 1)
         _BloomMultiplier ("Native Bloom Payload", Float) = 0
         _BakeSample ("Subpixel Offset And Weight", Vector) = (0, 0, 1, 0)
+        // Graphics.Blit only binds its source when the material exposes _MainTex.
+        [HideInInspector] _MainTex ("Source", 2D) = "black" {}
+        [HideInInspector] _ReflectionBloom ("Native Bloom", 2D) = "black" {}
+        [HideInInspector] _ReflectionBloomStrength ("Native Bloom Strength", Float) = 0
     }
     SubShader
     {
@@ -57,6 +61,22 @@ Shader "Hidden/ChromaGLS/ParabolicFloorReflection"
             {
                 return float4(input.color.rgb * input.color.a, input.color.a * _BloomMultiplier) * _BakeSample.z;
             }
+            ENDCG
+        }
+        Pass
+        {
+            Name "REFLECTION_BLOOM_COMPOSITE"
+            Cull Off
+            ZWrite Off
+            ZTest Always
+            Blend Off
+            ColorMask RGBA
+            CGPROGRAM
+            #pragma target 3.5
+            #pragma vertex vert_img
+            #pragma fragment FerrofluidReflectionBloomFragment
+            #include "UnityCG.cginc"
+            #include "MenuLightReflectionBloom.hlsl"
             ENDCG
         }
     }

@@ -18,15 +18,84 @@ namespace ChromaGLS.FerrofluidBundle
 
         public static void RunProjectionAndCache() => FerrofluidValidationRunner.Run(typeof(ProjectionAndCacheValidation));
 
+        public static void RunFloorPlane() => FerrofluidValidationRunner.Run(typeof(FloorPlaneValidation));
+
         private static void RunRuntime()
         {
             using (SavedGlobals saved = new())
             {
                 ValidateProjection();
                 ValidateCache();
+                ValidateFloorPlane();
+                MenuLightReflectionBloomValidation.Validate();
             }
 
             Debug.Log("[MenuLightReflectionValidation] PASS: production projection and saved array cache.");
+        }
+
+        private static void ValidateFloorPlane()
+        {
+            const float floorY = 1.25f;
+            object config = FerrofluidValidationRuntime.CreateConfig();
+            Assembly plugin = config.GetType().Assembly;
+            Type cacheType = plugin.GetType("ChromaGLS.Settings.MenuLightReflectionCache", true);
+            Type definitionType = plugin.GetType("ChromaGLS.Settings.MenuLightDefinition", true);
+            Type meshesType = plugin.GetType("ChromaGLS.Settings.MenuLightMeshes", true);
+            Type lightType = plugin.GetType("ChromaGLS.Settings.MenuLightType", true);
+            Type storeType = plugin.GetType("ChromaGLS.Settings.MenuLightStore", true);
+            object store = Activator.CreateInstance(storeType, Instance, null, new[] { config }, null);
+            object enclosure = Activator.CreateInstance(
+                plugin.GetType("ChromaGLS.Settings.FerrofluidGrabEnclosure", true),
+                Instance,
+                null,
+                new object[] { Vector3.zero, 3f, new Vector3(0f, 0f, -3f), Vector3.forward, floorY },
+                null);
+            object cache = null;
+            try
+            {
+                Action<RenderTexture, RenderTexture> copy = (source, destination) => Graphics.Blit(source, destination);
+                cache = Activator.CreateInstance(
+                    cacheType,
+                    Instance,
+                    null,
+                    new object[] { AssetDatabase.LoadAssetAtPath<Shader>("Assets/ParabolicFloorReflection.shader"), copy },
+                    null);
+                foreach ((string shape, float height) in new[] { ("Floor", .02f), ("Floor", .4f), ("Parabola", .4f), ("Square", .4f) })
+                {
+                    object definition = storeType.GetMethod("CreateDefault", Instance).Invoke(store, new[] { Enum.Parse(lightType, shape) });
+                    Set(definition, "Height", height);
+                    Set(definition, "RotationY", 57f);
+                    object[] arguments = { enclosure, Vector3.zero, Vector3.forward, definition, null };
+                    Check((bool)plugin.GetType("ChromaGLS.Settings.MenuLightGeometry", true).GetMethod("TryCreate", Static).Invoke(null, arguments), "The floor-plane fixture must create production light geometry.");
+                    object mesh = arguments[4];
+                    Vector3 position = (Vector3)meshesType.GetField("Position", Instance).GetValue(mesh);
+                    Check(Mathf.Abs(position.y - (floorY + height)) < .00001f, "The visible light geometry must retain its requested raised height.");
+                    IList definitions = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(definitionType));
+                    definitions.Add(definition);
+                    IDictionary meshes = (IDictionary)Activator.CreateInstance(typeof(Dictionary<,>).MakeGenericType(typeof(string), meshesType));
+                    meshes.Add((string)Get(definition, "Id"), mesh);
+                    cacheType.GetMethod("Synchronize", Instance).Invoke(cache, new object[] { definitions, meshes, true });
+                    Matrix4x4 projection = Shader.GetGlobalMatrixArray("_FerrofluidMenuLightWorldToLocal")[0];
+                    bool floor = shape == "Floor";
+                    if (floor)
+                    {
+                        Vector3 worldOrigin = new(position.x, floorY + height * .5f, position.z);
+                        Vector3 origin = projection.MultiplyPoint3x4(worldOrigin);
+                        Vector3 ray = projection.MultiplyVector(Vector3.down);
+                        float hitT = -origin.y / ray.y;
+                        Debug.Log($"[MenuLightReflectionValidation] floor top={position.y:R} origin={worldOrigin.y:R} reference={projection.inverse.m13:R} hitT={hitT:R}");
+                        Check(hitT > 0f, "Floor reflections must accept downward rays from visible surfaces below the raised light top.");
+                    }
+                    float expectedY = floor ? floorY : position.y;
+                    Check(Mathf.Abs(projection.inverse.m13 - expectedY) < .00001f, "Only floor lights must project onto the enclosure floor; raised non-floor lights must retain their own plane.");
+                }
+            }
+            finally
+            {
+                if (cache != null)
+                    ((IDisposable)cache).Dispose();
+            }
+            Debug.Log("[MenuLightReflectionValidation] PASS: floor-level reflection planes accept below-cap rays without moving visible geometry or raised non-floor planes.");
         }
 
         private static void ValidateProjection(Shader overrideShader = null)
@@ -309,12 +378,6 @@ namespace ChromaGLS.FerrofluidBundle
                 Check(initial.volumeDepth == 2 && initial.useMipMap && initial.mipmapCount == 11, "Two lights need two slices and eleven mip levels.");
                 Check(initial.filterMode == FilterMode.Trilinear && initial.wrapMode == TextureWrapMode.Clamp, "Saved maps need trilinear/clamp filtering.");
                 Check(calls == 2, "Each new saved light must bake once.");
-                Type qualityType = plugin.GetType("ChromaGLS.Settings.ReflectionQuality", true);
-                object none = Enum.Parse(qualityType, "None");
-                cacheType.GetMethod("SetQuality", Instance).Invoke(cache, new[] { none });
-                Sync();
-                Check(ReferenceEquals(initial, Current()) && calls == 2, "None must retain the Low procedural atlas without reallocating or rebaking.");
-                Check(Shader.GetGlobalFloat("_FerrofluidMenuLightCount") == 2f, "None must keep both procedural lights published without a room pack.");
                 Color[] redPixels = ReadSlice(initial, 0, 0);
                 Color[] greenPixels = ReadSlice(initial, 1, 0);
                 Color redPeak = Peak(redPixels);
@@ -365,6 +428,17 @@ namespace ChromaGLS.FerrofluidBundle
                 Check(Mathf.Abs(flags[0].y - expectedGain) < 0.0001f, $"Floor must publish side/top gain {expectedGain}.");
                 Check(Mathf.Abs(flags[0].z - expectedSlope) < 0.0001f, $"Floor must publish doubled curve slope {expectedSlope}.");
                 Check(flags[0].x == 1f && flags[0].w == 0f, "An enabled floor must keep the enable flag and a zero tail.");
+                int beforeNone = calls;
+                RenderTexture floorArray = Current();
+                Type qualityType = plugin.GetType("ChromaGLS.Settings.ReflectionQuality", true);
+                cacheType.GetMethod("SetQuality", Instance).Invoke(cache, new[] { Enum.Parse(qualityType, "None") });
+                Sync();
+                Check(Current() == null && Shader.GetGlobalFloat("_FerrofluidMenuLightCount") == 0f, "None must unbind all procedural lights.");
+                Check(!floorArray.IsCreated() && calls == beforeNone, "None must release its atlas without postprocessing.");
+                Check(Shader.GetGlobalFloat("_FerrofluidParabolaReflectionEnabled") == 0f, "None must not fall back to legacy parabola reflections.");
+                cacheType.GetMethod("SetQuality", Instance).Invoke(cache, new[] { Enum.Parse(qualityType, "Low") });
+                Sync();
+                Check(Current() != null && Current().width == 1024 && Shader.GetGlobalFloat("_FerrofluidMenuLightCount") == 1f && calls == beforeNone + 1, "Low must restore the saved floor light with one bake after None.");
                 definitions.Clear();
                 meshes.Clear();
                 Sync();
@@ -574,6 +648,15 @@ namespace ChromaGLS.FerrofluidBundle
         {
             if (!condition)
                 throw new InvalidOperationException(message);
+        }
+
+        private static class FloorPlaneValidation
+        {
+            private static void RunRuntime()
+            {
+                using (SavedGlobals saved = new())
+                    ValidateFloorPlane();
+            }
         }
 
         private static class ProjectionAndCacheValidation

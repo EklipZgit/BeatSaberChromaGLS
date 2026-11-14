@@ -284,6 +284,7 @@ namespace ChromaGLS.Settings
         private readonly Dictionary<string, MenuLightDefinition> _savedDefinitions = new();
         private readonly Dictionary<string, MenuLightMeshes> _savedMeshes = new();
         private MenuLightReflectionCache? _reflectionCache;
+        private MenuLightReflectionBloom? _reflectionBloom;
         private MenuLightCubeSpill? _cubeSpill;
         private Action<RenderTexture, RenderTexture>? _renderBloom;
         private MainEffectContainerSO? _mainEffectContainer;
@@ -544,6 +545,12 @@ namespace ChromaGLS.Settings
                 _reflectionCache = null;
             }
 
+            if (_reflectionBloom != null)
+            {
+                _reflectionBloom.Dispose();
+                _reflectionBloom = null;
+            }
+
             _shader = null;
             _renderBloom = null;
             _mainEffectContainer = null;
@@ -626,6 +633,7 @@ namespace ChromaGLS.Settings
         {
             try
             {
+                _reflectionBloom = new MenuLightReflectionBloom(shader);
                 _reflectionCache = new MenuLightReflectionCache(shader, _renderBloom!);
                 _reflectionCache.SetQuality(_config.ReflectionsQuality);
                 _reflectionCache.Synchronize(Store.Lights, _savedMeshes, _enabled);
@@ -636,6 +644,12 @@ namespace ChromaGLS.Settings
                 {
                     _reflectionCache.Dispose();
                     _reflectionCache = null;
+                }
+
+                if (_reflectionBloom != null)
+                {
+                    _reflectionBloom.Dispose();
+                    _reflectionBloom = null;
                 }
 
                 Plugin.Log.Warn($"[ChromaGLS Menu Lights] saved reflection cache unavailable: {exception.Message}");
@@ -651,10 +665,7 @@ namespace ChromaGLS.Settings
             try
             {
                 currentEffect.PreRender();
-                if (currentEffect.hasPostProcessEffect)
-                    currentEffect.Render(source, destination, 1f);
-                else
-                    Graphics.Blit(source, destination);
+                _reflectionBloom!.Render(currentEffect, source, destination);
             }
             finally
             {

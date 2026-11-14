@@ -299,10 +299,16 @@ namespace ChromaGLS.Settings
                     continue;
                 }
 
-                matrices[index] = meshes.GetLocalToWorld().inverse;
+                bool floor = definition.Type == MenuLightType.Floor;
+                Matrix4x4 localToWorld = meshes.GetLocalToWorld();
+
+                // Floor strips are raised, but their reflection plane belongs on the enclosure floor.
+                if (floor)
+                    localToWorld.m13 -= definition.GetHeight();
+
+                matrices[index] = localToWorld.inverse;
                 MenuLightReflectionBounds local = meshes.Bounds;
                 bounds[index] = new Vector4(local.MinX, local.MinZ, local.InverseWidth, local.InverseHeight);
-                bool floor = definition.Type == MenuLightType.Floor;
                 flags[index] = new Vector4(
                     _masterEnabled && definition.Enabled ? 1f : 0f,
                     floor ? (MenuLightGeometry.FloorSideRadianceScale * MenuLightGeometry.FloorSideEmissionScale / MenuLightGeometry.FloorTopRadianceScale) - 1f : 0f,

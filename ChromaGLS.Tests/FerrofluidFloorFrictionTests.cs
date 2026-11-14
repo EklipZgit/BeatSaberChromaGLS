@@ -18,8 +18,8 @@ internal sealed class FerrofluidFloorFrictionTests
             .GetCustomAttribute<AssemblyConfigurationAttribute>()!
             .Configuration;
         bool modern = new Version(configuration.Split('-')[1]) >= new Version(1, 40, 8);
-        float fastDiagonal = modern ? 0.125f : 0.5f;
-        float fastAxis = modern ? 0.125f : 1f;
+        float fastDiagonal = modern ? 0.0625f : 0.5f;
+        float fastAxis = modern ? 0.0625f : 1f;
         Vector3 diagonal = new Vector3(1f, 1f, 1f).normalized * 10f;
         Assert.That((float)evaluate!.Invoke(null, [diagonal])!, Is.EqualTo(fastDiagonal), "Fast diagonal spin gets the configured rotational resistance.");
         Assert.That((float)evaluate.Invoke(null, [-diagonal])!, Is.EqualTo(fastDiagonal), "Sign does not matter for the spin bias.");
@@ -79,13 +79,57 @@ internal sealed class FerrofluidFloorFrictionTests
         MethodInfo impulse = GetPhysicsMethod("EvaluateCubeImpactMaxImpulse");
         Assert.That(impulse, Is.Not.Null, "Spin resistance needs a per-contact impulse cap that preserves real impacts.");
 
-        Assert.That((float)impulse!.Invoke(null, [1f, 0f, 0.468f, 1])!, Is.EqualTo(6f), "No closing speed leaves only the fixed kick budget.");
-        Assert.That((float)impulse.Invoke(null, [1f, 1f, 0.468f, 1])!, Is.EqualTo(7.468f), "Translational closing speed adds its (1+e) budget.");
+        Assert.That((float)impulse!.Invoke(null, [1f, 0f, 0.468f, 1])!, Is.EqualTo(2f), "No closing speed leaves only the fixed kick budget.");
+        Assert.That((float)impulse.Invoke(null, [1f, 1f, 0.468f, 1])!, Is.EqualTo(3.468f), "Translational closing speed adds its (1+e) budget.");
         Assert.That((float)impulse.Invoke(null, [1f, 25f, 0.468f, 1])!, Is.GreaterThanOrEqualTo(36.7f), "A real fast impact keeps a large impulse budget.");
         float single = (float)impulse.Invoke(null, [1f, 1f, 0.468f, 1])!;
         float quad = (float)impulse.Invoke(null, [1f, 1f, 0.468f, 4])!;
         Assert.That(quad * 4f, Is.EqualTo(single).Within(0.0001f), "Splitting a pair across four contacts keeps the same total budget.");
-        Assert.That((float)impulse.Invoke(null, [2f, 0f, 0.468f, 1])!, Is.EqualTo(12f), "The kick budget scales with body mass.");
+        Assert.That((float)impulse.Invoke(null, [2f, 0f, 0.468f, 1])!, Is.EqualTo(4f), "The kick budget scales with body mass.");
+    }
+
+    [Test]
+    public void ConfiguredImpactInertiaScaleRespectsResistance()
+    {
+        MethodInfo scale = GetPhysicsMethod("EvaluateConfiguredCubeImpactInverseInertiaScale");
+        Assert.That(scale, Is.Not.Null, "Spin resistance needs a configured per-pair inertia scale.");
+
+        Vector3 fastSpin = new Vector3(1f, 1f, 1f).normalized * 10f;
+        Assert.That((float)scale!.Invoke(null, [fastSpin, 1f])!, Is.EqualTo(1f).Within(0.0001f), "resistance 1 is native behavior");
+        Assert.That((float)scale.Invoke(null, [fastSpin, 2f])!, Is.EqualTo(0.5f).Within(0.0001f));
+        Assert.That((float)scale.Invoke(null, [fastSpin, 8f])!, Is.EqualTo(0.125f).Within(0.0001f), "the default preserves the old 0.125 bias");
+        Assert.That((float)scale.Invoke(null, [fastSpin, 16f])!, Is.EqualTo(0.0625f).Within(0.0001f));
+        Assert.That((float)scale.Invoke(null, [fastSpin, 0f])!, Is.EqualTo(1f).Within(0.0001f), "resistance clamps at the native floor");
+        Assert.That((float)scale.Invoke(null, [fastSpin, 32f])!, Is.EqualTo(0.0625f).Within(0.0001f), "resistance clamps at the configured cap");
+        Assert.That((float)scale.Invoke(null, [new Vector3(0f, 0.5f, 0f), 16f])!, Is.EqualTo(1f).Within(0.0001f), "slow spin always keeps the native tensor");
+    }
+
+    [Test]
+    public void ConfiguredImpactKickBoundsExtraSpinImpulse()
+    {
+        MethodInfo impulse = GetPhysicsMethod("EvaluateConfiguredCubeImpactMaxImpulse");
+        Assert.That(impulse, Is.Not.Null, "The spin kick limit needs a configured per-contact impulse cap.");
+
+        Assert.That((float)impulse!.Invoke(null, [1f, 1f, 0.468f, 1, 0f])!, Is.EqualTo(1.468f).Within(0.0001f), "kick 0 removes the extra spin impulse but keeps translational bounce");
+        Assert.That((float)impulse.Invoke(null, [1f, 0f, 0.468f, 1, 6f])!, Is.EqualTo(6f), "the default kick keeps the old fixed budget");
+        Assert.That(
+            (float)impulse.Invoke(null, [1f, 1f, 0.468f, 1, 10f])!,
+            Is.GreaterThan((float)impulse.Invoke(null, [1f, 1f, 0.468f, 1, 4f])!),
+            "a higher kick limit monotonically raises the extra impulse");
+        Assert.That((float)impulse.Invoke(null, [1f, 1f, 0.468f, 1, 20f])!, Is.EqualTo((float)impulse.Invoke(null, [1f, 1f, 0.468f, 1, 10f])!), "the kick limit clamps at 10");
+        MethodInfo wrapper = GetPhysicsMethod("EvaluateCubeImpactMaxImpulse");
+        Assert.That(
+            (float)wrapper!.Invoke(null, [1f, 1f, 0.468f, 1])!,
+            Is.EqualTo((float)impulse.Invoke(null, [1f, 1f, 0.468f, 1, 6f])!).Within(0.0001f),
+            "the legacy wrapper must keep the old default kick budget");
+    }
+
+    [Test]
+    public void DefaultCubeFloorPairsMatchLikedFeel()
+    {
+        float floor = GetPhysicsFloat("DefaultFloorFriction");
+        Assert.That(MaterialFriction(GetPhysicsFloat("DefaultCubeFloorFriction")) * floor, Is.EqualTo(0.8f).Within(0.001f), "the default slide pair keeps the liked 0.8 grip");
+        Assert.That(MaterialFriction(GetPhysicsFloat("DefaultCubeFloorStaticFriction")) * floor, Is.EqualTo(1.0f).Within(0.001f), "the default static pair keeps the liked 1.0 grip");
     }
 
     [Test]
@@ -140,10 +184,10 @@ internal sealed class FerrofluidFloorFrictionTests
     }
 
     [Test]
-    public void MaximumAngularSpeedIsTwentyRevolutions()
+    public void MaximumAngularSpeedIsThirtyRevolutions()
     {
         float cap = GetPhysicsFloat("MaximumAngularSpeed");
-        Assert.That(cap, Is.EqualTo(20f * 2f * Mathf.PI).Within(0.001f), "The shared cap must be 20 RPS, not the earlier 30.");
+        Assert.That(cap, Is.EqualTo(30f * 2f * Mathf.PI).Within(0.001f), "The shared rotational cap must allow 30 RPS.");
     }
 
     [Test]
@@ -389,9 +433,13 @@ internal sealed class FerrofluidFloorFrictionTests
         Assert.That(GetPhysicsFloat("EnclosureRestitution"), Is.EqualTo(0.468f).Within(0.0001f), "walls must bounce like the floor");
         Assert.That(GetPhysicsFloat("FloorRestitution"), Is.EqualTo(0.468f).Within(0.0001f), "restitution increased 30 percent from 0.36");
         Assert.That(GetPhysicsFloat("DefaultCubeFaceLandingStrength"), Is.EqualTo(0.55f).Within(0.0001f));
-        Assert.That(GetPhysicsFloat("FloorFriction"), Is.EqualTo(0.15f).Within(0.0001f));
-        Assert.That(GetPhysicsFloat("DefaultCubeFloorFriction"), Is.EqualTo(0.25f).Within(0.0001f));
-        Assert.That(GetPhysicsFloat("MaximumCubeFloorFriction"), Is.EqualTo(0.5f).Within(0.0001f));
+        Assert.That(GetPhysicsFloat("FloorFriction"), Is.EqualTo(0.15f).Within(0.0001f), "0.15 stays the normalization reference, not the live default");
+        Assert.That(GetPhysicsFloat("DefaultFloorFriction"), Is.EqualTo(0.6f).Within(0.0001f));
+        Assert.That(GetPhysicsFloat("DefaultCubeFloorFriction"), Is.EqualTo(0.2f).Within(0.0001f));
+        Assert.That(GetPhysicsFloat("DefaultCubeFloorStaticFriction"), Is.EqualTo(0.25f).Within(0.0001f));
+        Assert.That(GetPhysicsFloat("MaximumCubeFloorFriction"), Is.EqualTo(2f).Within(0.0001f), "the face grip slider supports values up to 2");
+        Assert.That(GetPhysicsFloat("DefaultCubeImpactRotationalResistance"), Is.EqualTo(8f).Within(0.0001f));
+        Assert.That(GetPhysicsFloat("DefaultCubeImpactMaximumKickSpeed"), Is.EqualTo(6f).Within(0.0001f));
     }
 
     private static float MaterialFriction(float desired)
@@ -403,9 +451,10 @@ internal sealed class FerrofluidFloorFrictionTests
         Assert.That(MaterialFriction(0f), Is.EqualTo(0f).Within(0.0001f));
         Assert.That(MaterialFriction(0.125f), Is.EqualTo(0.8333f).Within(0.001f), "legacy minimum reproduces 0.125 against the floor");
         Assert.That(MaterialFriction(0.25f), Is.EqualTo(1.6667f).Within(0.001f), "default doubles the previous grip");
-        Assert.That(MaterialFriction(0.5f), Is.EqualTo(3.3333f).Within(0.001f), "cap reaches 3.33x the floor");
+        Assert.That(MaterialFriction(0.5f), Is.EqualTo(3.3333f).Within(0.001f), "0.5 reaches 3.33x the floor");
+        Assert.That(MaterialFriction(2f), Is.EqualTo(13.3333f).Within(0.001f), "the slider cap reaches 13.33x the floor");
         Assert.That(MaterialFriction(-1f), Is.EqualTo(0f).Within(0.0001f));
-        Assert.That(MaterialFriction(2f), Is.EqualTo(3.3333f).Within(0.001f), "values above the cap clamp");
+        Assert.That(MaterialFriction(4f), Is.EqualTo(13.3333f).Within(0.001f), "values above the cap clamp");
     }
 
     private static bool Snap(float gap, float incoming, float resolved, float dt, bool isStay)

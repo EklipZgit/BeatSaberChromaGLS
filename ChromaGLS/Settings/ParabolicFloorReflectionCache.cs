@@ -151,6 +151,8 @@ namespace ChromaGLS.Settings
             RenderTexture previous = RenderTexture.active;
             bool previousSrgb = GL.sRGBWrite;
             RenderTexture staging = RenderTexture.GetTemporary(destination.width, destination.height, 0, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear, 1);
+            staging.filterMode = FilterMode.Bilinear;
+            staging.wrapMode = TextureWrapMode.Clamp;
             try
             {
                 GL.sRGBWrite = false;

@@ -107,10 +107,9 @@ namespace ChromaGLS.Settings
                 for (int b = 0; b < _bodyCount; b++)
                     _bodies[b]!.AdvancePhysics(subDt, subSampleTime);
                 _physicsScene.Simulate(subDt);
+                for (int b = 0; b < _bodyCount; b++)
+                    _bodies[b]!.CaptureCurrentPhysicsPose();
             }
-
-            for (int i = 0; i < _bodyCount; i++)
-                _bodies[i]!.CaptureCurrentPhysicsPose();
         }
 
         internal void Render(float alpha)

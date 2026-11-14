@@ -29,6 +29,7 @@ namespace ChromaGLS.FerrofluidBundle
         private static string OutputDir = null!;
         private static int InitialSceneCount;
         private static bool MetadataWritten;
+        private static Component LiveSettingsBody = null!;
 
         private static readonly List<UnityEngine.Object> Shared = new();
 
@@ -58,6 +59,9 @@ namespace ChromaGLS.FerrofluidBundle
             public float mass;
             public Vector3 inertiaTensor;
             public Quaternion inertiaTensorRotation;
+            public int solverIterations;
+            public int solverVelocityIterations;
+            public string collisionDetectionMode = string.Empty;
             public float cornerDynamicFriction;
             public float cornerStaticFriction;
             public float floorContactDynamicFriction;
@@ -65,6 +69,9 @@ namespace ChromaGLS.FerrofluidBundle
             public float floorMaterialDynamicFriction;
             public float floorMaterialStaticFriction;
             public float floorMaterialBounciness;
+            public string floorColliderType = string.Empty;
+            public Vector3 floorBoundsSize;
+            public Quaternion floorRotation;
         }
 
         [Serializable]
@@ -134,10 +141,23 @@ namespace ChromaGLS.FerrofluidBundle
                 bool dropOnly = caseMode == "controller-drop";
                 bool grabFloorOnly = caseMode == "grab-floor" || caseMode == "grab-floor-tip";
                 bool topMatrixOnly = caseMode == "top-matrix";
-                bool landingOnly = caseMode == "gentle-landing";
+                bool landingOnly = caseMode == "gentle-landing" || caseMode == "landing-plane" || caseMode == "landing-controls";
                 bool floorGripOnly = caseMode == "floor-grip";
+                bool controllerSpinOnly = caseMode == "controller-spin";
+                if (caseMode == "landing-plane"
+                    || Environment.GetEnvironmentVariable("FERROFLUID_USER_GRIP_DEFAULTS") == "1")
+                {
+                    Config.GetType().GetProperty("FerrofluidFloorFriction")!.SetValue(Config, 0.6f);
+                    Config.GetType().GetProperty("FerrofluidCubeFloorFriction")!.SetValue(Config, 0.2f);
+                    Config.GetType().GetProperty("FerrofluidCubeFloorStaticFriction")!.SetValue(Config, 0.25f);
+                    Config.GetType().GetProperty("FerrofluidCubeCornerFriction")!.SetValue(Config, 0.02f);
+                    FloorMaterial.dynamicFriction = 0.6f;
+                    FloorMaterial.staticFriction = 0.6f;
+                }
+                if (Environment.GetEnvironmentVariable("FERROFLUID_LANDING_ASSISTANCE") == "off")
+                    Config.GetType().GetProperty("FerrofluidFloorAssistanceEnabled")!.SetValue(Config, false);
 
-                if (!releaseOnly && !dropOnly && !grabFloorOnly && !landingOnly && !floorGripOnly)
+                if (!releaseOnly && !dropOnly && !grabFloorOnly && !landingOnly && !floorGripOnly && !controllerSpinOnly)
                 {
                     foreach (FerrofluidTopPhysicsAssertions.Case test in FerrofluidTopPhysicsAssertions.Cases())
                     {
@@ -149,6 +169,23 @@ namespace ChromaGLS.FerrofluidBundle
 
                 foreach (float deltaTime in new[] { 0.02f, 1f / 90f })
                 {
+                    if (controllerSpinOnly)
+                    {
+                        foreach (bool held in new[] { false, true })
+                        {
+                            IEnumerator spin = ControllerSpinCase(deltaTime, held, report);
+                            while (spin.MoveNext())
+                                yield return spin.Current;
+                        }
+                        continue;
+                    }
+                    if (caseMode == "landing-controls")
+                    {
+                        IEnumerator live = LiveLandingControlsCase(deltaTime, report);
+                        while (live.MoveNext())
+                            yield return live.Current;
+                        continue;
+                    }
                     if (!releaseOnly && !dropOnly && !grabFloorOnly && !topMatrixOnly && !landingOnly)
                     {
                         foreach (bool held in new[] { false, true })
@@ -168,6 +205,8 @@ namespace ChromaGLS.FerrofluidBundle
                     {
                         foreach (FerrofluidGentleLandingAssertions.Case test in FerrofluidGentleLandingAssertions.Cases(deltaTime))
                         {
+                            if (caseMode == "landing-plane" && test.Face != Vector3.up)
+                                continue;
                             IEnumerator landing = OwnedLandingCase(test, report);
                             while (landing.MoveNext())
                                 yield return landing.Current;
@@ -292,9 +331,7 @@ namespace ChromaGLS.FerrofluidBundle
             floorObject.layer = 3;
             floorObject.transform.position = new Vector3(0f, -0.5f, 0f);
             WorldType.GetMethod("MoveRootToScene", Instance)!.Invoke(world, new object[] { floorObject });
-            BoxCollider floor = floorObject.AddComponent<BoxCollider>();
-            floor.size = new Vector3(200f, 1f, 200f);
-            floor.sharedMaterial = FloorMaterial;
+            Collider floor = CreateValidationFloor(floorObject);
 
             List<FerrofluidTopPhysicsAssertions.Sample> samples;
             GameObject owner = null;
@@ -514,7 +551,14 @@ namespace ChromaGLS.FerrofluidBundle
             object world = Activator.CreateInstance(WorldType, nonPublic: true);
             List<UnityEngine.Object> resources = new();
             List<FerrofluidTopPhysicsAssertions.Sample> samples = new();
+            List<string> landingRows = new()
+            {
+                "time,preSpeed,preVertical,preAngularSpeed,incomingY,assistance,landingStrength,dampingStrength,dampingExponent,startAngle",
+            };
             GameObject owner = null;
+            Component observer = null;
+            FieldInfo observerClock = null;
+            List<string> contactRows = null;
             try
             {
                 GameObject floorObject = new("owned landing validation floor");
@@ -522,13 +566,21 @@ namespace ChromaGLS.FerrofluidBundle
                 floorObject.layer = 3;
                 floorObject.transform.position = new Vector3(0f, -0.5f, 0f);
                 WorldType.GetMethod("MoveRootToScene", Instance)!.Invoke(world, new object[] { floorObject });
-                BoxCollider floor = floorObject.AddComponent<BoxCollider>();
-                floor.size = new Vector3(200f, 1f, 200f);
-                floor.sharedMaterial = FloorMaterial;
+                Collider floor = CreateValidationFloor(floorObject);
                 Component body = NewCube(world, Vector3.up * 10f, test.Rotation, floor);
                 owner = body.gameObject;
                 resources.Add(owner);
                 Rigidbody rb = Body(body);
+                if (Environment.GetEnvironmentVariable("FERROFLUID_LANDING_CONTACTS") == "1")
+                {
+                    Type observerType = Type.GetType(
+                        "ChromaGLS.FerrofluidBundle.LandingContactProbe, Assembly-CSharp",
+                        throwOnError: true)!;
+                    observer = rb.gameObject.AddComponent(observerType);
+                    observerType.GetField("Body")!.SetValue(observer, rb);
+                    observerClock = observerType.GetField("Clock")!;
+                    contactRows = (List<string>)observerType.GetField("Rows")!.GetValue(observer)!;
+                }
                 Collider collider = rb.GetComponentInChildren<Collider>()!;
                 Physics.SyncTransforms();
                 Vector3 support = collider.ClosestPoint(
@@ -544,7 +596,13 @@ namespace ChromaGLS.FerrofluidBundle
                 for (int i = 0; i < steps; i++)
                 {
                     float time = (i + 1) * test.DeltaTime;
+                    Vector3 beforeVelocity = rb.linearVelocity;
+                    float beforeAngularSpeed = rb.angularVelocity.magnitude;
+                    if (observer != null)
+                        observerClock.SetValue(observer, time);
                     step.Invoke(world, new object[] { test.DeltaTime, test.DeltaTime, time });
+                    landingRows.Add(FormattableString.Invariant(
+                        $"{time:R},{beforeVelocity.magnitude:R},{beforeVelocity.y:R},{beforeAngularSpeed:R},{BodyType.GetField("_incomingYVelocity", Instance)!.GetValue(body)},{BodyType.GetField("_floorAssistanceEnabled", Instance)!.GetValue(body)},{BodyType.GetField("_faceLandingStrength", Instance)!.GetValue(body)},{BodyType.GetField("_faceDampingStrength", Instance)!.GetValue(body)},{BodyType.GetField("_faceDampingExponent", Instance)!.GetValue(body)},{BodyType.GetField("_faceDampingStartAngle", Instance)!.GetValue(body)}"));
                     render.Invoke(world, new object[] { 1f });
                     Physics.SyncTransforms();
                     samples.Add(Capture(time, rb, collider));
@@ -574,7 +632,272 @@ namespace ChromaGLS.FerrofluidBundle
                 failure = string.Join(" | ", result.failures),
             });
             WriteSamplesCsv(test.Name, samples);
+            File.WriteAllLines(Path.Combine(OutputDir, $"{test.Name}-controls.csv"), landingRows);
+            if (contactRows != null)
+                File.WriteAllLines(Path.Combine(OutputDir, $"{test.Name}-contacts.csv"), contactRows);
             File.WriteAllText(Path.Combine(OutputDir, $"{test.Name}-landing.json"), JsonUtility.ToJson(result, true));
+        }
+
+        private static Collider CreateValidationFloor(GameObject floorObject)
+        {
+            BoxCollider floor = floorObject.AddComponent<BoxCollider>();
+            floor.size = new Vector3(200f, 1f, 200f);
+            floor.sharedMaterial = FloorMaterial;
+            return floor;
+        }
+
+        private static void ApplyLiveSettings<T>(T configuration)
+            => BodyType.GetMethod("ConfigureContactPhysics", Instance)!.Invoke(LiveSettingsBody, new object[] { configuration! });
+
+        private static IEnumerator ControllerSpinCase(float deltaTime, bool held, RunReport report)
+        {
+            Time.fixedDeltaTime = deltaTime;
+            object world = Activator.CreateInstance(WorldType, nonPublic: true);
+            List<UnityEngine.Object> resources = new();
+            GameObject owner = null;
+            string label = $"controller-spin-{(held ? "held" : "hover")}-dt{deltaTime:F5}";
+            try
+            {
+                GameObject floorObject = new("controller spin validation floor");
+                resources.Add(floorObject);
+                floorObject.layer = 3;
+                floorObject.transform.position = Vector3.down * 0.5f;
+                WorldType.GetMethod("MoveRootToScene", Instance)!.Invoke(world, new object[] { floorObject });
+                Collider floor = CreateValidationFloor(floorObject);
+                Component body = NewCube(world, Vector3.up * 10f, Quaternion.identity, floor);
+                owner = body.gameObject;
+                resources.Add(owner);
+                Rigidbody rb = Body(body);
+                GameObject attach = new("controller spin validation hand");
+                resources.Add(attach);
+                attach.transform.position = rb.position;
+                if (held)
+                    BodyType.GetMethod("Acquire", Instance)!.Invoke(body, new object[] { attach.transform, rb.position });
+
+                float radius = (float)BodyType.GetField("_spinRadius", Instance)!.GetValue(body)!;
+                float expectedCap = 30f * 2f * Mathf.PI;
+                report.checks.Add(new CheckOutcome
+                {
+                    name = $"{label}-native-cap",
+                    passed = Mathf.Abs(rb.maxAngularVelocity - expectedCap) < 0.001f,
+                    failure = $"Expected native cap {expectedCap:R}, actual {rb.maxAngularVelocity:R}.",
+                });
+                MethodInfo step = WorldType.GetMethod("Step", Instance)!;
+                float clock = Time.unscaledTime;
+                foreach ((string direction, Vector2 stick) in new[]
+                {
+                    ("up", Vector2.up),
+                    ("right", Vector2.right),
+                })
+                {
+                    rb.position = Vector3.up * 10f;
+                    rb.rotation = Quaternion.identity;
+                    rb.linearVelocity = Vector3.zero;
+                    rb.angularVelocity = Vector3.zero;
+                    BodyType.GetMethod("SetControllerInput", Instance)!.Invoke(
+                        body,
+                        new object[] { Vector2.zero, stick, Quaternion.identity, Vector3.right });
+                    clock += deltaTime;
+                    step.Invoke(world, new object[] { deltaTime, deltaTime, clock });
+                    Vector3 axis = (Vector3.right * stick.y) - (Vector3.up * (stick.x / 3f));
+                    Vector3 expected = axis * (((held ? 24f : 12f) / radius) * deltaTime);
+                    report.checks.Add(new CheckOutcome
+                    {
+                        name = $"{label}-{direction}-acceleration",
+                        passed = Vector3.Distance(rb.angularVelocity, expected) < 0.003f,
+                        failure = $"Expected angular velocity {expected:R}, actual {rb.angularVelocity:R}.",
+                    });
+                }
+            }
+            finally
+            {
+                if (owner != null)
+                    owner.SetActive(false);
+                WorldType.GetMethod("Dispose", Instance)!.Invoke(world, null);
+                foreach (UnityEngine.Object resource in resources)
+                {
+                    if (resource != null)
+                        UnityEngine.Object.Destroy(resource);
+                }
+            }
+            while (SceneManager.sceneCount > InitialSceneCount)
+                yield return null;
+        }
+
+        private static IEnumerator LiveLandingControlsCase(float deltaTime, RunReport report)
+        {
+            object world = Activator.CreateInstance(WorldType, nonPublic: true);
+            List<UnityEngine.Object> resources = new();
+            GameObject owner = null;
+            IDisposable ui = null;
+            try
+            {
+                GameObject floorObject = new("live landing controls floor");
+                resources.Add(floorObject);
+                floorObject.layer = 3;
+                floorObject.transform.position = Vector3.down * 0.5f;
+                WorldType.GetMethod("MoveRootToScene", Instance)!.Invoke(world, new object[] { floorObject });
+                Collider floor = CreateValidationFloor(floorObject);
+                LiveSettingsBody = NewCube(world, Vector3.up * 10f, Quaternion.identity, floor);
+                owner = LiveSettingsBody.gameObject;
+                resources.Add(owner);
+                Rigidbody rb = Body(LiveSettingsBody);
+                Type configType = Config.GetType();
+                Type uiType = BodyType.Assembly.GetType("ChromaGLS.Settings.FerrofluidSettingsUI", true)!;
+                Type actionType = typeof(Action<>).MakeGenericType(configType);
+                MethodInfo apply = typeof(FerrofluidTopPhysicsValidation).GetMethod(nameof(ApplyLiveSettings), Static)!.MakeGenericMethod(configType);
+                Delegate callback = Delegate.CreateDelegate(actionType, apply);
+                ui = (IDisposable)uiType.GetConstructor(Instance, null, new[] { configType, actionType }, null)!
+                    .Invoke(new object[] { Config, callback });
+                object session = uiType.GetField("_session", Instance)!.GetValue(ui)!;
+                session.GetType().GetMethod("Open", Instance)!.Invoke(session, null);
+                Type physics = BodyType.Assembly.GetType("ChromaGLS.Settings.FerrofluidGrabPhysics", true)!;
+                MethodInfo extent = physics.GetMethod("EvaluateSupportExtent", Static)!;
+                MethodInfo supportPoint = physics.GetMethod("EvaluateSupportExtentWithPoint", Static)!;
+                MethodInfo advance = BodyType.GetMethod("AdvancePhysics", Instance)!;
+                MethodInfo settle = BodyType.GetMethod("ApplyCubeFaceSettling", Instance)!;
+                FieldInfo incomingContactY = BodyType.GetField("_incomingFloorContactYVelocity", Instance);
+
+                void Set(string property, object value) => uiType.GetProperty(property)!.SetValue(ui, value);
+                float Cached(string name) => (float)BodyType.GetField(name, Instance)!.GetValue(LiveSettingsBody)!;
+                void Seed(float angle, float angularSpeed)
+                {
+                    rb.rotation = Quaternion.AngleAxis(angle, Vector3.forward);
+                    object shape = BodyType.GetField("_grabShape", Instance)!.GetValue(LiveSettingsBody)!;
+                    float support = (float)extent.Invoke(null, new[] { shape, rb.rotation, (object)Vector3.down })!;
+                    rb.position = Vector3.up * (support + 0.001f);
+                    rb.linearVelocity = Vector3.zero;
+                    rb.angularVelocity = Vector3.forward * angularSpeed;
+                    BodyType.GetField("_incomingYVelocity", Instance)!.SetValue(LiveSettingsBody, 0f);
+                    incomingContactY?.SetValue(LiveSettingsBody, 0f);
+                }
+                Vector3 SeedPivot(float angle, float angularSpeed)
+                {
+                    Seed(angle, angularSpeed);
+                    object shape = BodyType.GetField("_grabShape", Instance)!.GetValue(LiveSettingsBody)!;
+                    object[] arguments = { shape, rb.rotation, Vector3.down, Vector3.zero };
+                    supportPoint.Invoke(null, arguments);
+                    Vector3 halfExtents = (Vector3)shape.GetType().GetField("HalfExtents", Instance)!.GetValue(shape)!;
+                    Vector3 point = rb.position
+                        + rb.rotation * Vector3.Scale((Vector3)arguments[3], halfExtents * 2f);
+                    rb.linearVelocity = -Vector3.Cross(rb.angularVelocity, point - rb.worldCenterOfMass);
+                    return point;
+                }
+                void Check(string name, bool passed, string details)
+                    => report.checks.Add(new CheckOutcome
+                    {
+                        name = $"live-{name}-dt{deltaTime:F5}",
+                        passed = passed,
+                        failure = passed ? string.Empty : details,
+                    });
+
+                Set("FloorAssistanceEnabled", false);
+                Set("CubeFaceLandingStrength", 1f);
+                Set("CubeFaceDampingStrength", 3f);
+                Set("CubeFaceDampingExponent", 4f);
+                Set("CubeFaceDampingStartAngle", 8f);
+                Check("cached-before-save",
+                    !(bool)BodyType.GetField("_floorAssistanceEnabled", Instance)!.GetValue(LiveSettingsBody)!
+                        && Cached("_faceLandingStrength") == 1f
+                        && Cached("_faceDampingStrength") == 3f
+                        && Cached("_faceDampingExponent") == 4f
+                        && Cached("_faceDampingStartAngle") == 8f,
+                    "UI preview must update the native cube's cached controls without Save.");
+
+                Set("CubeFaceDampingStrength", 0f);
+                Seed(0.5f, -1f);
+                advance.Invoke(LiveSettingsBody, new object[] { deltaTime, 0f });
+                float assistanceOff = rb.angularVelocity.z;
+                Set("FloorAssistanceEnabled", true);
+                Seed(0.5f, -1f);
+                advance.Invoke(LiveSettingsBody, new object[] { deltaTime, 0f });
+                float assistanceOn = rb.angularVelocity.z;
+                Set("CubeFaceLandingStrength", 0f);
+                Seed(0.5f, -1f);
+                advance.Invoke(LiveSettingsBody, new object[] { deltaTime, 0f });
+                float impulseOff = rb.angularVelocity.z;
+                Check("assistance-and-impulse-before-save",
+                    Mathf.Abs(assistanceOff + 1f) < 0.002f
+                        && Mathf.Abs(impulseOff + 1f) < 0.002f
+                        && Mathf.Abs(assistanceOn + (0.5f * Mathf.Deg2Rad / deltaTime)) < 0.01f,
+                    $"Angular speeds: assistance off={assistanceOff:R}, on={assistanceOn:R}, impulse zero={impulseOff:R}.");
+
+                Set("CubeFaceLandingStrength", 1f);
+                Vector3 pivot = SeedPivot(0.5f, -4f);
+                float incomingPivotY = rb.linearVelocity.y;
+                float pivotContactSpeed = rb.GetPointVelocity(pivot).magnitude;
+                float pivotBodySpeed = rb.linearVelocity.magnitude;
+                advance.Invoke(LiveSettingsBody, new object[] { deltaTime, 0f });
+                float expectedPivotSpin = -(0.5f * Mathf.Deg2Rad / deltaTime);
+                Check("quiet-edge-pivot-brakes-before-save",
+                    Mathf.Abs(incomingPivotY) > 0.75f
+                        && pivotBodySpeed < 1.5f
+                        && pivotContactSpeed < 0.001f
+                        && Mathf.Abs(rb.angularVelocity.z - expectedPivotSpin) < 0.01f,
+                    $"A stationary edge must remain eligible: COM y={incomingPivotY:R}, contact speed={pivotContactSpeed:R}, angular={rb.angularVelocity.z:R}, expected={expectedPivotSpin:R}.");
+
+                Set("CubeFaceLandingStrength", 0f);
+                Set("CubeFaceDampingStrength", 1f);
+                Set("CubeFaceDampingExponent", 2f);
+                Set("CubeFaceDampingStartAngle", 10f);
+                pivot = SeedPivot(2f, 4f);
+                incomingPivotY = rb.linearVelocity.y;
+                pivotContactSpeed = rb.GetPointVelocity(pivot).magnitude;
+                advance.Invoke(LiveSettingsBody, new object[] { deltaTime, 0f });
+                settle.Invoke(LiveSettingsBody, new object[] { 0.001f, deltaTime });
+                float expectedPivotDamping = 4f * Mathf.Exp(-25f * deltaTime);
+                Check("quiet-edge-retreat-damps-before-save",
+                    Mathf.Abs(incomingPivotY) > 0.75f
+                        && pivotContactSpeed < 0.001f
+                        && Mathf.Abs(rb.angularVelocity.z - expectedPivotDamping) < 0.01f,
+                    $"Rocking around a stationary edge must damp: COM y={incomingPivotY:R}, contact speed={pivotContactSpeed:R}, angular={rb.angularVelocity.z:R}, expected={expectedPivotDamping:R}.");
+
+                Set("CubeFaceDampingStrength", 0f);
+                Set("CubeFaceLandingStrength", 1f);
+                Seed(0.5f, -4f);
+                rb.linearVelocity = Vector3.down * 2f;
+                advance.Invoke(LiveSettingsBody, new object[] { deltaTime, 0f });
+                Check("fast-face-impact-remains-native",
+                    Mathf.Abs(rb.angularVelocity.z + 4f) < 0.002f,
+                    $"A fast drop must not be treated as a quiet landing: angular={rb.angularVelocity.z:R}.");
+                Set("CubeFaceLandingStrength", 0f);
+
+                foreach ((float strength, float exponent, float startAngle, float expectedRate) in new[]
+                {
+                    (0f, 2f, 10f, 0f),
+                    (1f, 2f, 10f, 25f),
+                    (2f, 2f, 10f, 50f),
+                    (1f, 0f, 10f, 1f),
+                    (1f, 2f, 1f, 0f),
+                })
+                {
+                    Set("CubeFaceDampingStrength", strength);
+                    Set("CubeFaceDampingExponent", exponent);
+                    Set("CubeFaceDampingStartAngle", startAngle);
+                    Seed(2f, 1f);
+                    settle.Invoke(LiveSettingsBody, new object[] { 0.001f, deltaTime });
+                    float actual = rb.angularVelocity.z;
+                    float expected = Mathf.Exp(-expectedRate * deltaTime);
+                    Check($"damping-{strength}-{exponent}-{startAngle}-before-save",
+                        Mathf.Abs(actual - expected) < 0.002f,
+                        $"Expected angular speed {expected:R}, actual {actual:R}.");
+                }
+            }
+            finally
+            {
+                ui?.Dispose();
+                if (owner != null)
+                    owner.SetActive(false);
+                LiveSettingsBody = null!;
+                WorldType.GetMethod("Dispose", Instance)!.Invoke(world, null);
+                foreach (UnityEngine.Object resource in resources)
+                {
+                    if (resource != null)
+                        UnityEngine.Object.Destroy(resource);
+                }
+            }
+            while (SceneManager.sceneCount > InitialSceneCount)
+                yield return null;
         }
 
         private static IEnumerator FloorGripCase(float deltaTime, bool held, int direction, RunReport report)
@@ -598,9 +921,7 @@ namespace ChromaGLS.FerrofluidBundle
                 floorObject.layer = 3;
                 floorObject.transform.position = new Vector3(0f, -0.5f, 0f);
                 WorldType.GetMethod("MoveRootToScene", Instance)!.Invoke(world, new object[] { floorObject });
-                BoxCollider floor = floorObject.AddComponent<BoxCollider>();
-                floor.size = new Vector3(200f, 1f, 200f);
-                floor.sharedMaterial = FloorMaterial;
+                Collider floor = CreateValidationFloor(floorObject);
                 Component body = NewCube(world, Vector3.up, Quaternion.identity, floor);
                 owner = body.gameObject;
                 resources.Add(owner);
@@ -736,9 +1057,7 @@ namespace ChromaGLS.FerrofluidBundle
                 resources.Add(floorObject);
                 floorObject.transform.position = new Vector3(0f, -0.5f, 0f);
                 WorldType.GetMethod("MoveRootToScene", Instance)!.Invoke(world, new object[] { floorObject });
-                BoxCollider floor = floorObject.AddComponent<BoxCollider>();
-                floor.size = new Vector3(200f, 1f, 200f);
-                floor.sharedMaterial = FloorMaterial;
+                Collider floor = CreateValidationFloor(floorObject);
                 Component body = NewCube(world, Vector3.up, Quaternion.identity, floor);
                 owner = body.gameObject;
                 resources.Add(owner);
@@ -872,9 +1191,7 @@ namespace ChromaGLS.FerrofluidBundle
             floorObject.layer = 3;
             floorObject.transform.position = new Vector3(0f, -0.5f, 0f);
             WorldType.GetMethod("MoveRootToScene", Instance)!.Invoke(world, new object[] { floorObject });
-            BoxCollider floor = floorObject.AddComponent<BoxCollider>();
-            floor.size = new Vector3(200f, 1f, 200f);
-            floor.sharedMaterial = FloorMaterial;
+            Collider floor = CreateValidationFloor(floorObject);
 
             string name = $"controller-drop-dt{deltaTime:F5}";
             List<FerrofluidTopPhysicsAssertions.Sample> rampSamples = new();
@@ -1058,6 +1375,7 @@ namespace ChromaGLS.FerrofluidBundle
             MetadataWritten = true;
             PhysicsMaterial corner = (PhysicsMaterial)BodyType.GetField("_cornerMaterial", Instance)!.GetValue(body)!;
             PhysicsMaterial floorContact = (PhysicsMaterial)BodyType.GetField("_floorContactMaterial", Instance)!.GetValue(body)!;
+            Collider? floorCollider = (Collider?)BodyType.GetField("_floorCollider", Instance)!.GetValue(body);
             ColliderMetadata metadata = new()
             {
                 colliderType = collider.GetType().Name,
@@ -1066,6 +1384,9 @@ namespace ChromaGLS.FerrofluidBundle
                 mass = rb.mass,
                 inertiaTensor = rb.inertiaTensor,
                 inertiaTensorRotation = rb.inertiaTensorRotation,
+                solverIterations = rb.solverIterations,
+                solverVelocityIterations = rb.solverVelocityIterations,
+                collisionDetectionMode = rb.collisionDetectionMode.ToString(),
                 cornerDynamicFriction = corner.dynamicFriction,
                 cornerStaticFriction = corner.staticFriction,
                 floorContactDynamicFriction = floorContact.dynamicFriction,
@@ -1073,6 +1394,9 @@ namespace ChromaGLS.FerrofluidBundle
                 floorMaterialDynamicFriction = FloorMaterial.dynamicFriction,
                 floorMaterialStaticFriction = FloorMaterial.staticFriction,
                 floorMaterialBounciness = FloorMaterial.bounciness,
+                floorColliderType = floorCollider != null ? floorCollider.GetType().Name : string.Empty,
+                floorBoundsSize = floorCollider != null ? floorCollider.bounds.size : Vector3.zero,
+                floorRotation = floorCollider != null ? floorCollider.transform.rotation : Quaternion.identity,
             };
             if (collider is BoxCollider box)
             {
