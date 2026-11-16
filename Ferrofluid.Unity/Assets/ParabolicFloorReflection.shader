@@ -6,6 +6,8 @@ Shader "Hidden/ChromaGLS/ParabolicFloorReflection"
         _BakeBounds ("World XZ Bounds", Vector) = (0, 0, 1, 1)
         _BloomMultiplier ("Native Bloom Payload", Float) = 0
         _BakeSample ("Subpixel Offset And Weight", Vector) = (0, 0, 1, 0)
+        [HideInInspector] _CorePatternTex ("Core Pattern", 2D) = "white" {}
+        [HideInInspector] _CorePatternEnabled ("Core Pattern Enabled", Float) = 0
         // Graphics.Blit only binds its source when the material exposes _MainTex.
         [HideInInspector] _MainTex ("Source", 2D) = "black" {}
         [HideInInspector] _ReflectionBloom ("Native Bloom", 2D) = "black" {}
@@ -31,17 +33,21 @@ Shader "Hidden/ChromaGLS/ParabolicFloorReflection"
             // The Save bake offsets each of four coverage passes by a texel fraction in .xy and
             // weights every channel by .z so quarter-strength alpha keeps the native bloom payload.
             float4 _BakeSample;
+            sampler2D _CorePatternTex;
+            float _CorePatternEnabled;
 
             struct Input
             {
                 float4 vertex : POSITION;
                 float4 color : COLOR;
+                float2 uv : TEXCOORD0;
             };
 
             struct Varyings
             {
                 float4 position : SV_POSITION;
                 float4 color : COLOR;
+                float2 uv : TEXCOORD0;
             };
 
             Varyings Vert(Input input)
@@ -54,12 +60,16 @@ Shader "Hidden/ChromaGLS/ParabolicFloorReflection"
                 output.position.y = -output.position.y;
             #endif
                 output.color = input.color * _Color;
+                output.uv = input.uv;
                 return output;
             }
 
             float4 Frag(Varyings input) : SV_Target
             {
-                return float4(input.color.rgb * input.color.a, input.color.a * _BloomMultiplier) * _BakeSample.z;
+                // The native MAIN_TEXTURE variant masks emission with the texture alpha.
+                float mask = lerp(1.0, tex2D(_CorePatternTex, input.uv).a, _CorePatternEnabled);
+                float alpha = input.color.a * mask;
+                return float4(input.color.rgb * alpha, alpha * _BloomMultiplier) * _BakeSample.z;
             }
             ENDCG
         }

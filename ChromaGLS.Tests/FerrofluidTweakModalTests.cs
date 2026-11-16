@@ -637,7 +637,7 @@ internal sealed class FerrofluidTweakModalTests
         Assert.That((string?)controls[11].Attribute("value"), Is.EqualTo("ferrofluid-body-enabled"), "the visibility toggles must follow the floor physics group");
         Assert.That((string?)controls[12].Attribute("value"), Is.EqualTo("ferrofluid-spikes-enabled"));
         Assert.That(controls.Skip(13).All(element => element.Name.LocalName != "bool-setting"), Is.True, "all on/off toggles must precede the remaining sliders");
-        Assert.That(controls.Count(element => element.Attribute("value") != null), Is.EqualTo(82), "all eighty-two control bindings must remain after regrouping");
+        Assert.That(controls.Count(element => element.Attribute("value") != null), Is.EqualTo(79), "all seventy-nine control bindings must remain after regrouping");
         Assert.That(controls.Select(element => (string?)element.Attribute("value")).Distinct().Count(), Is.EqualTo(controls.Count(element => element.Attribute("value") != null)), "every binding must appear exactly once");
         Assert.That((string?)scroll.Elements().First().Attribute("spacing"), Is.EqualTo("5"), "section spacing must visually separate the groups");
     }

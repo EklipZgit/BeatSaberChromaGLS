@@ -9,6 +9,10 @@ namespace ChromaGLS.Settings
     // The active UI pointer aims one magnet. The other controller supplies a magnet at its hand position.
     internal sealed partial class FerrofluidMagnetController
     {
+#if !V1_29_1
+        private const float PointerTriggerThreshold = 0.1f;
+#endif
+
         private readonly Transform? _leftPointer;
         private readonly Transform? _rightPointer;
         private readonly List<RaycastResult>? _raycastScratch;
@@ -20,6 +24,9 @@ namespace ChromaGLS.Settings
         private readonly Component? _leftHand;
         private readonly Component? _rightHand;
         private readonly bool _hasControllers;
+#if !V1_29_1
+        private VRLaserPointer? _dualGrabBeam;
+#endif
 #if V1_29_1 && FERROFLUID_TWEAKS
         private readonly FirstPersonFlyingController? _fpfc;
 #endif
@@ -282,6 +289,67 @@ namespace ChromaGLS.Settings
             if (overGrabbable)
                 _vrPointer!._cursorTransform.gameObject.SetActive(false);
         }
+
+#if !V1_29_1
+        // While both grips are held the non-selected hand still aims its own grab; show that
+        // hand's existing laser as an aim beam only. The beam never becomes a menu cursor or a
+        // second EventSystem pointer, and the game's own selected pointer is never touched.
+        internal void UpdateDualGrabPointer(float leftTrigger, float rightTrigger)
+        {
+            if (!_hasControllers
+                || !_vrPointer!.isActiveAndEnabled
+                || !_eventSystem!.isActiveAndEnabled
+                || !_vrPointer._hasLaserPointers
+                || leftTrigger <= PointerTriggerThreshold
+                || rightTrigger <= PointerTriggerThreshold)
+            {
+                ResetDualGrabPointer();
+                return;
+            }
+
+            VRController selected = GetSelectedController(_vrPointer);
+            VRController other = (VRController)(ReferenceEquals(selected, _leftHand) ? _rightHand! : _leftHand!);
+            if (!selected.active || !other.active)
+            {
+                ResetDualGrabPointer();
+                return;
+            }
+
+            float length = _vrPointer._defaultLaserPointerLength;
+            bool hit = TryGetPointerState(other, out _, out RaycastResult hovering) && hovering.distance > 0f;
+            if (hit)
+                length = hovering.distance;
+
+            VRLaserPointer beam = ReferenceEquals(other, _leftHand)
+                ? _vrPointer._leftLaserPointer
+                : _vrPointer._rightLaserPointer;
+            beam.SetLocalPosition(new Vector3(0f, 0f, length / 2f));
+            beam.SetLocalScale(new Vector3(_vrPointer._laserPointerWidth, _vrPointer._laserPointerWidth, length));
+            beam.SetFadeDistance(hit ? Mathf.Epsilon : 1f);
+            beam.gameObject.SetActive(true);
+            _dualGrabBeam = beam;
+        }
+
+        internal void ResetDualGrabPointer()
+        {
+            // Only the beam this feature activated may be hidden; the selected pointer's beam is
+            // owned by the game and stays untouched.
+            if (_dualGrabBeam != null
+                && _vrPointer != null
+                && !ReferenceEquals(_dualGrabBeam, _vrPointer._laserPointer))
+                _dualGrabBeam.gameObject.SetActive(false);
+            _dualGrabBeam = null;
+        }
+#else
+        // 1.29.1's VRPointer owns a single shared laser; there is no second beam to show.
+        internal void UpdateDualGrabPointer(float leftTrigger, float rightTrigger)
+        {
+        }
+
+        internal void ResetDualGrabPointer()
+        {
+        }
+#endif
 
         // Held objects track the same aim anchor the laser pointer uses.
         internal static Transform GetAttachTransform(VRController controller)

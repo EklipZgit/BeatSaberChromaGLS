@@ -610,11 +610,6 @@ namespace ChromaGLS.Settings
             float spikeFactor = FerrofluidGpuSimulation.EvaluateSpikeShape(
                 config.FerrofluidSpikeBaseSize,
                 config.FerrofluidSpikeHeightScale).x;
-            float tipRoundness = Mathf.Clamp01(config.FerrofluidPrimitiveTipRoundness);
-            float tipSharpness = shape == FerrofluidSurfaceShape.Torus
-                ? 0f
-                : Mathf.Clamp01(config.FerrofluidPrimitiveTipCapRounding);
-            float capRounding = shape == FerrofluidSurfaceShape.Torus ? 1f : 1f - tipSharpness;
             float cutoff = FerrofluidGpuSimulation.EvaluateSpikeBaseCutoff(config.FerrofluidSpikeBaseCutoff);
             float resultDistance = 1f;
             float nearestDistance = 10000000000f;
@@ -643,33 +638,25 @@ namespace ChromaGLS.Settings
             }
 
             resultDistance = Mathf.Clamp01(resultDistance * spikeFactor);
-
-            if (capRounding > 0f)
-            {
-                resultDistance = AlmostIdentity(
-                    resultDistance,
-                    shape == FerrofluidSurfaceShape.Torus ? 0.3f : 0.12f * capRounding,
-                    shape == FerrofluidSurfaceShape.Torus ? 0.05f : 0.02f * capRounding);
-            }
+            resultDistance = AlmostIdentity(
+                resultDistance,
+                shape == FerrofluidSurfaceShape.Torus ? 0.3f : 0.12f,
+                shape == FerrofluidSurfaceShape.Torus ? 0.05f : 0.02f);
 
             float coneHeight = 1f - resultDistance;
             coneHeight = coneHeight * coneHeight * (3f - (2f * coneHeight));
-            float roundedHeight = Mathf.Sqrt(Mathf.Max(0f, 1f - (resultDistance * resultDistance)));
-            float spikeHeight = Mathf.Lerp(
-                coneHeight,
-                roundedHeight,
-                shape == FerrofluidSurfaceShape.Torus ? 0.2f : tipRoundness);
-            float sharpConeHeight = Mathf.Lerp(
-                shape == FerrofluidSurfaceShape.Torus
-                    ? Mathf.Clamp01((1f - resultDistance) / 0.95f)
-                    : Mathf.Clamp01(1f - resultDistance),
-                roundedHeight,
-                shape == FerrofluidSurfaceShape.Torus ? 0f : tipRoundness);
-            if (shape != FerrofluidSurfaceShape.Torus)
+            float spikeHeight;
+            float sharpConeHeight;
+            if (shape == FerrofluidSurfaceShape.Torus)
             {
-                float sharpWarp = 2f * tipSharpness;
-                spikeHeight = EvaluateTipHeightWarp(spikeHeight, sharpWarp);
-                sharpConeHeight = EvaluateTipHeightWarp(sharpConeHeight, sharpWarp);
+                float roundedHeight = Mathf.Sqrt(Mathf.Max(0f, 1f - (resultDistance * resultDistance)));
+                spikeHeight = Mathf.Lerp(coneHeight, roundedHeight, 0.2f);
+                sharpConeHeight = Mathf.Clamp01((1f - resultDistance) / 0.95f);
+            }
+            else
+            {
+                spikeHeight = coneHeight;
+                sharpConeHeight = Mathf.Clamp01(1f - resultDistance);
             }
 
             float boundaryVisibility = cutoff > 0f
@@ -749,14 +736,6 @@ namespace ChromaGLS.Settings
                 (restPosition * 0.5f) + (Vector2.one * 0.5f),
                 roundness,
                 yawDegrees);
-        }
-
-        // CPU copy of FerrofluidTipHeightWarp in FerrofluidCommon.cginc.
-        internal static float EvaluateTipHeightWarp(float h, float k)
-        {
-            float t = Mathf.Clamp01((2f * h) - 1f);
-            float d = 1f + (k * (1f - t) * t * t);
-            return h - (0.5f * k * (1f - t) * t * t * t / d);
         }
 
         private static float AlmostIdentity(float x, float m, float n)
@@ -952,6 +931,7 @@ namespace ChromaGLS.Settings
                         otherHovered!.Acquire(FerrofluidMagnetController.GetAttachTransform(other), otherHovering.worldPosition);
                 }
 
+                _grabInput.UpdateDualGrabPointer(leftTrigger, rightTrigger);
                 ApplyMagnetHeightAmplification(_cube != null ? _cube.Grabbable : null, hovered, controller, trigger);
                 ApplyMagnetHeightAmplification(_sphere != null ? _sphere.Grabbable : null, hovered, controller, trigger);
                 ApplyMagnetHeightAmplification(_fluidCube != null ? _fluidCube.Grabbable : null, hovered, controller, trigger);
@@ -977,7 +957,9 @@ namespace ChromaGLS.Settings
             }
 
             // The acquisition decision one hand's trigger crossing makes against its own hovered
-            // target; separated so native validation can drive the real arbitration path.
+            // target; separated so native validation can drive the real arbitration path. An
+            // already-held target stays eligible for a second grip when ownership allows it, but
+            // a held target no hand owns (debug spin attach) can never be grabbed.
             internal static bool EvaluateGrabDecision(
                 FerrofluidGrabOwnership ownership,
                 object? selectedHand,
@@ -988,7 +970,7 @@ namespace ChromaGLS.Settings
                 => selectedHand != null
                     && (selectedIsLeft ? leftCrossing : rightCrossing)
                     && hovered != null
-                    && !hovered.IsHeld
+                    && (!hovered.IsHeld || ownership.OwnerOf(hovered) != null)
                     && ownership.TryAcquire(selectedHand, hovered);
 
             private void ApplyMagnetHeightAmplification(
@@ -1031,21 +1013,31 @@ namespace ChromaGLS.Settings
                     ReferenceEquals(grabbable, hovered),
                     _grabInput!.LeftController,
                     _grabInput.RightController,
-                    out object? dominantHand,
-                    out object? nonDominantHand);
-                if (dominantHand is VRController dominant)
+                    out object? forceHand,
+                    out object? spinHand);
+                if (forceHand is VRController force)
+                    forceStick = _grabInput.SampleForceInput(force);
+
+                if (spinHand is VRController spinner)
                 {
-                    forceStick = _grabInput.SampleForceInput(dominant);
-                    pointerRotation = FerrofluidMagnetController.GetAttachTransform(dominant).rotation;
+                    spinStick = _grabInput.SampleSpinInput(spinner);
+                    pointerRotation = FerrofluidMagnetController.GetAttachTransform(spinner).rotation;
                 }
 
-                if (nonDominantHand is VRController nonDominant)
-                    spinStick = _grabInput.SampleSpinInput(nonDominant);
+                // On a shared target each holder's own stick spins the same body; opposite input
+                // cancels and two hands cannot push past the single-stick range.
+                object? secondaryOwner = _grabOwnership.SecondaryOwnerOf(grabbable);
+                if (secondaryOwner is VRController secondHolder)
+                    spinStick = Vector2.ClampMagnitude(spinStick + _grabInput.SampleSpinInput(secondHolder), 1f);
 
                 grabbable.SetControllerInput(forceStick, spinStick, pointerRotation, playerRight);
                 grabbable.SetGrabDepthInput(
-                    dominantHand is VRController holder && grabbable.IsHeld
+                    spinHand is VRController holder && grabbable.IsHeld
                         ? _grabInput.SampleGrabDepthInput(holder)
+                        : 0);
+                grabbable.SetSecondaryGrabDepthInput(
+                    secondaryOwner is VRController secondDepth && grabbable.IsHeld
+                        ? _grabInput.SampleGrabDepthInput(secondDepth)
                         : 0);
             }
 
@@ -1054,13 +1046,20 @@ namespace ChromaGLS.Settings
                 if (grabbable == null)
                     return;
 
-                if (_grabOwnership!.OwnerOf(grabbable) is not VRController holder)
-                    return;
-
-                if (!holder.active || FerrofluidGrabPhysics.ShouldReleaseGrab(holder.triggerValue))
+                // Each grip releases on its own hand's trigger; releasing one hand on a shared
+                // target keeps the other grip, and the surviving grip is promoted to primary.
+                if (_grabOwnership!.SecondaryOwnerOf(grabbable) is VRController secondary
+                    && (!secondary.active || FerrofluidGrabPhysics.ShouldReleaseGrab(secondary.triggerValue)))
                 {
-                    _grabOwnership.ReleaseTarget(grabbable);
-                    grabbable.Release();
+                    _grabOwnership.ReleaseHand(secondary);
+                    grabbable.ReleaseGrip(FerrofluidMagnetController.GetAttachTransform(secondary));
+                }
+
+                if (_grabOwnership.OwnerOf(grabbable) is VRController holder
+                    && (!holder.active || FerrofluidGrabPhysics.ShouldReleaseGrab(holder.triggerValue)))
+                {
+                    _grabOwnership.ReleaseHand(holder);
+                    grabbable.ReleaseGrip(FerrofluidMagnetController.GetAttachTransform(holder));
                 }
             }
 
@@ -1361,6 +1360,7 @@ namespace ChromaGLS.Settings
                 _menuNoteContacts = null;
                 _floorCollider = null;
                 _cameraCollision = null;
+                _grabInput?.ResetDualGrabPointer();
                 _grabInput = null;
                 _grabOwnership = null;
                 if (_enclosureMaterial != null)
@@ -1600,10 +1600,11 @@ namespace ChromaGLS.Settings
 
         private void OnDestroy()
         {
-            _simulation?.Dispose();
-            _simulation = null;
+            // The floor shadow clears bindings on the still-live surface material.
             _floorShadow?.Dispose();
             _floorShadow = null;
+            _simulation?.Dispose();
+            _simulation = null;
         }
 
         // A missed ray still attracts the nearest visible surface, with strength reduced by the physical gap.

@@ -217,7 +217,6 @@ namespace ChromaGLS.FerrofluidBundle
                 material.SetFloat("_HeightFactor", 0.38f);
                 material.SetFloat("_SpikeFactor", 1f / 3f);
                 material.SetFloat("_SpikeBaseCutoff", 0.1f);
-                material.SetFloat("_PrimitiveTipRoundness", 0.2f);
                 material.SetFloat("_CoarseCandidateSize", candidateSize);
                 material.SetFloat("_PointerRadius", 5.1f);
                 material.SetFloat("_MaximumSlide", 4.1f);

@@ -605,30 +605,6 @@ namespace ChromaGLS.Settings
         }
 
         [UsedImplicitly]
-        [UIValue("ferrofluid-primitive-tip-roundness")]
-        public float FerrofluidPrimitiveTipRoundness
-        {
-            get => _config.FerrofluidPrimitiveTipRoundness;
-            set => Preview(config => config.FerrofluidPrimitiveTipRoundness = value);
-        }
-
-        [UsedImplicitly]
-        [UIValue("ferrofluid-primitive-tip-cap-rounding")]
-        public float FerrofluidPrimitiveTipCapRounding
-        {
-            get => _config.FerrofluidPrimitiveTipCapRounding;
-            set => Preview(config => config.FerrofluidPrimitiveTipCapRounding = value);
-        }
-
-        [UsedImplicitly]
-        [UIValue("ferrofluid-primitive-tip-aspect-correction")]
-        public float FerrofluidPrimitiveTipAspectCorrection
-        {
-            get => _config.FerrofluidPrimitiveTipAspectCorrection;
-            set => Preview(config => config.FerrofluidPrimitiveTipAspectCorrection = value);
-        }
-
-        [UsedImplicitly]
         [UIValue("ferrofluid-primitive-flatten-radius")]
         public float FerrofluidPrimitiveFlattenRadius
         {

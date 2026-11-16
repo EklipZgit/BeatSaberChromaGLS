@@ -18,6 +18,9 @@ namespace ChromaGLS.Settings
         private static readonly int UseMaskId = Shader.PropertyToID("_FerroShadowUseMask");
         private static readonly int MaskId = Shader.PropertyToID("_FerroShadowMask");
         private static readonly int MaskBoundsId = Shader.PropertyToID("_FerroShadowMaskBounds");
+        private static readonly int ReflectionShadowMaskId = Shader.PropertyToID("_FerrofluidReflectionShadowMask");
+        private static readonly int ReflectionShadowBoundsId = Shader.PropertyToID("_FerrofluidReflectionShadowBounds");
+        private static readonly int ReflectionShadowParametersId = Shader.PropertyToID("_FerrofluidReflectionShadowParameters");
 
         private readonly Transform _target;
         private readonly FerrofluidSurfaceShape _shape;
@@ -30,6 +33,8 @@ namespace ChromaGLS.Settings
         private readonly MaterialPropertyBlock _block = new();
         private readonly FerrofluidGpuSimulation? _simulation;
         private readonly FerrofluidSpikeShadowMask? _mask;
+        private bool _visible = true;
+        private Vector4 _reflectionParameters;
 
         internal FerrofluidFloorShadow(
             Transform target,
@@ -65,8 +70,15 @@ namespace ChromaGLS.Settings
             _renderer.receiveShadows = false;
             _renderer.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.Off;
             _renderer.reflectionProbeUsage = UnityEngine.Rendering.ReflectionProbeUsage.Off;
+
+            // One shared binding feeds the surface shader's reflection dimming; the
+            // per-frame Update only refreshes the world bounds and fade parameters.
             if (_simulation != null)
+            {
                 _mask = new FerrofluidSpikeShadowMask(_simulation.SurfaceMaterial, shader);
+                _simulation.SurfaceMaterial.SetTexture(ReflectionShadowMaskId, _mask.Texture);
+            }
+
             Update();
         }
 
@@ -134,11 +146,23 @@ namespace ChromaGLS.Settings
                 _mask.Update(_simulation.SurfaceMesh, localToWorld, center, maskInvExtent, _floorY, _slope, softness);
                 _block.SetFloat(UseMaskId, 1f);
                 _block.SetTexture(MaskId, _mask.Texture);
-                _block.SetVector(MaskBoundsId, new Vector4(
+                Vector4 maskBounds = new(
                     center.x - maskExtent.x,
                     center.y - maskExtent.y,
                     0.5f / maskExtent.x,
-                    0.5f / maskExtent.y));
+                    0.5f / maskExtent.y);
+                _block.SetVector(MaskBoundsId, maskBounds);
+
+                // Reflection dimming reads the same world bounds off the surface material;
+                // the fade reaches one support distance up and the flag follows visibility.
+                Material surface = _simulation!.SurfaceMaterial;
+                surface.SetVector(ReflectionShadowBoundsId, maskBounds);
+                _reflectionParameters = new Vector4(
+                    _floorY,
+                    1f / Mathf.Max(0.05f, supportDown),
+                    0.85f,
+                    _visible ? 1f : 0f);
+                surface.SetVector(ReflectionShadowParametersId, _reflectionParameters);
                 quadExtent = maskExtent;
             }
             else
@@ -160,12 +184,28 @@ namespace ChromaGLS.Settings
 
         internal void SetVisible(bool visible)
         {
+            _visible = visible;
             if (_shadowObject != null)
                 _shadowObject.SetActive(visible);
+            if (_mask != null)
+            {
+                _reflectionParameters.w = visible ? 1f : 0f;
+                _simulation!.SurfaceMaterial.SetVector(ReflectionShadowParametersId, _reflectionParameters);
+            }
         }
 
         public void Dispose()
         {
+            if (_mask != null)
+            {
+                // Clear the live surface material before the mask dies so no frame can
+                // sample a disposed reflection shadow texture.
+                Material surface = _simulation!.SurfaceMaterial;
+                _reflectionParameters.w = 0f;
+                surface.SetVector(ReflectionShadowParametersId, _reflectionParameters);
+                surface.SetTexture(ReflectionShadowMaskId, null);
+            }
+
             if (_shadowObject != null)
             {
                 _shadowObject.SetActive(false);

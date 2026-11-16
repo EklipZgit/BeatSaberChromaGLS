@@ -42,9 +42,6 @@ namespace ChromaGLS.Settings
                 GlobalSpikeFlatten = Mathf.Clamp01(config.FerrofluidPrimitiveGlobalFlatten),
                 SphereBulgeScale = Mathf.Clamp(config.FerrofluidSphereBulgeScale, 0f, 1.5f),
                 CellMetric = FerrofluidGpuSimulation.EvaluatePrimitiveCellMetric(config.FerrofluidPrimitiveSpikeSize),
-                TipRoundness = Mathf.Clamp01(config.FerrofluidPrimitiveTipRoundness),
-                TipAspectCorrection = Mathf.Clamp(config.FerrofluidPrimitiveTipAspectCorrection, 0f, 4f),
-                PrimitiveWorldScale = sourceWorldScale * 0.9f,
                 SpikeBaseCutoff = FerrofluidGpuSimulation.EvaluateSpikeBaseCutoff(config.FerrofluidSpikeBaseCutoff),
                 SpikesEnabled = config.FerrofluidSpikesEnabled ? 1f : 0f,
                 SpringStrength = Mathf.Clamp(config.FerrofluidSpikeSpringStrength, 1f, 800f),
@@ -132,21 +129,6 @@ namespace ChromaGLS.Settings
         internal static float EvaluateSpikeMoundResponse(float response, float curvature)
         {
             return 1f - Mathf.Pow(1f - Mathf.Clamp01(response), curvature);
-        }
-
-        // Mirrors the site-deformation cache compose in the surface shader: slender spikes keep the
-        // magnet-driven sharpening while short or wide spikes gain the full tip-sharp profile.
-        internal static float EvaluateTipAspectSharpening(
-            float legacySharpening,
-            float actualHeight,
-            float footprintRadius,
-            float correction)
-        {
-            if (correction <= 0f || footprintRadius <= 0f)
-                return legacySharpening;
-            float heightToDiameter = actualHeight / Mathf.Max(2f * footprintRadius, 0.000001f);
-            float aspectWeight = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.5f, 1f, heightToDiameter));
-            return Mathf.Max(legacySharpening, correction * aspectWeight);
         }
 
         // Match the height map's .gb channels: choose the nearest site after normalizing distance by its spacing.
@@ -360,45 +342,11 @@ namespace ChromaGLS.Settings
                 out float sharpHeight);
             float bulgeFieldStrength = Mathf.Min(magneticFieldStrength, settings.HeightStrengthCap);
             float globalSpikeFlatten = Mathf.Clamp01(settings.GlobalSpikeFlatten * bulgeFieldStrength);
-            if (settings.TipAspectCorrection > 0f)
-            {
-                int mapSize = FerrofluidGpuSimulation.PrimitiveHeightMapSize;
-                Vector4 owner = sites[EvaluateTexelSiteOwner(
-                    settings,
-                    shape,
-                    Mathf.FloorToInt(heightUv.x * mapSize),
-                    Mathf.FloorToInt(heightUv.y * mapSize),
-                    sites)];
-                float footprintRadius = (owner.w / Mathf.Max(
-                        settings.CellMetric * FerrofluidGpuSimulation.HeightMapScaleFactor * settings.SpikeFactor,
-                        0.000001f))
-                    * settings.PrimitiveWorldScale;
-
-                // Use current extrusion rather than the magnet target.
-                float actualHeight = FerrofluidGpuSimulation.HeightFactorValue
-                    * settings.FluidHeightScale
-                    * magneticHeightScale
-                    * (1f - globalSpikeFlatten);
-                apexSharpening = EvaluateTipAspectSharpening(
-                    apexSharpening,
-                    actualHeight,
-                    footprintRadius,
-                    settings.TipAspectCorrection);
-            }
-
             float selectedHeight = Mathf.Lerp(
                 smoothHeight * FerrofluidGpuSimulation.HeightFactorValue,
                 sharpHeight * FerrofluidGpuSimulation.HeightFactorValue,
-                Mathf.Min(apexSharpening, 1f));
-            if (apexSharpening > 1f)
-            {
-                selectedHeight = FerrofluidGpuSimulation.HeightFactorValue
-                    * FerrofluidEnvironmentObjects.EvaluateTipHeightWarp(
-                        selectedHeight / FerrofluidGpuSimulation.HeightFactorValue,
-                        2f * (apexSharpening - 1f));
-            }
-
-            selectedHeight *= settings.SpikesEnabled;
+                apexSharpening)
+                * settings.SpikesEnabled;
             return basePosition
                 + primitiveBulgeOffset
                 + (spikeDirection * selectedHeight * settings.FluidHeightScale * magneticHeightScale * (1f - globalSpikeFlatten));
@@ -698,9 +646,6 @@ namespace ChromaGLS.Settings
             internal float GlobalSpikeFlatten;
             internal float SphereBulgeScale;
             internal float CellMetric;
-            internal float TipRoundness;
-            internal float TipAspectCorrection;
-            internal float PrimitiveWorldScale;
             internal float SpikeBaseCutoff;
             internal float SpikesEnabled;
             internal float SpringStrength;

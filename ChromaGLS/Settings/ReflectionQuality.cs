@@ -43,8 +43,8 @@ namespace ChromaGLS.Settings
             {
                 ReflectionQuality.None => 0,
                 ReflectionQuality.Low => 1024,
-                ReflectionQuality.High => 8192,
-                ReflectionQuality.Ultra => 16384,
+                ReflectionQuality.High => 4096,
+                ReflectionQuality.Ultra => 8192,
                 _ => throw new ArgumentOutOfRangeException(nameof(quality)),
             };
 

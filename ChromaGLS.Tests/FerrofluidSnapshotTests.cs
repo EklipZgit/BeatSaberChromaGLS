@@ -116,6 +116,10 @@ internal sealed class FerrofluidSnapshotTests
             "UnityEngine.Input::GetKeyDownInt",
         });
 
+        // MenuLightCorePattern decodes its embedded texture through ImageConversion.LoadImage in
+        // normal builds too; every other snapshot-module reference must stay tweak-only.
+        hits.RemoveAll(hit => hit == "MenuLightCorePattern::GetTexture->UnityEngine.ImageConversion::LoadImage");
+
         Assert.That(
             hits.Count > 0,
             Is.EqualTo(tweaks),

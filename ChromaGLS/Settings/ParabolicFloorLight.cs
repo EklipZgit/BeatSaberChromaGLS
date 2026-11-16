@@ -551,6 +551,7 @@ namespace ChromaGLS.Settings
                 _reflectionBloom = null;
             }
 
+            MenuLightCorePattern.Release();
             _shader = null;
             _renderBloom = null;
             _mainEffectContainer = null;

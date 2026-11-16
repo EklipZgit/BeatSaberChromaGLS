@@ -62,9 +62,6 @@ namespace ChromaGLS.Settings
             destination.FerrofluidSpikeSpringStrength = source.FerrofluidSpikeSpringStrength;
             destination.FerrofluidSpikeSpringDamping = source.FerrofluidSpikeSpringDamping;
             destination.FerrofluidPrimitiveSpikeSize = source.FerrofluidPrimitiveSpikeSize;
-            destination.FerrofluidPrimitiveTipRoundness = source.FerrofluidPrimitiveTipRoundness;
-            destination.FerrofluidPrimitiveTipCapRounding = source.FerrofluidPrimitiveTipCapRounding;
-            destination.FerrofluidPrimitiveTipAspectCorrection = source.FerrofluidPrimitiveTipAspectCorrection;
             destination.FerrofluidPrimitiveFlattenRadius = source.FerrofluidPrimitiveFlattenRadius;
             destination.FerrofluidPrimitiveFlattenExponent = source.FerrofluidPrimitiveFlattenExponent;
             destination.FerrofluidPrimitiveGlobalFlatten = source.FerrofluidPrimitiveGlobalFlatten;

@@ -120,6 +120,37 @@ internal sealed class FerrofluidDepthTests
     }
 
     [Test]
+    public void SecondaryGrabDepthInputStaysIndependentOfPrimaryOnOneBody()
+    {
+        Type grabbable = GetPluginType("ChromaGLS.Settings.FerrofluidGrabbable");
+        MethodInfo setDepth = grabbable.GetMethod("SetGrabDepthInput", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        MethodInfo setSecondary = grabbable.GetMethod("SetSecondaryGrabDepthInput", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.That(setSecondary, Is.Not.Null, "A shared body's second grip needs its own depth-button sample.");
+
+        BindingFlags inst = BindingFlags.Instance | BindingFlags.NonPublic;
+        object body = FormatterServices.GetUninitializedObject(grabbable);
+
+        setDepth.Invoke(body, [1]);
+        setSecondary!.Invoke(body, [-1]);
+        grabbable.GetField("_grabDepthHeldTime", inst)!.SetValue(body, 0.3f);
+        grabbable.GetField("_secondaryDepthHeldTime", inst)!.SetValue(body, 0.6f);
+
+        // Changing the primary hand's depth never disturbs the second grip's bookkeeping.
+        setDepth.Invoke(body, [0]);
+        Assert.That((int)grabbable.GetField("_secondaryDepthInput", inst)!.GetValue(body)!, Is.EqualTo(-1));
+        Assert.That((float)grabbable.GetField("_secondaryDepthHeldTime", inst)!.GetValue(body)!, Is.EqualTo(0.6f));
+        Assert.That((float)grabbable.GetField("_grabDepthHeldTime", inst)!.GetValue(body)!, Is.EqualTo(0f));
+
+        // The second grip's own ramp and clamp behave exactly like the primary's.
+        setSecondary.Invoke(body, [-7]);
+        Assert.That((int)grabbable.GetField("_secondaryDepthInput", inst)!.GetValue(body)!, Is.EqualTo(-1), "Secondary input must clamp to [-1, 1].");
+        Assert.That((float)grabbable.GetField("_secondaryDepthHeldTime", inst)!.GetValue(body)!, Is.EqualTo(0.6f), "A same-direction repeat keeps the secondary ramp running.");
+        setSecondary.Invoke(body, [1]);
+        Assert.That((float)grabbable.GetField("_secondaryDepthHeldTime", inst)!.GetValue(body)!, Is.EqualTo(0f), "A secondary reversal resets its own ramp only.");
+        Assert.That((int)grabbable.GetField("_grabDepthInput", inst)!.GetValue(body)!, Is.EqualTo(0), "Secondary input must not leak into the primary grip.");
+    }
+
+    [Test]
     public void DepthButtonSamplingExistsOnInputOwner()
     {
         Type magnet = GetPluginType("ChromaGLS.Settings.FerrofluidMagnetController");

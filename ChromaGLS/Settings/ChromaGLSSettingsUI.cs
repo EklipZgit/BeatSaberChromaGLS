@@ -1,9 +1,11 @@
 using BeatSaberMarkupLanguage.Attributes;
+using BeatSaberMarkupLanguage.Components;
 using BeatSaberMarkupLanguage.GameplaySetup;
 using ChromaGLS.Updates;
 using JetBrains.Annotations;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using UnityEngine.UI;
 
 namespace ChromaGLS.Settings
 {
@@ -219,8 +221,7 @@ namespace ChromaGLS.Settings
         private void HandlePostParse()
         {
             RefreshPluginUpdateButton();
-            // The cloned settings scroll view inherits EULA's vertical viewport padding,
-            // which otherwise clips content at the top and bottom of the Mods tab.
+            // The scroll mask must reach the selector above the lower tab-content rectangle.
             ConfigureMenuViewport(_menuSettingsScrollView.viewportTransform);
             _menuSettingsScrollView.ScrollTo(0f, false);
             RefreshReflectionMapsButton();
@@ -277,6 +278,18 @@ namespace ChromaGLS.Settings
 
         internal static void ConfigureMenuViewport(RectTransform viewport)
         {
+            // Mod tabs are parsed while the GameplaySetup panel is inactive and before
+            // TabSelector.Setup links Tab.Selector. Legacy Unity cannot search inactive
+            // parents with GetComponentInParent, so walk the known ancestors directly.
+            RectTransform scroll = (RectTransform)viewport.parent;
+            Transform tabTransform = scroll;
+            while (tabTransform.GetComponent<Tab>() == null)
+                tabTransform = tabTransform.parent;
+            RectTransform selector = (RectTransform)tabTransform.parent.GetComponentInChildren<TabSelector>(true).transform;
+            LayoutRebuilder.ForceRebuildLayoutImmediate((RectTransform)selector.parent);
+            RectTransform parent = (RectTransform)scroll.parent;
+            Vector3 selectorBottom = parent.InverseTransformPoint(selector.TransformPoint(new Vector3(0f, selector.rect.yMin, 0f)));
+            scroll.offsetMax = new Vector2(scroll.offsetMax.x, selectorBottom.y - parent.rect.yMax);
             viewport.offsetMin = new Vector2(viewport.offsetMin.x, 0f);
             viewport.offsetMax = new Vector2(viewport.offsetMax.x, 0f);
         }

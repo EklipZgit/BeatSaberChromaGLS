@@ -172,16 +172,19 @@ namespace ChromaGLS.Settings
             bool hovered,
             object? leftHand,
             object? rightHand,
-            out object? dominantHand,
-            out object? nonDominantHand)
+            out object? forceHand,
+            out object? spinHand)
         {
-            dominantHand = ownerHand ?? (hovered ? selectedHand : null);
-            object? other = ReferenceEquals(dominantHand, leftHand)
+            spinHand = ownerHand
+                ?? (hovered && selectedHand != null && ownership.HeldTarget(selectedHand) == null
+                    ? selectedHand
+                    : null);
+            object? other = ReferenceEquals(spinHand, leftHand)
                 ? rightHand
-                : ReferenceEquals(dominantHand, rightHand)
+                : ReferenceEquals(spinHand, rightHand)
                     ? leftHand
                     : null;
-            nonDominantHand = other != null && ownership.HeldTarget(other) == null
+            forceHand = other != null && ownership.HeldTarget(other) == null
                 ? other
                 : null;
         }
@@ -456,6 +459,63 @@ namespace ChromaGLS.Settings
                 return (0.1f * time) + (0.9f * time * time);
 
             return 0.275f + (time - 0.5f);
+        }
+
+        // Held-grab aim smoothing: sub-2mm tremor tracks slowly (~67ms), deliberate moves past
+        // 8cm track fast (~11ms), with a smoothstep blend between so mid gaps stay predictable.
+        internal static Vector3 TrackGrabTarget(Vector3 current, Vector3 target, float deltaTime)
+        {
+            if (deltaTime <= 0f)
+                return current;
+
+            float u = Mathf.Clamp01((Vector3.Distance(current, target) - 0.002f) / (0.08f - 0.002f));
+            float smooth = u * u * (3f - (2f * u));
+            float rate = Mathf.Lerp(15f, 90f, smooth);
+            return current + ((target - current) * (1f - Mathf.Exp(-rate * deltaTime)));
+        }
+
+        // Second-grip spring/damper solved implicitly at the actual lever arm. The rotational
+        // effective mass 1/(arm dot inverseI arm) keeps the stiff 6Hz response stable for close
+        // or opposite-face grips where a raw explicit gain would overshoot inside one step.
+        internal static Vector3 EvaluateSecondaryGripTorque(
+            Vector3 lever,
+            Vector3 error,
+            Vector3 targetVelocity,
+            Vector3 pointVelocity,
+            Vector3 inertiaTensor,
+            Quaternion bodyRotation,
+            Quaternion inertiaTensorRotation,
+            float deltaTime,
+            float mass,
+            float frequency)
+        {
+            float leverSquared = lever.sqrMagnitude;
+            if (leverSquared < 0.0000000001f)
+                return Vector3.zero;
+
+            float omega = Mathf.PI * 2f * frequency;
+            Vector3 acceleration = Vector3.ProjectOnPlane(
+                (omega * omega * error) + (2f * omega * (targetVelocity - pointVelocity)),
+                lever);
+            float accelerationSquared = acceleration.sqrMagnitude;
+            if (accelerationSquared < 0.0000000001f)
+                return Vector3.zero;
+
+            Vector3 arm = Vector3.Cross(lever, acceleration / Mathf.Sqrt(accelerationSquared));
+
+            // A residual pointing along the grip line has no lever arm and is deliberately free;
+            // only a genuinely tangential demand produces a nonzero arm.
+            if (arm.sqrMagnitude < leverSquared * 0.0000000001f)
+                return Vector3.zero;
+
+            Quaternion frame = bodyRotation * inertiaTensorRotation;
+            Vector3 inverseInertia = new(1f / inertiaTensor.x, 1f / inertiaTensor.y, 1f / inertiaTensor.z);
+            Vector3 inverseArm = frame * Vector3.Scale(inverseInertia, Quaternion.Inverse(frame) * arm);
+            float inverseEffectiveMass = Vector3.Dot(arm, inverseArm);
+            float damping = 1f + (omega * deltaTime);
+            Vector3 force = acceleration / (inverseEffectiveMass * damping * damping);
+            force = Vector3.ClampMagnitude(force, mass * MaximumGrabAcceleration);
+            return Vector3.Cross(lever, force);
         }
 
         internal static Vector3 EvaluateGrabPointVelocity(Vector3 velocity, Vector3 gap, float deltaTime)
@@ -1029,9 +1089,10 @@ namespace ChromaGLS.Settings
         private object? _secondTarget;
         private object? _secondHand;
 
+        // A target may be claimed by both hands at once; the first slot's grip stays primary.
         internal bool TryAcquire(object hand, object target)
         {
-            if (OwnerOf(target) != null || HeldTarget(hand) != null)
+            if (HeldTarget(hand) != null)
                 return false;
             if (_firstTarget == null)
             {
@@ -1059,6 +1120,13 @@ namespace ChromaGLS.Settings
             return _secondHand;
         }
 
+        internal object? SecondaryOwnerOf(object target)
+        {
+            if (_firstTarget == target && _secondTarget == target)
+                return _secondHand;
+            return null;
+        }
+
         internal object? HeldTarget(object hand)
         {
             if (_firstHand == hand)
@@ -1083,15 +1151,42 @@ namespace ChromaGLS.Settings
                 _secondHand = null;
             }
 
+            CompactSlots();
             return hand;
         }
 
+        // One hand's grip releases without disturbing the other grip on a shared target.
         internal object? ReleaseHand(object hand)
         {
             object? target = HeldTarget(hand);
-            if (target != null)
-                ReleaseTarget(target);
+            if (target == null)
+                return null;
+
+            if (_firstHand == hand)
+            {
+                _firstTarget = null;
+                _firstHand = null;
+            }
+            else
+            {
+                _secondTarget = null;
+                _secondHand = null;
+            }
+
+            CompactSlots();
             return target;
+        }
+
+        // Deleting the first slot promotes the second so the oldest remaining grip stays primary.
+        private void CompactSlots()
+        {
+            if (_firstTarget != null)
+                return;
+
+            _firstTarget = _secondTarget;
+            _firstHand = _secondHand;
+            _secondTarget = null;
+            _secondHand = null;
         }
     }
 }
