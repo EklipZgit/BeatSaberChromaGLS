@@ -137,10 +137,6 @@ namespace ChromaGLS.Settings
 
         private static readonly int ParticleTextureSizeId = Shader.PropertyToID("_ParticleTextureSize");
         private static readonly int PrimitiveSpikeSizeId = Shader.PropertyToID("_PrimitiveSpikeSize");
-        private static readonly int PrimitiveTipRoundnessId = Shader.PropertyToID("_PrimitiveTipRoundness");
-        private static readonly int PrimitiveTipCapRoundingId = Shader.PropertyToID("_PrimitiveTipCapRounding");
-        private static readonly int PrimitiveTipAspectCorrectionId = Shader.PropertyToID("_PrimitiveTipAspectCorrection");
-        private static readonly int PrimitiveTipFootprintFactorId = Shader.PropertyToID("_PrimitiveTipFootprintFactor");
         private static readonly int PrimitiveSpikeSpacingId = Shader.PropertyToID("_PrimitiveSpikeSpacing");
         private static readonly int SpikeMoundCurvatureId = Shader.PropertyToID("_SpikeMoundCurvature");
         private static readonly int PrimitiveSpikeHeightRadiusId = Shader.PropertyToID("_PrimitiveSpikeHeightRadius");
@@ -732,18 +728,6 @@ namespace ChromaGLS.Settings
             _simulationMaterial.SetFloat(PrimitiveSpikeSizeId, Mathf.Clamp(config.FerrofluidPrimitiveSpikeSize, 0.3f, 2f));
             RecordSnapshotFloat(_simulationMaterial, PrimitiveSpikeSizeId, Mathf.Clamp(config.FerrofluidPrimitiveSpikeSize, 0.3f, 2f));
 
-            _simulationMaterial.SetFloat(PrimitiveTipRoundnessId, Mathf.Clamp01(config.FerrofluidPrimitiveTipRoundness));
-            RecordSnapshotFloat(_simulationMaterial, PrimitiveTipRoundnessId, Mathf.Clamp01(config.FerrofluidPrimitiveTipRoundness));
-            _simulationMaterial.SetFloat(PrimitiveTipCapRoundingId, Mathf.Clamp01(config.FerrofluidPrimitiveTipCapRounding));
-            RecordSnapshotFloat(_simulationMaterial, PrimitiveTipCapRoundingId, Mathf.Clamp01(config.FerrofluidPrimitiveTipCapRounding));
-            _surfaceMaterial.SetFloat(PrimitiveTipAspectCorrectionId, Mathf.Clamp(config.FerrofluidPrimitiveTipAspectCorrection, 0f, 4f));
-            RecordSnapshotFloat(_surfaceMaterial, PrimitiveTipAspectCorrectionId, Mathf.Clamp(config.FerrofluidPrimitiveTipAspectCorrection, 0f, 4f));
-
-            float tipFootprintFactor = EvaluatePrimitiveCellMetric(config.FerrofluidPrimitiveSpikeSize)
-                * HeightMapScaleFactor
-                * spikeShape.x;
-            _surfaceMaterial.SetFloat(PrimitiveTipFootprintFactorId, tipFootprintFactor);
-            RecordSnapshotFloat(_surfaceMaterial, PrimitiveTipFootprintFactorId, tipFootprintFactor);
             _surfaceMaterial.SetFloat(SpikeMoundCurvatureId, Mathf.Clamp(config.FerrofluidSpikeMoundCurvature, 1f, 4f));
             RecordSnapshotFloat(_surfaceMaterial, SpikeMoundCurvatureId, Mathf.Clamp(config.FerrofluidSpikeMoundCurvature, 1f, 4f));
             _surfaceMaterial.SetFloat(PrimitiveFlattenRadiusId, Mathf.Clamp(config.FerrofluidPrimitiveFlattenRadius, 0.05f, 2f));

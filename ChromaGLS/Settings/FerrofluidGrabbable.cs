@@ -41,6 +41,7 @@ namespace ChromaGLS.Settings
         private Vector3 _rawGrabTarget;
         private float _grabSampleTime;
         private float _grabSampleDeltaTime;
+        private FerrofluidGrabTargetHistory _grabHistory = new FerrofluidGrabTargetHistory();
         private float _magnetHeightAmplification = 1f;
         private Vector2 _forceStick;
         private Vector2 _spinStick;
@@ -192,29 +193,25 @@ namespace ChromaGLS.Settings
 
             _rawGrabTarget = _attachTransform.TransformPoint(_grabOffset);
             _previousGrabTarget = _smoothedGrabPosition;
-            _smoothedGrabPosition = FerrofluidInteraction.TrackPosition(
+            _smoothedGrabPosition = FerrofluidGrabPhysics.TrackGrabTarget(
                 _previousGrabTarget,
                 _rawGrabTarget,
-                _body.transform.lossyScale.x,
                 deltaTime);
             _grabSampleTime = sampleTime;
             _grabSampleDeltaTime = deltaTime;
+            _grabHistory.Record(_previousGrabTarget, _smoothedGrabPosition, sampleTime, deltaTime);
+            if (_secondaryAttachTransform != null)
+                SampleSecondaryGrabTarget(deltaTime, sampleTime);
         }
 
-        // Resample the same filtered trajectory at a physics step's clock time: each successive
-        // first-order step stays collinear with the remaining gap to the raw pointer, so following
-        // the last measured slope can never jump or reverse past a known endpoint.
+        // Fixed substeps can precede the latest hand sample, so read the recorded trajectory
+        // at the step's clock time instead of holding the newest target throughout the step.
         internal Vector3 CalculateGrabTarget(float sampleTime)
         {
-            Vector3 step = _smoothedGrabPosition - _previousGrabTarget;
-            float stepSquared = step.sqrMagnitude;
-            if (stepSquared == 0f || _spinTestPhase != SpinPhase.Idle)
+            if (_spinTestPhase != SpinPhase.Idle)
                 return _smoothedGrabPosition;
 
-            float ahead = Mathf.Max(0f, sampleTime - _grabSampleTime);
-            float fraction = ahead / _grabSampleDeltaTime;
-            float maximum = Mathf.Max(0f, Vector3.Dot(_rawGrabTarget - _smoothedGrabPosition, step) / stepSquared);
-            return _smoothedGrabPosition + (step * Mathf.Min(fraction, maximum));
+            return _grabHistory.Sample(sampleTime, _smoothedGrabPosition);
         }
 
         internal void Initialize(
@@ -635,8 +632,17 @@ namespace ChromaGLS.Settings
         // The clicked surface point is the grab anchor; gravity swings the body around it.
         internal void Acquire(Transform attachTransform, Vector3 worldGrabPoint)
         {
-            StopSpinTest();
-            AcquirePivot(attachTransform, transform.InverseTransformPoint(worldGrabPoint));
+            if (_attachTransform == null || _spinTestPhase != SpinPhase.Idle)
+            {
+                StopSpinTest();
+                AcquirePivot(attachTransform, transform.InverseTransformPoint(worldGrabPoint));
+                return;
+            }
+
+            // A different attach transform while held is a second grip on the same body; the same
+            // attach cannot add a duplicate grip.
+            if (!ReferenceEquals(attachTransform, _attachTransform) && _secondaryAttachTransform == null)
+                AcquireSecondary(attachTransform, worldGrabPoint);
         }
 
 #pragma warning disable CS0618 // Rigidbody.velocity spans every supported Unity version.
@@ -669,6 +675,7 @@ namespace ChromaGLS.Settings
             _rawGrabTarget = actualPivot;
             _grabSampleTime = Time.unscaledTime;
             _grabSampleDeltaTime = 0f;
+            _grabHistory.Clear();
             _forceStick = Vector2.zero;
             _spinStick = Vector2.zero;
             _grabDepthInput = 0;
@@ -744,6 +751,7 @@ namespace ChromaGLS.Settings
         // https://github.com/ValveSoftware/steamvr_unity_plugin/blob/056c8236/Assets/SteamVR/InteractionSystem/Core/Scripts/Throwable.cs
         internal void Release()
         {
+            ClearSecondaryGrip();
             _forceStick = Vector2.zero;
             _spinStick = Vector2.zero;
             _grabDepthInput = 0;
@@ -834,10 +842,17 @@ namespace ChromaGLS.Settings
             if (_spinTestPhase != SpinPhase.Idle)
                 UpdateSpinTest(deltaTime);
             if (_attachTransform != null && _spinTestPhase == SpinPhase.Idle)
+            {
                 AdvanceGrabDepth(deltaTime);
+                AdvanceSecondaryGrabDepth(deltaTime);
+            }
 
             if (_attachTransform != null)
+            {
                 UpdateGrabAnchor(sampleTime, deltaTime);
+                if (_secondaryAttachTransform != null)
+                    UpdateSecondaryGrip(sampleTime, deltaTime);
+            }
 
             if (_attachTransform == null)
             {
@@ -939,6 +954,7 @@ namespace ChromaGLS.Settings
             _smoothedGrabPosition += worldShift;
             _previousGrabTarget += worldShift;
             _rawGrabTarget += worldShift;
+            _grabHistory.Translate(worldShift);
         }
 
         private void ApplyControllerInput()

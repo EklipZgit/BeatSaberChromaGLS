@@ -140,18 +140,7 @@ namespace ChromaGLS.Settings
             _haloMaterial!.color = _definition.Appearance.EvaluateGlowColor();
         }
 
-        private static void AssignMesh(Mesh mesh, ParabolicFloorLightMeshData data)
-        {
-            // Clear before reassigning when the vertex count shrinks; stale triangles must not reference removed verts.
-            if (mesh.vertexCount != data.Vertices.Length)
-                mesh.Clear();
-            mesh.vertices = data.Vertices;
-            mesh.triangles = data.Triangles;
-            mesh.colors = data.Colors;
-            mesh.uv = data.UV;
-            mesh.RecalculateNormals();
-            mesh.RecalculateBounds();
-        }
+        private static void AssignMesh(Mesh mesh, ParabolicFloorLightMeshData data) => MenuLightCorePattern.AssignMesh(mesh, data);
 
         private static void AssignMesh(Mesh mesh, ParabolicFloorLightGlowMeshData data)
         {
@@ -166,16 +155,7 @@ namespace ChromaGLS.Settings
 
         private static Mesh BindMesh(GameObject root, ParabolicFloorLightMeshData data, string name)
         {
-            Mesh mesh = new()
-            {
-                name = name,
-                vertices = data.Vertices,
-                triangles = data.Triangles,
-                colors = data.Colors,
-                uv = data.UV,
-            };
-            mesh.RecalculateNormals();
-            mesh.RecalculateBounds();
+            Mesh mesh = MenuLightCorePattern.CreateMesh(data, name);
             root.GetComponent<MeshFilter>().sharedMesh = mesh;
             return mesh;
         }
@@ -215,6 +195,7 @@ namespace ChromaGLS.Settings
                 color = appearance.EvaluateColor(),
             };
             ConfigureParticleMaterial(material);
+            material.mainTexture = MenuLightCorePattern.GetTexture();
 
             // The strip is physically solid, so it must occlude the floor halo below it.
             material.SetFloat("_CustomZWrite", 1f);

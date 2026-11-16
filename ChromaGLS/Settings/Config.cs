@@ -203,18 +203,6 @@ namespace ChromaGLS.Settings
         [Ignore]
         public virtual float FerrofluidPrimitiveSpikeSize { get; set; } = 0.35f;
 
-        [Ignore]
-        public virtual float FerrofluidPrimitiveTipRoundness { get; set; }
-
-        // Legacy identifier kept for capture/schema compatibility; 0 is a softer cap, 1 sharper.
-        [Ignore]
-        public virtual float FerrofluidPrimitiveTipCapRounding { get; set; } = 1f;
-
-        // Compensates tip sharpness for each spike's actual height-to-width ratio so short or wide
-        // spikes can sharpen like the tall slender magnet-centre spikes already do.
-        [Ignore]
-        public virtual float FerrofluidPrimitiveTipAspectCorrection { get; set; } = 1f;
-
         // Flattening radius on the side facing away from the magnet, as a fraction of BulgeRadius.
         [Ignore]
         public virtual float FerrofluidPrimitiveFlattenRadius { get; set; } = 1.45f;

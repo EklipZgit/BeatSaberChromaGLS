@@ -63,7 +63,7 @@ internal sealed class FerrofluidControllerTests
     public void ControllerRoutingUsesGrabOwnerThenHoverSelection()
     {
         MethodInfo route = GetPhysicsMethod("RouteControllerInput");
-        Assert.That(route, Is.Not.Null, "Each body must route the dominant stick from its owner, or the selected pointer when unheld and hovered.");
+        Assert.That(route, Is.Not.Null, "Each body must route spin from its owner (or a free selected pointer when hovered) and movement only from a free opposite hand.");
 
         object leftHand = new();
         object rightHand = new();
@@ -71,18 +71,18 @@ internal sealed class FerrofluidControllerTests
 
         object[] held = [ownership, leftHand, rightHand, false, leftHand, rightHand, null!, null!];
         route!.Invoke(null, held);
-        Assert.That(held[6], Is.SameAs(leftHand), "The holding hand is dominant for its body regardless of pointer selection.");
-        Assert.That(held[7], Is.SameAs(rightHand), "The other hand supplies the spin role.");
+        Assert.That(held[6], Is.SameAs(rightHand), "The free opposite hand supplies the movement role for a held body.");
+        Assert.That(held[7], Is.SameAs(leftHand), "The owning hand keeps the spin role regardless of pointer selection.");
 
         object[] swapped = [ownership, rightHand, leftHand, true, leftHand, rightHand, null!, null!];
         route.Invoke(null, swapped);
-        Assert.That(swapped[6], Is.SameAs(rightHand));
-        Assert.That(swapped[7], Is.SameAs(leftHand));
+        Assert.That(swapped[6], Is.SameAs(leftHand));
+        Assert.That(swapped[7], Is.SameAs(rightHand));
 
         object[] hovered = [ownership, null!, rightHand, true, leftHand, rightHand, null!, null!];
         route.Invoke(null, hovered);
-        Assert.That(hovered[6], Is.SameAs(rightHand));
-        Assert.That(hovered[7], Is.SameAs(leftHand));
+        Assert.That(hovered[6], Is.SameAs(leftHand), "The free non-selected hand supplies movement for a hovered body.");
+        Assert.That(hovered[7], Is.SameAs(rightHand), "A free selected hand spins the hovered body.");
 
         object[] unrelated = [ownership, null!, rightHand, false, leftHand, rightHand, null!, null!];
         route.Invoke(null, unrelated);
@@ -92,10 +92,10 @@ internal sealed class FerrofluidControllerTests
 
     [TestCase(true)]
     [TestCase(false)]
-    public void ControllerRoutingBlocksSpinInputFromABusyHand(bool leftDominant)
+    public void ControllerRoutingBlocksMovementInputFromABusyHand(bool leftOwner)
     {
         MethodInfo route = GetPhysicsMethod("RouteControllerInput");
-        Assert.That(route, Is.Not.Null, "Each body must route the dominant stick from its owner, or the selected pointer when unheld and hovered.");
+        Assert.That(route, Is.Not.Null, "Each body must route spin from its owner and movement only from a free opposite hand.");
         Type ownershipType = GetPluginType("ChromaGLS.Settings.FerrofluidGrabOwnership");
         object leftHand = new();
         object rightHand = new();
@@ -104,29 +104,48 @@ internal sealed class FerrofluidControllerTests
         object ownership = CreateOwnership();
         MethodInfo acquire = ownershipType
             .GetMethod("TryAcquire", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        object dominantHand = leftDominant ? leftHand : rightHand;
-        object otherHand = leftDominant ? rightHand : leftHand;
-        Assert.That(acquire.Invoke(ownership, [dominantHand, cubeTarget]), Is.True);
+        object ownerHand = leftOwner ? leftHand : rightHand;
+        object otherHand = leftOwner ? rightHand : leftHand;
+        Assert.That(acquire.Invoke(ownership, [ownerHand, cubeTarget]), Is.True);
         Assert.That(acquire.Invoke(ownership, [otherHand, sphereTarget]), Is.True);
 
-        // The dominant hand holds the cube; the other already holds the sphere, so no hand is free for spin.
-        object[] bothHeld = [ownership, dominantHand, leftHand, false, leftHand, rightHand, null!, null!];
-        route!.Invoke(null, bothHeld);
-        Assert.That(bothHeld[6], Is.SameAs(dominantHand), "The owning hand stays dominant for its body.");
-        Assert.That(bothHeld[7], Is.Null, "A hand already holding a target must not also supply the spin role.");
+        // Both hands hold their own targets: each owner spins its own body and neither can supply movement.
+        object[] cube = [ownership, ownerHand, leftHand, false, leftHand, rightHand, null!, null!];
+        route!.Invoke(null, cube);
+        Assert.That(cube[6], Is.Null, "The busy other hand cannot supply movement.");
+        Assert.That(cube[7], Is.SameAs(ownerHand), "The owning hand spins its own body.");
 
-        // A hovered free body must not borrow spin from the busy hand either.
-        object[] hovered = [ownership, null!, dominantHand, true, leftHand, rightHand, null!, null!];
-        route.Invoke(null, hovered);
-        Assert.That(hovered[7], Is.Null, "A hovered body must not borrow spin input from a busy hand.");
+        object[] sphere = [ownership, otherHand, rightHand, false, leftHand, rightHand, null!, null!];
+        route.Invoke(null, sphere);
+        Assert.That(sphere[6], Is.Null, "The busy owner hand cannot supply movement to the other body.");
+        Assert.That(sphere[7], Is.SameAs(otherHand), "The other owner spins its own body regardless of pointer selection.");
 
-        // Releasing the sphere frees the other hand for spin again.
+        // A busy selected hand must not also route a third hovered target.
+        object[] busySelected = [ownership, null!, ownerHand, true, leftHand, rightHand, null!, null!];
+        route.Invoke(null, busySelected);
+        Assert.That(busySelected[6], Is.Null);
+        Assert.That(busySelected[7], Is.Null, "A selected hand holding a target cannot spin a hovered body.");
+
+        // Releasing the sphere frees the other hand for movement while the cube owner keeps spin.
         ownershipType
             .GetMethod("ReleaseTarget", BindingFlags.Instance | BindingFlags.NonPublic)!
             .Invoke(ownership, [sphereTarget]);
-        object[] freed = [ownership, dominantHand, leftHand, false, leftHand, rightHand, null!, null!];
-        route.Invoke(null, freed);
-        Assert.That(freed[7], Is.SameAs(otherHand), "Releasing the other grip restores the spin role.");
+        object[] freedCube = [ownership, ownerHand, leftHand, false, leftHand, rightHand, null!, null!];
+        route.Invoke(null, freedCube);
+        Assert.That(freedCube[6], Is.SameAs(otherHand), "Releasing the other grip restores the movement role.");
+        Assert.That(freedCube[7], Is.SameAs(ownerHand), "The owner keeps its own spin role after the other release.");
+
+        // The released sphere receives no input while unheld and unhovered.
+        object[] released = [ownership, null!, leftHand, false, leftHand, rightHand, null!, null!];
+        route.Invoke(null, released);
+        Assert.That(released[6], Is.Null);
+        Assert.That(released[7], Is.Null);
+
+        // A free selected hand can spin a hovered target, but the busy hand still supplies no movement.
+        object[] hoveredFree = [ownership, null!, otherHand, true, leftHand, rightHand, null!, null!];
+        route.Invoke(null, hoveredFree);
+        Assert.That(hoveredFree[6], Is.Null, "A hovered body must not borrow movement from the busy owner hand.");
+        Assert.That(hoveredFree[7], Is.SameAs(otherHand), "The free selected hand spins the hovered target.");
     }
 
     [TestCase(true)]

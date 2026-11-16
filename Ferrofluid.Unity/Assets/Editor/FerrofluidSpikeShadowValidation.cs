@@ -105,10 +105,41 @@ namespace ChromaGLS.FerrofluidBundle
             seed.Apply();
             Graphics.Blit(seed, spring);
             Object.DestroyImmediate(seed);
+
+            // Height texels carry rest height in .r, the governing site index in .g, and
+            // apex height in .a; seed them directly so the mask deformation is deterministic
+            // even when the live particle sim has not produced a usable height field yet.
+            RenderTexture heightMap = (RenderTexture)runtime.Get("_heightMap");
+            Texture2D heightSeed = new(heightMap.width, heightMap.height, TextureFormat.RGBAFloat, false, true);
+            Color[] heights = new Color[heightMap.width * heightMap.height];
+            int particleCount = Math.Max(1, runtime.Count);
+            for (int index = 0; index < heights.Length; index++)
+                heights[index] = new Color(1f, index % particleCount, 0f, 1f);
+            heightSeed.SetPixels(heights);
+            heightSeed.Apply();
+            Graphics.Blit(heightSeed, heightMap);
+            Object.DestroyImmediate(heightSeed);
             material.SetFloat("_MagneticFieldStrength", 0.9f);
             material.SetVector("_MagneticFieldPosition", new Vector3(0.18f, 0.7f, 0.12f));
             material.SetFloat("_MagnetHeightAmplification", 1.6f);
             runtime.Invoke("RenderPrimitiveDeformation");
+
+            // Seed varied site directions directly so the cached-deformation mask path sees
+            // deterministic spikes even when the live site bake has not produced them yet.
+            RenderTexture siteDeformation = (RenderTexture)runtime.Get("_siteDeformation");
+            Texture2D siteSeed = new(siteDeformation.width, siteDeformation.height, TextureFormat.RGBAFloat, false, true);
+            Color[] sites = new Color[siteDeformation.width * siteDeformation.height];
+            for (int index = 0; index < sites.Length; index++)
+            {
+                Vector3 direction = new(Mathf.Sin(index * 0.7f), 1.2f, Mathf.Cos(index * 1.3f));
+                direction.Normalize();
+                sites[index] = new Color(direction.x, direction.y, direction.z, 0.5f);
+            }
+
+            siteSeed.SetPixels(sites);
+            siteSeed.Apply();
+            Graphics.Blit(siteSeed, siteDeformation);
+            Object.DestroyImmediate(siteSeed);
 
             object shadow = ctor.Invoke(new object[]
             {
@@ -155,6 +186,109 @@ namespace ChromaGLS.FerrofluidBundle
             RenderTexture maskTarget = (RenderTexture)maskObject.GetType().GetProperty("Texture", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!.GetValue(maskObject);
             if (maskTarget.width != 512 || maskTarget.format != RenderTextureFormat.R8 || maskTarget.depth != 0)
                 throw new Exception($"{shapeName}: mask target must be 512 R8 depth 0, got {maskTarget.width} {maskTarget.format} depth {maskTarget.depth}.");
+
+            // The same mask dims the captured floor reflection near the body through
+            // per-instance bindings on the live surface material.
+            Texture boundMask = material.GetTexture("_FerrofluidReflectionShadowMask");
+            if (!ReferenceEquals(boundMask, maskTarget))
+                throw new Exception($"{shapeName}: the surface material must bind the live shadow mask for reflection dimming.");
+            if (Shader.GetGlobalTexture("_FerrofluidReflectionShadowMask") != null)
+                throw new Exception($"{shapeName}: the reflection mask binding must stay per-object, never global.");
+            Vector4 shadowBounds = material.GetVector("_FerrofluidReflectionShadowBounds");
+            Vector4 shadowParameters = material.GetVector("_FerrofluidReflectionShadowParameters");
+            Vector3 bodyAt = body.transform.position;
+            Vector2 footprint = new(bodyAt.x - ((bodyAt.y - FloorY) * Slope.x), bodyAt.z - ((bodyAt.y - FloorY) * Slope.y));
+            if (shadowBounds.z <= 0f || shadowBounds.w <= 0f
+                || Mathf.Abs(shadowBounds.x + (0.5f / shadowBounds.z) - footprint.x) > 0.001f
+                || Mathf.Abs(shadowBounds.y + (0.5f / shadowBounds.w) - footprint.y) > 0.001f)
+            {
+                throw new Exception($"{shapeName}: reflection shadow bounds {shadowBounds} must center on the mask footprint {footprint}.");
+            }
+
+            Matrix4x4 localToWorld = body.transform.localToWorldMatrix;
+            Vector3 halfX = localToWorld.MultiplyVector(new Vector3(0.5f, 0f, 0f));
+            Vector3 halfY = localToWorld.MultiplyVector(new Vector3(0f, 0.5f, 0f));
+            Vector3 halfZ = localToWorld.MultiplyVector(new Vector3(0f, 0f, 0.5f));
+            float supportDown = shapeName == "RoundedCube"
+                ? Mathf.Abs(halfX.y) + Mathf.Abs(halfY.y) + Mathf.Abs(halfZ.y)
+                : Mathf.Sqrt((halfX.y * halfX.y) + (halfY.y * halfY.y) + (halfZ.y * halfZ.y));
+            float expectedInvFade = 1f / Mathf.Max(0.05f, supportDown);
+            if (shadowParameters.x != FloorY
+                || Mathf.Abs(shadowParameters.y - expectedInvFade) > 0.001f
+                || Mathf.Abs(shadowParameters.z - 0.85f) > 0.001f
+                || shadowParameters.w != 1f)
+            {
+                throw new Exception($"{shapeName}: reflection parameters {shadowParameters} must carry floor {FloorY}, inverse fade {expectedInvFade}, strength .85, enabled.");
+            }
+
+            // Motion and rotation must recompute the mask's world mapping.
+            body.transform.position = bodyAt + new Vector3(0.7f, 0f, 0.3f);
+            update.Invoke(shadow, null);
+            Vector4 movedBounds = material.GetVector("_FerrofluidReflectionShadowBounds");
+            if (Mathf.Abs(movedBounds.x - shadowBounds.x - 0.7f) > 0.001f
+                || Mathf.Abs(movedBounds.y - shadowBounds.y - 0.3f) > 0.001f)
+            {
+                throw new Exception($"{shapeName}: moving the body must move the reflection shadow bounds ({shadowBounds} -> {movedBounds}).");
+            }
+
+            body.transform.rotation = shapeName == "RoundedCube" ? Quaternion.Euler(0f, 45f, 0f) : Quaternion.Euler(30f, 0f, 0f);
+            update.Invoke(shadow, null);
+            Vector4 rotatedBounds = material.GetVector("_FerrofluidReflectionShadowBounds");
+            if (shapeName == "RoundedCube" && rotatedBounds == movedBounds)
+                throw new Exception($"{shapeName}: rotating the body must recompute the reflection shadow bounds.");
+            // A sphere's projected bounds are rotationally invariant; the existing
+            // silhouette rotation check below proves the mask draw itself follows.
+            body.transform.rotation = Quaternion.identity;
+            body.transform.position = bodyAt;
+            update.Invoke(shadow, null);
+            if (material.GetVector("_FerrofluidReflectionShadowBounds") != shadowBounds)
+                throw new Exception($"{shapeName}: restoring the body must restore the reflection shadow bounds.");
+
+            // Hiding disables the dimming flag even across Update; showing restores it.
+            setVisible.Invoke(shadow, new object[] { false });
+            update.Invoke(shadow, null);
+            if (material.GetVector("_FerrofluidReflectionShadowParameters").w != 0f)
+                throw new Exception($"{shapeName}: a hidden shadow must disable reflection dimming even after Update.");
+            setVisible.Invoke(shadow, new object[] { true });
+            update.Invoke(shadow, null);
+            if (material.GetVector("_FerrofluidReflectionShadowParameters").w != 1f)
+                throw new Exception($"{shapeName}: showing the shadow must restore reflection dimming.");
+
+            // A second object's mask binds independently and never clobbers this material.
+            {
+                object siblingConfig = FerrofluidValidationRuntime.CreateConfig();
+                using FerrofluidValidationRuntime sibling = new(shapeName, siblingConfig);
+                MeshRenderer siblingBody = (MeshRenderer)sibling.Get("_renderer");
+                siblingBody.enabled = false;
+                Material siblingMaterial = (Material)sibling.Get("_surfaceMaterial");
+                {
+                    using IDisposable siblingLifetime = (IDisposable)ctor.Invoke(new object[]
+                    {
+                        siblingBody.transform,
+                        Enum.Parse(shapeType, shapeName),
+                        FloorY,
+                        new Vector3(0.5f, 1f, 0.5f),
+                        AssetDatabase.LoadAssetAtPath<Shader>("Assets/FerrofluidFloorShadow.shader"),
+                        sibling.Simulation,
+                    });
+                    update.Invoke(siblingLifetime, null);
+                    Texture siblingMask = siblingMaterial.GetTexture("_FerrofluidReflectionShadowMask");
+                    if (siblingMask == null || ReferenceEquals(siblingMask, maskTarget))
+                        throw new Exception($"{shapeName}: each object must bind its own reflection mask.");
+                    if (!ReferenceEquals(material.GetTexture("_FerrofluidReflectionShadowMask"), maskTarget))
+                        throw new Exception($"{shapeName}: the second object's mask update clobbered the first object's binding.");
+                }
+
+                // The single scoped dispose cleared the live sibling material while its
+                // simulation still owns it; the primary stays alive for the checks below.
+                if (siblingMaterial.GetTexture("_FerrofluidReflectionShadowMask") != null)
+                    throw new Exception($"{shapeName}: disposing the shadow must clear the reflection mask binding.");
+                if (siblingMaterial.GetVector("_FerrofluidReflectionShadowParameters").w != 0f)
+                    throw new Exception($"{shapeName}: disposing the shadow must disable reflection dimming.");
+                RenderTexture.active = null;
+            }
+
+            ValidateNearFloorReflection(material, footprint, body, update, shadow, shapeName, owned);
 
             // The mask update must not drive any scene camera render.
             _sceneRenders = 0;
@@ -256,6 +390,8 @@ namespace ChromaGLS.FerrofluidBundle
             update.Invoke(shadow, null);
             body.enabled = true;
             Debug.Log($"[FerrofluidSpikeShadowValidation] {shapeName} changed={changed} drift={drift} rotChanged={rotChanged} low={darkest:F2} raised={raisedDarkest:F2} centroid={centroidOn:F1}->{centroidMoved:F1}");
+            // Detach before the runtime releases its owned render textures.
+            RenderTexture.active = null;
         }
 
         // Asymmetric world-floor projection check: a 3-UV sphere patch with no height,
@@ -342,6 +478,8 @@ namespace ChromaGLS.FerrofluidBundle
                 throw new Exception($"orientation: covered centroid sits at the mirrored-Z location (dExp={dExpected:F0} dMir={dMirror:F0}) — mask clip-Y is flipped.");
             if (dExpected > 3f)
                 throw new Exception($"orientation: covered centroid ({measured.x:F0},{measured.y:F0}) is far from the projected point ({expectedPx.x:F0},{expectedPx.y:F0}).");
+            // Detach before the runtime releases its owned render textures.
+            RenderTexture.active = null;
         }
 
         private static int _sceneRenders;
@@ -410,6 +548,107 @@ namespace ChromaGLS.FerrofluidBundle
             {
                 RenderTexture.active = previous;
             }
+        }
+
+        // A near-floor fragment must lose up to 85 percent of its captured floor
+        // reflection through the real deformed-body mask; an airborne fragment keeps
+        // the full image. The room pack path is exercised through _ValidationOutput 4.
+        private static void ValidateNearFloorReflection(
+            Material material,
+            Vector2 footprint,
+            MeshRenderer body,
+            MethodInfo update,
+            object shadow,
+            string shapeName,
+            List<Object> owned)
+        {
+            bool oldRoomKeyword = Shader.IsKeywordEnabled("FERROFLUID_ROOM_REFLECTIONS");
+            bool oldNoRef = Shader.IsKeywordEnabled("FERROFLUID_NO_REFLECTIONS");
+            Texture oldFeet = Shader.GetGlobalTexture("_FerrofluidFloorReflection");
+            Vector4 oldFeetBounds = Shader.GetGlobalVector("_FerrofluidFloorReflectionBounds");
+            float oldFeetY = Shader.GetGlobalFloat("_FerrofluidFloorReflectionY");
+            float oldLightCount = Shader.GetGlobalFloat("_FerrofluidMenuLightCount");
+            float oldParabola = Shader.GetGlobalFloat("_FerrofluidParabolaReflectionEnabled");
+            Texture oldRoomTex = Shader.GetGlobalTexture("_FerrofluidRoomEnvironment");
+            float oldRoomFloorY = Shader.GetGlobalFloat("_FerrofluidRoomFloorY");
+            Vector4 oldCapture = Shader.GetGlobalVector("_FerrofluidRoomCapturePosition");
+            Vector4 oldLogo = Shader.GetGlobalVector("_FerrofluidRoomLogoPlane");
+            float oldOutput = material.GetFloat("_ValidationOutput");
+            Vector4 oldStrengths = material.GetVector("_FerrofluidReflectionStrengths");
+            Texture2D feet = new(2, 2, TextureFormat.RGBAFloat, false, true);
+            Cubemap empty = new(4, TextureFormat.RGBAFloat, false);
+            owned.Add(feet);
+            owned.Add(empty);
+            try
+            {
+                Shader.EnableKeyword("FERROFLUID_ROOM_REFLECTIONS");
+                Shader.DisableKeyword("FERROFLUID_NO_REFLECTIONS");
+                Color red = new(2f, 0f, 0f, 1f);
+                feet.SetPixels(new[] { red, red, red, red });
+                feet.Apply();
+                Shader.SetGlobalTexture("_FerrofluidFloorReflection", feet);
+                Shader.SetGlobalVector("_FerrofluidFloorReflectionBounds", new Vector4(-2f, -2f, 0.25f, 0.25f));
+                Shader.SetGlobalFloat("_FerrofluidFloorReflectionY", -1f);
+                Shader.SetGlobalFloat("_FerrofluidMenuLightCount", 0f);
+                Shader.SetGlobalFloat("_FerrofluidParabolaReflectionEnabled", 0f);
+                Shader.SetGlobalTexture("_FerrofluidRoomEnvironment", empty);
+                Shader.SetGlobalFloat("_FerrofluidRoomFloorY", 0f);
+                Shader.SetGlobalVector("_FerrofluidRoomCapturePosition", Vector3.zero);
+                Shader.SetGlobalVector("_FerrofluidRoomLogoPlane", new Vector4(0f, 0f, 1f, -1000000f));
+                material.SetVector("_FerrofluidReflectionStrengths", new Vector4(0f, 1f, 0f, 1f));
+                material.SetFloat("_ValidationOutput", 4f);
+                Vector3 down = Vector3.down;
+                Color nearFloor = SampleReflection(material, "near-" + shapeName, new Vector3(footprint.x, 0.05f, footprint.y), down);
+                Color airborne = SampleReflection(material, "air-" + shapeName, new Vector3(footprint.x, 2f, footprint.y), down);
+                if (airborne.r < 1.9f)
+                    throw new Exception($"{shapeName}: an airborne fragment must keep the unshadowed floor reflection, got {airborne}.");
+                if (nearFloor.r > airborne.r - 0.4f)
+                    throw new Exception($"{shapeName}: the real mask must dim a near-floor reflection ({nearFloor.r:F3} vs {airborne.r:F3}).");
+                if (shapeName == "RoundedCube")
+                {
+                    // Point-down: the lowest corner still lands inside the footprint.
+                    body.transform.rotation = Quaternion.Euler(45f, 0f, 45f);
+                    update.Invoke(shadow, null);
+                    Color cornerDown = SampleReflection(material, "corner-" + shapeName, new Vector3(footprint.x, 0.05f, footprint.y), down);
+                    if (cornerDown.r > airborne.r - 0.4f)
+                        throw new Exception($"{shapeName}: a corner-down body must still dim the floor reflection ({cornerDown.r:F3} vs {airborne.r:F3}).");
+                    body.transform.rotation = Quaternion.identity;
+                    update.Invoke(shadow, null);
+                }
+
+                Debug.Log($"[FerrofluidSpikeShadowValidation] {shapeName} reflection near={nearFloor.r:F3} airborne={airborne.r:F3}");
+            }
+            finally
+            {
+                material.SetVector("_FerrofluidReflectionStrengths", oldStrengths);
+                material.SetFloat("_ValidationOutput", oldOutput);
+                Shader.SetGlobalTexture("_FerrofluidFloorReflection", oldFeet);
+                Shader.SetGlobalVector("_FerrofluidFloorReflectionBounds", oldFeetBounds);
+                Shader.SetGlobalFloat("_FerrofluidFloorReflectionY", oldFeetY);
+                Shader.SetGlobalFloat("_FerrofluidMenuLightCount", oldLightCount);
+                Shader.SetGlobalFloat("_FerrofluidParabolaReflectionEnabled", oldParabola);
+                Shader.SetGlobalTexture("_FerrofluidRoomEnvironment", oldRoomTex);
+                Shader.SetGlobalFloat("_FerrofluidRoomFloorY", oldRoomFloorY);
+                Shader.SetGlobalVector("_FerrofluidRoomCapturePosition", oldCapture);
+                Shader.SetGlobalVector("_FerrofluidRoomLogoPlane", oldLogo);
+                if (oldRoomKeyword)
+                    Shader.EnableKeyword("FERROFLUID_ROOM_REFLECTIONS");
+                else
+                    Shader.DisableKeyword("FERROFLUID_ROOM_REFLECTIONS");
+                if (oldNoRef)
+                    Shader.EnableKeyword("FERROFLUID_NO_REFLECTIONS");
+                else
+                    Shader.DisableKeyword("FERROFLUID_NO_REFLECTIONS");
+            }
+        }
+
+        private static Color SampleReflection(Material material, string name, Vector3 worldPosition, Vector3 ray)
+        {
+            ray.Normalize();
+            material.SetVector("_ValidationWorldPosition", worldPosition);
+            material.SetVector("_ValidationCameraPosition", worldPosition + ray);
+            Color[] pixels = FerrofluidShadingValidation.Capture(material, ray, ray, 0f, 0f, name, 8, false);
+            return pixels[pixels.Length / 2];
         }
 
         private static void Save(Color[] pixels, string name)

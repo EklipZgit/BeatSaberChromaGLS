@@ -79,8 +79,6 @@ namespace ChromaGLS.FerrofluidBundle
             // These are the user's spike-profile values, held still to isolate lighting from dynamics.
             FerrofluidValidationRuntime.SetConfig(config, "FerrofluidPrimitiveSpikeSize", 0.7f);
             FerrofluidValidationRuntime.SetConfig(config, "FerrofluidSpikeHeightScale", 0.9f);
-            FerrofluidValidationRuntime.SetConfig(config, "FerrofluidPrimitiveTipRoundness", 0f);
-            FerrofluidValidationRuntime.SetConfig(config, "FerrofluidPrimitiveTipCapRounding", 0.81f);
             FerrofluidValidationRuntime.SetConfig(config, "FerrofluidCubeSpikeDensity", 1.2f);
             FerrofluidValidationRuntime.SetConfig(config, "FerrofluidSphereSpikeDensity", 0.95f);
             FerrofluidValidationRuntime.SetConfig(config, "FerrofluidCubeRoundness", 0.48f);

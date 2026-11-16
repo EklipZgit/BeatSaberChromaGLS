@@ -5,14 +5,16 @@ using UnityEngine;
 
 namespace ChromaGLS.Tests
 {
-    // Functional regression for the revised tip controls: negative roundness clamps to the
-    // neutral profile, the sharpening slider steepens the upper half through one bounded
-    // monotone warp, and positive roundness blends toward the dome. Rendered apex steepness
-    // is covered by the native TipControl validation.
+    // Functional regression for the fixed primitive tip profile: after the tip controls were
+    // removed the production profile must stay at the captured zero state — primitive AlmostIdentity
+    // cap plus smoothstep cone and saturated linear cone, torus legacy blend. References are
+    // computed independently of the implementation; rendered position parity is covered by the
+    // native TipControl validation.
     [TestFixture]
     public class FerrofluidTipShapeTests
     {
         private static readonly object[] ShapeCases = { new object[] { 1, "cube" }, new object[] { 2, "sphere" } };
+        private static readonly float[] Radii = { 0f, 0.01f, 0.04f, 0.1f, 0.2f, 0.25f, 0.35f, 0.5f, 0.8f, 1f };
 
         private static Type _shapeType = null!;
         private static Type _configType = null!;
@@ -21,8 +23,6 @@ namespace ChromaGLS.Tests
         private static MethodInfo _spikeShape = null!;
         private static FieldInfo _heightMapScale = null!;
         private static FieldInfo _heightMapSmoothFactor = null!;
-        private static PropertyInfo _tipSetting = null!;
-        private static PropertyInfo _capSetting = null!;
         private static float _spikeFactor;
         private static float _cellMetricValue;
         private static float _heightMapScaleValue;
@@ -42,8 +42,6 @@ namespace ChromaGLS.Tests
             _spikeShape = simulationType.GetMethod("EvaluateSpikeShape", BindingFlags.Static | BindingFlags.NonPublic)!;
             _heightMapScale = simulationType.GetField("HeightMapScaleFactor", BindingFlags.Static | BindingFlags.NonPublic)!;
             _heightMapSmoothFactor = simulationType.GetField("HeightMapSmoothFactor", BindingFlags.Static | BindingFlags.NonPublic)!;
-            _tipSetting = _configType.GetProperty("FerrofluidPrimitiveTipRoundness", BindingFlags.Instance | BindingFlags.Public)!;
-            _capSetting = _configType.GetProperty("FerrofluidPrimitiveTipCapRounding", BindingFlags.Instance | BindingFlags.Public)!;
             object defaults = Activator.CreateInstance(_configType, nonPublic: true)!;
             _spikeFactor = ((Vector2)_spikeShape.Invoke(
                 null,
@@ -80,12 +78,10 @@ namespace ChromaGLS.Tests
             return Mathf.Clamp01(smoothed * _spikeFactor);
         }
 
-        private static (float smooth, float sharp) Probe(object shape, float tipShape, float capRounding, float r)
+        private static (float smooth, float sharp) Probe(object shape, float r)
         {
             object config = Activator.CreateInstance(_configType, nonPublic: true)!;
             _configType.GetProperty("FerrofluidSpikeBaseCutoff")!.SetValue(config, 0f);
-            _tipSetting.SetValue(config, tipShape);
-            _capSetting.SetValue(config, capRounding);
             Vector4 site = _sites[0];
             float worldRadius = r * site.w / (_spikeFactor * _cellMetricValue * _heightMapScaleValue);
             Vector3 surfacePoint = new(site.x + worldRadius, site.y, site.z);
@@ -95,100 +91,33 @@ namespace ChromaGLS.Tests
         }
 
         [Test]
-        public void NegativeTipRoundnessClampsToTheNeutralProfile([ValueSource(nameof(ShapeCases))] object[] shapeCase)
+        public void PrimitiveProfileMatchesTheFixedZeroReference([ValueSource(nameof(ShapeCases))] object[] shapeCase)
         {
             object shape = Enum.ToObject(_shapeType, shapeCase[0]);
-            foreach (float cap in new[] { 0f, 0.5f, 1f })
+            foreach (float r in Radii)
             {
-                foreach (float r in new[] { 0f, 0.01f, 0.04f, 0.1f, 0.2f, 0.25f, 0.35f, 0.5f, 0.8f, 1f })
-                {
-                    (float smoothNeg, float sharpNeg) = Probe(shape, -1f, cap, r);
-                    (float smoothZero, float sharpZero) = Probe(shape, 0f, cap, r);
-                    Assert.That(smoothNeg, Is.EqualTo(smoothZero).Within(0.0001f), $"cap {cap} r {r}: negative roundness must clamp to the neutral smooth profile");
-                    Assert.That(sharpNeg, Is.EqualTo(sharpZero).Within(0.0001f), $"cap {cap} r {r}: negative roundness must clamp to the neutral sharp profile");
-                }
+                (float smooth, float sharp) = Probe(shape, r);
+                float distance = LegacyAlmostIdentity(ActualRadius(r), 0.12f, 0.02f);
+                float coneHeight = 1f - distance;
+                coneHeight = coneHeight * coneHeight * (3f - (2f * coneHeight));
+                Assert.That(smooth, Is.EqualTo(coneHeight).Within(0.000001f), $"r {r}: primitive smooth profile must stay at the captured zero state");
+                Assert.That(sharp, Is.EqualTo(Mathf.Clamp01(1f - distance)).Within(0.000001f), $"r {r}: primitive sharp profile must stay at the captured zero state");
             }
         }
 
         [Test]
-        public void TipSharpeningSteepensOnlyTheUpperHalf([ValueSource(nameof(ShapeCases))] object[] shapeCase)
-        {
-            object shape = Enum.ToObject(_shapeType, shapeCase[0]);
-            bool sawSteepening = false;
-            foreach (float r in new[] { 0f, 0.01f, 0.04f, 0.1f, 0.2f, 0.25f, 0.35f, 0.5f, 0.8f, 1f })
-            {
-                (float smoothSoft, _) = Probe(shape, 0f, 0f, r);
-                (float smoothSharp, _) = Probe(shape, 0f, 1f, r);
-                // Outside the cap-transform region only the sharpening warp differs, so the
-                // ordering is strict wherever the softer cap still sits in the upper half.
-                if (r >= 0.2f && smoothSoft > 0.5f)
-                    Assert.That(smoothSharp, Is.LessThan(smoothSoft - 0.005f), $"r {r}: sharpening 1 must pull the upper tip below sharpening 0");
-                if (smoothSoft <= 0.5f)
-                    Assert.That(smoothSharp, Is.EqualTo(smoothSoft).Within(0.0001f), $"r {r}: sharpening must keep the lower half identical");
-                sawSteepening |= smoothSharp < smoothSoft - 0.005f;
-            }
-            Assert.That(sawSteepening, Is.True, "sharpening 1 must visibly steepen the upper tip");
-        }
-
-        [Test]
-        public void FullTipRangeStaysFiniteBoundedAndMonotonic([ValueSource(nameof(ShapeCases))] object[] shapeCase)
-        {
-            object shape = Enum.ToObject(_shapeType, shapeCase[0]);
-            foreach (float tipShape in new[] { 0f, 0.5f, 1f })
-            {
-                foreach (float cap in new[] { 0f, 0.5f, 1f })
-                {
-                    float previousSmooth = float.MaxValue;
-                    float previousSharp = float.MaxValue;
-                    foreach (float r in new[] { 0f, 0.01f, 0.04f, 0.1f, 0.2f, 0.25f, 0.35f, 0.5f, 0.8f, 1f })
-                    {
-                        (float smooth, float sharp) = Probe(shape, tipShape, cap, r);
-                        Assert.That(!float.IsNaN(smooth) && !float.IsInfinity(smooth) && !float.IsNaN(sharp) && !float.IsInfinity(sharp), $"tip {tipShape} cap {cap} r {r}: profiles must stay finite");
-                        Assert.That(smooth, Is.InRange(-0.0001f, 1.0001f), $"tip {tipShape} cap {cap} r {r}: smooth height bounds");
-                        Assert.That(sharp, Is.InRange(-0.0001f, 1.0001f), $"tip {tipShape} cap {cap} r {r}: sharp height bounds");
-                        Assert.That(smooth, Is.LessThanOrEqualTo(previousSmooth + 0.0001f), $"tip {tipShape} cap {cap} r {r}: smooth height must be radially nonincreasing");
-                        Assert.That(sharp, Is.LessThanOrEqualTo(previousSharp + 0.0001f), $"tip {tipShape} cap {cap} r {r}: sharp height must be radially nonincreasing");
-                        previousSmooth = smooth;
-                        previousSharp = sharp;
-                    }
-                }
-            }
-        }
-
-        [Test]
-        public void PositiveTipRoundnessRaisesTheDomeProfile([ValueSource(nameof(ShapeCases))] object[] shapeCase)
-        {
-            object shape = Enum.ToObject(_shapeType, shapeCase[0]);
-            bool sawRaise = false;
-            foreach (float cap in new[] { 0f, 0.5f, 1f })
-            {
-                foreach (float r in new[] { 0f, 0.01f, 0.04f, 0.1f, 0.2f, 0.25f, 0.35f, 0.5f, 0.8f, 1f })
-                {
-                    (float smoothCone, _) = Probe(shape, 0f, cap, r);
-                    (float smoothDome, _) = Probe(shape, 1f, cap, r);
-                    Assert.That(smoothDome, Is.GreaterThanOrEqualTo(smoothCone - 0.0001f), $"cap {cap} r {r}: roundness must not lower the profile");
-                    sawRaise |= smoothDome > smoothCone + 0.005f;
-                }
-            }
-            Assert.That(sawRaise, Is.True, "roundness 1 must visibly raise the profile toward the dome");
-        }
-
-        [Test]
-        public void TorusKeepsTheLegacyProfile()
+        public void TorusProfileKeepsTheLegacyReference()
         {
             object torus = Enum.ToObject(_shapeType, 0);
-            foreach (float cap in new[] { 0f, 0.5f, 1f })
+            foreach (float r in Radii)
             {
-                foreach (float r in new[] { 0f, 0.01f, 0.04f, 0.1f, 0.2f, 0.25f, 0.35f, 0.5f, 0.8f, 1f })
-                {
-                    (float smooth, float sharp) = Probe(torus, 0.5f, cap, r);
-                    float distance = LegacyAlmostIdentity(ActualRadius(r), 0.3f, 0.05f);
-                    float coneHeight = 1f - distance;
-                    coneHeight = coneHeight * coneHeight * (3f - (2f * coneHeight));
-                    float rounded = Mathf.Sqrt(Mathf.Max(0f, 1f - (distance * distance)));
-                    Assert.That(smooth, Is.EqualTo(Mathf.Lerp(coneHeight, rounded, 0.2f)).Within(0.000001f), $"cap {cap} r {r}: torus smooth profile must stay legacy");
-                    Assert.That(sharp, Is.EqualTo(Mathf.Clamp01((1f - distance) / 0.95f)).Within(0.000001f), $"cap {cap} r {r}: torus sharp profile must stay legacy");
-                }
+                (float smooth, float sharp) = Probe(torus, r);
+                float distance = LegacyAlmostIdentity(ActualRadius(r), 0.3f, 0.05f);
+                float coneHeight = 1f - distance;
+                coneHeight = coneHeight * coneHeight * (3f - (2f * coneHeight));
+                float rounded = Mathf.Sqrt(Mathf.Max(0f, 1f - (distance * distance)));
+                Assert.That(smooth, Is.EqualTo(Mathf.Lerp(coneHeight, rounded, 0.2f)).Within(0.000001f), $"r {r}: torus smooth profile must stay legacy");
+                Assert.That(sharp, Is.EqualTo(Mathf.Clamp01((1f - distance) / 0.95f)).Within(0.000001f), $"r {r}: torus sharp profile must stay legacy");
             }
         }
     }

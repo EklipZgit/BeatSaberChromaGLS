@@ -36,6 +36,19 @@ namespace ChromaGLS.Settings
             grab["attachPose"] = _attachTransform != null
                 ? (JToken)FerrofluidSnapshotPose.From(_attachTransform.position, _attachTransform.rotation).ToObject()
                 : JValue.CreateNull();
+            grab["heldGripCount"] = _attachTransform == null ? 0 : _secondaryAttachTransform != null ? 2 : 1;
+            grab["secondaryLocalGrabAnchor"] = FerrofluidSnapshotData.ToToken(_secondaryBodyAnchor);
+            grab["secondaryGrabOffset"] = FerrofluidSnapshotData.ToToken(_secondaryGrabOffset);
+            grab["secondaryRawGrabTarget"] = FerrofluidSnapshotData.ToToken(_secondaryRawTarget);
+            grab["secondarySmoothedGrabTarget"] = FerrofluidSnapshotData.ToToken(_secondarySmoothedTarget);
+            grab["secondaryPreviousGrabTarget"] = FerrofluidSnapshotData.ToToken(_secondaryPreviousTarget);
+            grab["secondarySampleTime"] = _secondarySampleTime;
+            grab["secondarySampleDeltaTime"] = _secondarySampleDeltaTime;
+            grab["secondaryDepthInput"] = _secondaryDepthInput;
+            grab["secondaryDepthHeldTime"] = _secondaryDepthHeldTime;
+            grab["secondaryAttachPose"] = _secondaryAttachTransform != null
+                ? (JToken)FerrofluidSnapshotPose.From(_secondaryAttachTransform.position, _secondaryAttachTransform.rotation).ToObject()
+                : JValue.CreateNull();
             grab["anchorBodyPosition"] = _anchorBody != null
                 ? FerrofluidSnapshotData.ToToken(_anchorBody.position)
                 : JValue.CreateNull();

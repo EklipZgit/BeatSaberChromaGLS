@@ -1129,7 +1129,6 @@ namespace ChromaGLS.FerrofluidBundle
             material.SetFloat("_PrimitiveCellMetric", 0.64f * 0.26f / 1.4f);
             material.SetFloat("_SpikeFactor", 1f / 3f);
             material.SetFloat("_SpikeBaseCutoff", 0.1f);
-            material.SetFloat("_PrimitiveTipRoundness", 0.2f);
             material.SetFloat("_DeltaTimeMilliseconds", 8f);
             material.SetFloat("_SpikesEnabled", 1f);
             material.SetTexture("_RestPositionTex", rest);

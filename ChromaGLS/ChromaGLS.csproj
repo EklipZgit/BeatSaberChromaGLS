@@ -101,9 +101,9 @@
     <Reference Include="UnityEngine.PhysicsModule" HintPath="$(BeatSaberDir)\Beat Saber_Data\Managed\UnityEngine.PhysicsModule.dll"/>
     <Reference Include="UnityEngine.AssetBundleModule" HintPath="$(BeatSaberDir)\Beat Saber_Data\Managed\UnityEngine.AssetBundleModule.dll"/>
     <Reference Include="UnityEngine.InputLegacyModule" Condition="'$(FerrofluidTweaks)' == 'true'" HintPath="$(BeatSaberDir)\Beat Saber_Data\Managed\UnityEngine.InputLegacyModule.dll" Publicize="true"/>
-    <!-- F12 ferrofluid snapshots capture the game view and PNG-encode it; all three modules stay tweak-only. -->
+    <!-- F12 ferrofluid snapshots capture the game view; screen capture and IMGUI stay tweak-only, while the menu light core pattern decodes its texture in normal builds too. -->
     <Reference Include="UnityEngine.ScreenCaptureModule" Condition="'$(FerrofluidTweaks)' == 'true'" HintPath="$(BeatSaberDir)\Beat Saber_Data\Managed\UnityEngine.ScreenCaptureModule.dll" Publicize="true"/>
-    <Reference Include="UnityEngine.ImageConversionModule" Condition="'$(FerrofluidTweaks)' == 'true'" HintPath="$(BeatSaberDir)\Beat Saber_Data\Managed\UnityEngine.ImageConversionModule.dll" Publicize="true"/>
+    <Reference Include="UnityEngine.ImageConversionModule" HintPath="$(BeatSaberDir)\Beat Saber_Data\Managed\UnityEngine.ImageConversionModule.dll" Publicize="true"/>
     <Reference Include="UnityEngine.IMGUIModule" Condition="'$(FerrofluidTweaks)' == 'true'" HintPath="$(BeatSaberDir)\Beat Saber_Data\Managed\UnityEngine.IMGUIModule.dll" Publicize="true"/>
     <Reference Include="UnityEngine.XRModule" HintPath="$(BeatSaberDir)\Beat Saber_Data\Managed\UnityEngine.XRModule.dll"/>
     <Reference Include="UnityEngine.SubsystemsModule" Condition="'$(FerrofluidTweaks)' == 'true'" HintPath="$(BeatSaberDir)\Beat Saber_Data\Managed\UnityEngine.SubsystemsModule.dll"/>
@@ -126,6 +126,7 @@
     <EmbeddedResource Include="Settings\ferrofluid-settings.bsml"/>
     <EmbeddedResource Include="Updates\update-banner.bsml"/>
     <EmbeddedResource Include="Settings\ferrofluid-windows.bundle"/>
+    <EmbeddedResource Include="Settings\menu-light-circles.png"/>
     <EmbeddedResource Include="Settings\ferrofluid-reflections-pack.json"/>
   </ItemGroup>
 

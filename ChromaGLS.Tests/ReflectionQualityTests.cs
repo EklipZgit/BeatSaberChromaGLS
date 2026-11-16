@@ -85,8 +85,8 @@ public class ReflectionQualityTests
 
     [TestCase("None", 0)]
     [TestCase("Low", 1024)]
-    [TestCase("High", 8192)]
-    [TestCase("Ultra", 16384)]
+    [TestCase("High", 4096)]
+    [TestCase("Ultra", 8192)]
     public void ProceduralLightResolutionMatchesTheSelectedTier(string choice, int expected)
     {
         object quality = Enum.Parse(RequiredType("ReflectionQuality"), choice);

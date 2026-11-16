@@ -821,8 +821,6 @@ internal sealed class FerrofluidToggleTests
         foreach ((string propertyName, string binding, float expectedDefault) in new[]
         {
             ("FerrofluidPrimitiveSpikeSize", "ferrofluid-primitive-spike-size", 0.35f),
-            ("FerrofluidPrimitiveTipRoundness", "ferrofluid-primitive-tip-roundness", 0f),
-            ("FerrofluidPrimitiveTipCapRounding", "ferrofluid-primitive-tip-cap-rounding", 0.81f),
             ("FerrofluidSpikeMoundCurvature", "ferrofluid-spike-mound-curvature", 1.4f),
             ("FerrofluidSpikeHeightRadius", "ferrofluid-spike-height-radius", 0.31f),
             ("FerrofluidSpikeTiltRadius", "ferrofluid-spike-tilt-radius", 0.73f),
@@ -840,133 +838,6 @@ internal sealed class FerrofluidToggleTests
             Assert.That(property, Is.Not.Null, $"{propertyName} must exist so the primitive-only slider can bind to it.");
             Assert.That(property!.GetValue(session), Is.EqualTo(expectedDefault).Within(0.0001f), $"{propertyName} must default to the requested tuning.");
             Assert.That(bsml, Does.Contain($"value='{binding}' apply-on-change='true'"), $"The BSML slider {binding} must exist and apply live.");
-        }
-    }
-
-    [Test]
-    public void PrimitiveTipCapRoundingRemovesTheFixedApexPlateau()
-    {
-        Assembly pluginAssembly = Assembly.Load("ChromaGLS");
-        Type environmentType = pluginAssembly.GetType("ChromaGLS.Settings.FerrofluidEnvironmentObjects", throwOnError: true)!;
-        Type simulationType = pluginAssembly.GetType("ChromaGLS.Settings.FerrofluidGpuSimulation", throwOnError: true)!;
-        Type shapeType = pluginAssembly.GetType("ChromaGLS.Settings.FerrofluidSurfaceShape", throwOnError: true)!;
-        Type configType = pluginAssembly.GetType("ChromaGLS.Settings.Config", throwOnError: true)!;
-        MethodInfo? profiles = environmentType.GetMethod("EvaluatePrimitiveConeProfiles", BindingFlags.Static | BindingFlags.NonPublic);
-        MethodInfo? cellMetricMethod = simulationType.GetMethod("EvaluatePrimitiveCellMetric", BindingFlags.Static | BindingFlags.NonPublic);
-        MethodInfo? spikeShape = simulationType.GetMethod("EvaluateSpikeShape", BindingFlags.Static | BindingFlags.NonPublic);
-        FieldInfo? heightMapScaleFactor = simulationType.GetField("HeightMapScaleFactor", BindingFlags.Static | BindingFlags.NonPublic);
-        Assert.That(profiles, Is.Not.Null, "The height-map mirror must expose both channels so the cap slider can be verified without a GPU.");
-        Assert.That(cellMetricMethod, Is.Not.Null);
-        Assert.That(spikeShape, Is.Not.Null);
-        Assert.That(heightMapScaleFactor, Is.Not.Null);
-        PropertyInfo? capSetting = configType.GetProperty("FerrofluidPrimitiveTipCapRounding", BindingFlags.Instance | BindingFlags.Public);
-        Assert.That(capSetting, Is.Not.Null, "The session config must expose the primitive tip cap rounding knob so its slider can remove the fixed apex plateau.");
-        object defaults = Activator.CreateInstance(configType, nonPublic: true)!;
-        Assert.That(capSetting!.GetValue(defaults), Is.EqualTo(0.81f).Within(0.0001f), "The cap must default to the captured rounded tip so the untouched profile stays identical.");
-
-        static float LegacyAlmostIdentity(float x, float m, float n)
-        {
-            if (x > m)
-            {
-                return x;
-            }
-
-            float a = (2f * n) - m;
-            float b = (2f * m) - (3f * n);
-            float t = x / m;
-            return (((a * t) + b) * t * t) + n;
-        }
-
-        static float ExpectedSharpHeight(float capRounding, float tipRoundness, float normalizedDistance)
-        {
-            float distance = capRounding > 0f
-                ? LegacyAlmostIdentity(normalizedDistance, 0.12f * capRounding, 0.02f * capRounding)
-                : normalizedDistance;
-            float rounded = Mathf.Sqrt(Mathf.Max(0f, 1f - (distance * distance)));
-            return Mathf.Lerp(
-                Mathf.Clamp01((1f - distance) / Mathf.Lerp(1f, 0.95f, capRounding)),
-                rounded,
-                tipRoundness);
-        }
-
-        static float ExpectedSmoothHeight(float capRounding, float tipRoundness, float normalizedDistance)
-        {
-            float distance = capRounding > 0f
-                ? LegacyAlmostIdentity(normalizedDistance, 0.12f * capRounding, 0.02f * capRounding)
-                : normalizedDistance;
-            float coneHeight = 1f - distance;
-            coneHeight = coneHeight * coneHeight * (3f - (2f * coneHeight));
-            float rounded = Mathf.Sqrt(Mathf.Max(0f, 1f - (distance * distance)));
-            return Mathf.Lerp(coneHeight, rounded, tipRoundness);
-        }
-
-        float[] normalizedDistances = [0f, 0.025f, 0.05f, 0.1f, 0.2f];
-        foreach ((object shape, string shapeName) in new[]
-        {
-            (Enum.ToObject(shapeType, 1), "cube"),
-            (Enum.ToObject(shapeType, 2), "sphere"),
-        })
-        {
-            object config = Activator.CreateInstance(configType, nonPublic: true)!;
-            configType.GetProperty("FerrofluidSpikeBaseCutoff")!.SetValue(config, 0f);
-            float spikeFactor = ((Vector2)spikeShape!.Invoke(
-                null,
-                [
-                    configType.GetProperty("FerrofluidSpikeBaseSize")!.GetValue(config),
-                    configType.GetProperty("FerrofluidSpikeHeightScale")!.GetValue(config),
-                ])!).x;
-            float cellMetric = (float)cellMetricMethod!.Invoke(
-                null,
-                [configType.GetProperty("FerrofluidPrimitiveSpikeSize")!.GetValue(config)])!;
-            float heightMapScale = (float)heightMapScaleFactor!.GetValue(null)!;
-            Vector4[] sites = [new Vector4(0f, 0.5f, 0f, 0.04f)];
-            foreach (float capRounding in new[] { 0f, 1f })
-            {
-                capSetting.SetValue(config, capRounding);
-                foreach (float tipRoundness in new[] { 0f, 1f })
-                {
-                    configType.GetProperty("FerrofluidPrimitiveTipRoundness")!.SetValue(config, tipRoundness);
-                    float previousSharp = float.MaxValue;
-                    foreach (float normalizedDistance in normalizedDistances)
-                    {
-                        Vector4 site = sites[0];
-                        float worldRadius = normalizedDistance * site.w / (spikeFactor * cellMetric * heightMapScale);
-                        Vector3 surfacePoint = new(site.x + worldRadius, site.y, site.z);
-                        object[] arguments = [shape, surfacePoint, sites, config, 0f, 0f];
-                        profiles!.Invoke(null, arguments);
-                        float smoothHeight = (float)arguments[4]!;
-                        float sharpHeight = (float)arguments[5]!;
-                        Assert.That(
-                            float.IsNaN(smoothHeight) || float.IsInfinity(smoothHeight)
-                                || float.IsNaN(sharpHeight) || float.IsInfinity(sharpHeight),
-                            Is.False,
-                            $"The {shapeName} profile must stay finite at distance {normalizedDistance} with cap {capRounding} and roundness {tipRoundness}.");
-                        Assert.That(
-                            sharpHeight,
-                            Is.EqualTo(ExpectedSharpHeight(capRounding, tipRoundness, normalizedDistance)).Within(0.005f),
-                            $"The {shapeName} sharp channel at distance {normalizedDistance} must track the cap slider.");
-                        Assert.That(
-                            smoothHeight,
-                            Is.EqualTo(ExpectedSmoothHeight(capRounding, tipRoundness, normalizedDistance)).Within(0.005f),
-                            $"The {shapeName} smooth channel at distance {normalizedDistance} must track the cap slider.");
-                        if (normalizedDistance == 0f)
-                        {
-                            Assert.That(sharpHeight, Is.EqualTo(1f).Within(0.001f), $"The {shapeName} apex must keep full height with cap {capRounding}.");
-                        }
-                        else if (capRounding == 0f)
-                        {
-                            Assert.That(sharpHeight, Is.LessThan(previousSharp), $"With no cap the {shapeName} sharp profile must descend immediately off the apex instead of holding a plateau.");
-                        }
-
-                        if (capRounding == 1f && tipRoundness == 0f && normalizedDistance == 0.025f)
-                        {
-                            Assert.That(sharpHeight, Is.EqualTo(1f).Within(0.001f), $"The {shapeName} sharp profile must keep its saturated plateau at the default cap.");
-                        }
-
-                        previousSharp = sharpHeight;
-                    }
-                }
-            }
         }
     }
 
@@ -1300,11 +1171,6 @@ internal sealed class FerrofluidToggleTests
         Assert.That(fromDirection, Is.Not.Null);
         Assert.That(normalFromDirection, Is.Not.Null);
         Assert.That(profiles, Is.Not.Null);
-        PropertyInfo? capSetting = configType.GetProperty("FerrofluidPrimitiveTipCapRounding", BindingFlags.Instance | BindingFlags.Public);
-        PropertyInfo? roundnessSetting = configType.GetProperty("FerrofluidPrimitiveTipRoundness", BindingFlags.Instance | BindingFlags.Public);
-        Assert.That(capSetting, Is.Not.Null);
-        Assert.That(roundnessSetting, Is.Not.Null);
-        roundnessSetting!.SetValue(config, 0f);
 
         float density = (float)configType.GetProperty("FerrofluidSpikeDensity")!.GetValue(config)!;
         float densityScale = (float)configType.GetProperty("FerrofluidCubeSpikeDensity")!.GetValue(config)!;
@@ -1353,69 +1219,65 @@ internal sealed class FerrofluidToggleTests
             tangentsB.Add(Vector3.Cross(normal, tangentA));
         }
 
-        foreach (float capRounding in new[] { 0f, 1f })
+        foreach (float level in new[] { 0.9f, 0.98f })
         {
-            capSetting!.SetValue(config, capRounding);
-            foreach (float level in new[] { 0.9f, 0.98f })
+            float minimum = float.MaxValue;
+            float maximum = 0f;
+            for (int siteIndex = 0; siteIndex < owners.Count; siteIndex++)
             {
-                float minimum = float.MaxValue;
-                float maximum = 0f;
-                for (int siteIndex = 0; siteIndex < owners.Count; siteIndex++)
+                Vector3 point = owners[siteIndex];
+                object[] peakArguments = [shape, point, siteData, config, 0f, 0f];
+                profiles!.Invoke(null, peakArguments);
+                float peak = (float)peakArguments[4]!;
+                for (int spoke = 0; spoke < 8; spoke++)
                 {
-                    Vector3 point = owners[siteIndex];
-                    object[] peakArguments = [shape, point, siteData, config, 0f, 0f];
-                    profiles!.Invoke(null, peakArguments);
-                    float peak = (float)peakArguments[4]!;
-                    for (int spoke = 0; spoke < 8; spoke++)
+                    float angle = spoke * Mathf.PI / 4f;
+                    Vector3 tangent = (tangentsA[siteIndex] * Mathf.Cos(angle)) + (tangentsB[siteIndex] * Mathf.Sin(angle));
+                    float lower = 0f;
+                    float upper = 0.2f;
+                    bool crossed = false;
+                    for (int step = 1; step <= 200; step++)
                     {
-                        float angle = spoke * Mathf.PI / 4f;
-                        Vector3 tangent = (tangentsA[siteIndex] * Mathf.Cos(angle)) + (tangentsB[siteIndex] * Mathf.Sin(angle));
-                        float lower = 0f;
-                        float upper = 0.2f;
-                        bool crossed = false;
-                        for (int step = 1; step <= 200; step++)
+                        float radius = 0.2f * step / 200f;
+                        Vector3 surfacePoint = (Vector3)fromDirection!.Invoke(null, [shape, (point + (tangent * radius)).normalized, shapeRoundness])!;
+                        object[] arguments = [shape, surfacePoint, siteData, config, 0f, 0f];
+                        profiles!.Invoke(null, arguments);
+                        if ((float)arguments[4]! < peak * level)
                         {
-                            float radius = 0.2f * step / 200f;
-                            Vector3 surfacePoint = (Vector3)fromDirection!.Invoke(null, [shape, (point + (tangent * radius)).normalized, shapeRoundness])!;
-                            object[] arguments = [shape, surfacePoint, siteData, config, 0f, 0f];
-                            profiles!.Invoke(null, arguments);
-                            if ((float)arguments[4]! < peak * level)
-                            {
-                                upper = radius;
-                                lower = 0.2f * (step - 1) / 200f;
-                                crossed = true;
-                                break;
-                            }
+                            upper = radius;
+                            lower = 0.2f * (step - 1) / 200f;
+                            crossed = true;
+                            break;
                         }
-
-                        Assert.That(crossed, Is.True, $"The {labels[siteIndex]} spike must fall below its {level} contour within the scan radius at cap {capRounding}.");
-                        for (int iteration = 0; iteration < 15; iteration++)
-                        {
-                            float radius = (lower + upper) * 0.5f;
-                            Vector3 surfacePoint = (Vector3)fromDirection!.Invoke(null, [shape, (point + (tangent * radius)).normalized, shapeRoundness])!;
-                            object[] arguments = [shape, surfacePoint, siteData, config, 0f, 0f];
-                            profiles!.Invoke(null, arguments);
-                            if ((float)arguments[4]! >= peak * level)
-                            {
-                                lower = radius;
-                            }
-                            else
-                            {
-                                upper = radius;
-                            }
-                        }
-
-                        float contourRadius = (lower + upper) * 0.5f;
-                        minimum = Math.Min(minimum, contourRadius);
-                        maximum = Math.Max(maximum, contourRadius);
                     }
-                }
 
-                Assert.That(
-                    maximum / minimum,
-                    Is.LessThanOrEqualTo(1.05f),
-                    $"Cube {level} contour radius varies {maximum / minimum:F3}x across face, edge, and corner spikes at cap {capRounding}; the shared footprint spacing must hold the same profile width at every site.");
+                    Assert.That(crossed, Is.True, $"The {labels[siteIndex]} spike must fall below its {level} contour within the scan radius.");
+                    for (int iteration = 0; iteration < 15; iteration++)
+                    {
+                        float radius = (lower + upper) * 0.5f;
+                        Vector3 surfacePoint = (Vector3)fromDirection!.Invoke(null, [shape, (point + (tangent * radius)).normalized, shapeRoundness])!;
+                        object[] arguments = [shape, surfacePoint, siteData, config, 0f, 0f];
+                        profiles!.Invoke(null, arguments);
+                        if ((float)arguments[4]! >= peak * level)
+                        {
+                            lower = radius;
+                        }
+                        else
+                        {
+                            upper = radius;
+                        }
+                    }
+
+                    float contourRadius = (lower + upper) * 0.5f;
+                    minimum = Math.Min(minimum, contourRadius);
+                    maximum = Math.Max(maximum, contourRadius);
+                }
             }
+
+            Assert.That(
+                maximum / minimum,
+                Is.LessThanOrEqualTo(1.05f),
+                $"Cube {level} contour radius varies {maximum / minimum:F3}x across face, edge, and corner spikes; the shared footprint spacing must hold the same profile width at every site.");
         }
     }
 
@@ -1657,7 +1519,6 @@ internal sealed class FerrofluidToggleTests
         AssertSlider(bsml, "ferrofluid-exposure", "0", "2", "0.01");
         AssertSlider(bsml, "magnet-elasticity", "4", "160", "1");
         AssertSlider(bsml, "peak-width", "0.03", "1", "0.01");
-        AssertSlider(bsml, "ferrofluid-primitive-tip-roundness", "0", "1", "0.01");
         AssertSlider(bsml, "ferrofluid-primitive-flatten-radius", "0.1", "2", "0.01");
 
         // The shared matte-to-oily dial was replaced by the linear HDR reflection weight;
@@ -1848,8 +1709,6 @@ internal sealed class FerrofluidToggleTests
             ("InnerCornerFan", 0f),
             ("FerrofluidSpikeSpringStrength", 250f),
             ("FerrofluidSpikeSpringDamping", 12f),
-            ("FerrofluidPrimitiveTipRoundness", 0f),
-            ("FerrofluidPrimitiveTipCapRounding", 0.81f),
             ("FerrofluidSpikeMoundCurvature", 1.4f),
             ("FerrofluidSpikeHeightRadius", 0.31f),
             ("FerrofluidSpikeTiltRadius", 0.73f),

@@ -359,13 +359,7 @@ namespace ChromaGLS.Settings
 
         private static (Mesh? Core, Mesh? Halo, Vector4 Bounds) BuildBakeMeshes(MenuLightDefinition definition, MenuLightMeshes meshes)
         {
-            ParabolicFloorLightMeshData reflection = meshes.ReflectionCore;
-            Mesh core = new()
-            {
-                vertices = reflection.Vertices,
-                colors = reflection.Colors,
-                triangles = reflection.Triangles,
-            };
+            Mesh core = MenuLightCorePattern.CreateMesh(meshes.ReflectionCore, "ChromaGLS Menu Light Reflection Core");
             Mesh? halo = null;
             ParabolicFloorLightSettings appearance = definition.Appearance;
             if (appearance.BloomWidthScale > 0f && appearance.BloomBrightness > 0f)

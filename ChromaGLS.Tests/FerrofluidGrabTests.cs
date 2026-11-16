@@ -31,59 +31,52 @@ internal sealed class FerrofluidGrabTests
     }
 
     [Test]
-    public void CalculateGrabTargetStaysBetweenCanonicalAndRawAndIsExactMidSample()
+    public void CalculateGrabTargetInterpolatesRecordedHistoryAndForecastsOneFrame()
     {
         Assembly plugin = Assembly.Load("ChromaGLS");
         Type grabbable = plugin.GetType("ChromaGLS.Settings.FerrofluidGrabbable", true)!;
+        Type historyType = plugin.GetType("ChromaGLS.Settings.FerrofluidGrabTargetHistory", true)!;
         MethodInfo calculate = grabbable.GetMethod("CalculateGrabTarget", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)!;
+        MethodInfo record = historyType.GetMethod("Record", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)!;
         object body = FormatterServices.GetUninitializedObject(grabbable);
+        object history = Activator.CreateInstance(historyType, true)!;
         BindingFlags inst = BindingFlags.Instance | BindingFlags.NonPublic;
         void Set(string name, object value) => grabbable.GetField(name, inst)!.SetValue(body, value);
-        Vector3 canonical = new(0.1f, 0.2f, -0.3f);
-        Vector3 raw = new(0.9f, 0.8f, -0.7f);
-        Vector3 previous = new(0f, 0.125f, -0.25f);
-        Vector3 step = canonical - previous;
+        Vector3 canonical = new(0.16f, 0.24f, -0.36f);
         Set("_smoothedGrabPosition", canonical);
-        Set("_previousGrabTarget", previous);
-        Set("_rawGrabTarget", raw);
-        Set("_grabSampleTime", 2f);
-        Set("_grabSampleDeltaTime", 0.02f);
+        Set("_grabHistory", history);
 
-        Vector3 mid = (Vector3)calculate.Invoke(body, [2.01f])!;
-        Assert.That(Vector3.Distance(mid, canonical + (step * 0.5f)), Is.LessThan(0.000001f), "mid-step resample must follow the measured step exactly");
+        // The first record also seeds the pre-update position one period earlier.
+        Vector3 seed = new(0.04f, 0.08f, -0.12f);
+        Vector3 first = new(0.08f, 0.16f, -0.24f);
+        Vector3 second = new(0.12f, 0.20f, -0.30f);
+        record.Invoke(history, [seed, first, 1.96f, 0.02f]);
+        record.Invoke(history, [first, second, 1.98f, 0.02f]);
+        record.Invoke(history, [second, canonical, 2f, 0.02f]);
 
+        // Between measured stamps the query returns the real interpolated position.
+        Vector3 mid = (Vector3)calculate.Invoke(body, [1.99f])!;
+        Assert.That(Vector3.Distance(mid, (second + canonical) * 0.5f), Is.LessThan(0.000001f), "mid-sample queries must interpolate the recorded filtered path");
+
+        // Just past the newest stamp the forecast follows the last measured step only.
+        Vector3 near = (Vector3)calculate.Invoke(body, [2.01f])!;
+        Assert.That(Vector3.Distance(near, canonical + ((canonical - second) * 0.5f)), Is.LessThan(0.000001f), "a half-frame query forecasts half the last measured step");
+
+        // Far-future queries stop exactly one measured step ahead of the latest target, never
+        // walking on toward the raw pointer.
+        Set("_rawGrabTarget", new Vector3(9f, 9f, 9f));
         Vector3 far = (Vector3)calculate.Invoke(body, [10f])!;
-        Assert.That(Vector3.Distance(far, raw), Is.LessThan(0.000001f), "far-future resample must stop exactly at the known raw pointer");
-        for (int axis = 0; axis < 3; axis++)
-        {
-            Assert.That(far[axis], Is.InRange(Mathf.Min(canonical[axis], raw[axis]) - 0.000001f, Mathf.Max(canonical[axis], raw[axis]) + 0.000001f));
-        }
+        Assert.That(Vector3.Distance(far, canonical + (canonical - second)), Is.LessThan(0.000001f), "the forecast caps at one input frame ahead of the latest sample");
 
-        // A reversed raw pointer reverses the bounded step on every axis.
-        Vector3 reversedRaw = new(-0.7f, -0.4f, 0.1f);
-        Vector3 reversedPrevious = new(0.2f, 0.275f, -0.35f);
-        Set("_previousGrabTarget", reversedPrevious);
-        Set("_rawGrabTarget", reversedRaw);
-        Vector3 reversedStep = canonical - reversedPrevious;
-        Vector3 reversedMid = (Vector3)calculate.Invoke(body, [2.01f])!;
-        Assert.That(Vector3.Distance(reversedMid, canonical + (reversedStep * 0.5f)), Is.LessThan(0.000001f));
-        Vector3 reversedFar = (Vector3)calculate.Invoke(body, [10f])!;
-        Assert.That(Vector3.Distance(reversedFar, reversedRaw), Is.LessThan(0.000001f));
-        for (int axis = 0; axis < 3; axis++)
-        {
-            Assert.That(reversedFar[axis], Is.InRange(Mathf.Min(canonical[axis], reversedRaw[axis]) - 0.000001f, Mathf.Max(canonical[axis], reversedRaw[axis]) + 0.000001f));
-        }
+        // A query before the oldest record clamps to that measured position.
+        Vector3 past = (Vector3)calculate.Invoke(body, [1.5f])!;
+        Assert.That(Vector3.Distance(past, seed), Is.LessThan(0.000001f), "pre-history queries must clamp to the oldest recorded target");
 
-        // A dt==0 sample leaves previous == canonical, so the zero step returns it verbatim.
-        Set("_previousGrabTarget", canonical);
-        Set("_grabSampleDeltaTime", 0f);
-        Vector3 identity = (Vector3)calculate.Invoke(body, [99f])!;
-        Assert.That(identity, Is.EqualTo(canonical));
-        // A sample at or before the stamped time never extrapolates backwards.
-        Set("_previousGrabTarget", previous);
-        Set("_grabSampleDeltaTime", 0.02f);
-        Vector3 past = (Vector3)calculate.Invoke(body, [1f])!;
-        Assert.That(past, Is.EqualTo(canonical));
+        // An empty history falls back to the latest canonical target.
+        object empty = Activator.CreateInstance(historyType, true)!;
+        Set("_grabHistory", empty);
+        Vector3 fallback = (Vector3)calculate.Invoke(body, [2f])!;
+        Assert.That(fallback, Is.EqualTo(canonical));
     }
 
     [Test]
@@ -204,7 +197,7 @@ internal sealed class FerrofluidGrabTests
     }
 
     [Test]
-    public void GrabOwnershipRejectsSecondTargetAndSecondHand()
+    public void GrabOwnershipRejectsBusyHandAndKeepsOldestGripPrimary()
     {
         Type ownershipType = GetPluginType("ChromaGLS.Settings.FerrofluidGrabOwnership");
         Assert.That(ownershipType, Is.Not.Null, "Two-hand arbitration must track hand and object ownership centrally.");
@@ -212,10 +205,12 @@ internal sealed class FerrofluidGrabTests
         MethodInfo tryAcquire = ownershipType.GetMethod("TryAcquire", BindingFlags.Instance | BindingFlags.NonPublic)!;
         MethodInfo ownerOf = ownershipType.GetMethod("OwnerOf", BindingFlags.Instance | BindingFlags.NonPublic)!;
         MethodInfo heldTarget = ownershipType.GetMethod("HeldTarget", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        MethodInfo releaseHand = ownershipType.GetMethod("ReleaseHand", BindingFlags.Instance | BindingFlags.NonPublic)!;
         MethodInfo releaseTarget = ownershipType.GetMethod("ReleaseTarget", BindingFlags.Instance | BindingFlags.NonPublic)!;
         Assert.That(tryAcquire, Is.Not.Null);
         Assert.That(ownerOf, Is.Not.Null);
         Assert.That(heldTarget, Is.Not.Null);
+        Assert.That(releaseHand, Is.Not.Null);
         Assert.That(releaseTarget, Is.Not.Null);
 
         object leftHand = new();
@@ -225,8 +220,12 @@ internal sealed class FerrofluidGrabTests
 
         Assert.That((bool)tryAcquire!.Invoke(ownership, [leftHand, cube])!, Is.True);
         Assert.That((bool)tryAcquire.Invoke(ownership, [leftHand, sphere])!, Is.False, "One hand cannot hold two overlapping targets.");
-        Assert.That((bool)tryAcquire.Invoke(ownership, [rightHand, cube])!, Is.False, "A held object cannot be taken by the other hand.");
-        Assert.That(ownerOf!.Invoke(ownership, [cube])!, Is.SameAs(leftHand), "Ownership is captured at acquisition.");
+        Assert.That((bool)tryAcquire.Invoke(ownership, [rightHand, cube])!, Is.True, "The other hand may add a second grip to the held object.");
+        Assert.That(ownerOf!.Invoke(ownership, [cube])!, Is.SameAs(leftHand), "The oldest grip stays primary.");
+        Assert.That((bool)tryAcquire.Invoke(ownership, [rightHand, sphere])!, Is.False, "A hand already gripping cannot take another object.");
+
+        releaseHand!.Invoke(ownership, [rightHand]);
+        Assert.That(ownerOf.Invoke(ownership, [cube])!, Is.SameAs(leftHand), "Releasing the second grip keeps the first hand's ownership.");
         Assert.That((bool)tryAcquire.Invoke(ownership, [rightHand, sphere])!, Is.True, "The other hand may hold a different object.");
         Assert.That(heldTarget!.Invoke(ownership, [rightHand])!, Is.SameAs(sphere));
         Assert.That(ownerOf.Invoke(ownership, [cube])!, Is.SameAs(leftHand), "Another hand acquiring its own object must not change existing ownership.");

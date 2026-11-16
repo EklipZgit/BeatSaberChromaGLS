@@ -31,14 +31,18 @@ Shader "ChromaGLS/FerrofluidSurface"
         [HideInInspector] _SpikeMoundCurvature ("Spike Mound Curvature", Float) = 2
         [HideInInspector] _PrimitiveSpikeHeightRadius ("Primitive Spike Height Radius", Float) = 0.31
         [HideInInspector] _PrimitiveSpikeTiltRadius ("Primitive Spike Tilt Radius", Float) = 0.73
-        // Defaults keep manually constructed materials at the pre-aspect behavior.
-        [HideInInspector] _PrimitiveTipAspectCorrection ("Primitive Tip Aspect Correction", Float) = 0
-        [HideInInspector] _PrimitiveTipFootprintFactor ("Primitive Tip Footprint Factor", Float) = 1
         [HideInInspector] _MagnetHeightAmplification ("Magnet Height Amplification", Float) = 1
         [HideInInspector] _RestPositionTex ("Rest Position", 2D) = "white" {}
         [HideInInspector] _DensityPressureTex ("Density Pressure", 2D) = "white" {}
         [HideInInspector] _SurfaceNormalTex ("Surface Normal Cache", 2D) = "black" {}
         [HideInInspector] _SurfacePositionTex ("Surface Position Cache", 2D) = "black" {}
+        [HideInInspector] _FerrofluidReflectionShadowMask ("Reflection Shadow Mask", 2D) = "black" {}
+        [HideInInspector] _FerrofluidReflectionShadowBounds ("Reflection Shadow Bounds", Vector) = (0, 0, 0, 0)
+        [HideInInspector] _FerrofluidReflectionShadowParameters ("Reflection Shadow Parameters", Vector) = (0, 0, 0, 0)
+        [HideInInspector] _ValidationOutput ("Validation Output", Float) = 0
+        [HideInInspector] _ValidationCameraPosition ("Validation Camera Position", Vector) = (0, 0, 0, 0)
+        [HideInInspector] _ValidationWorldPosition ("Validation World Position", Vector) = (0, 0, 0, 0)
+        [HideInInspector] _ValidationWorldOffset ("Validation World Offset", Vector) = (0, 0, 0, 0)
     }
 
     SubShader
@@ -89,6 +93,11 @@ Shader "ChromaGLS/FerrofluidSurface"
         UNITY_DECLARE_TEX2DARRAY_NOSAMPLER(_FerrofluidMenuLightReflections7);
         int _FerrofluidMenuLightSlicesPerArray;
 #endif
+        // Per-instance deformed-mesh shadow mask reuses the menu-light sampler so the extra
+        // coverage sample costs no additional sampler state.
+        UNITY_DECLARE_TEX2D_NOSAMPLER(_FerrofluidReflectionShadowMask);
+        float4 _FerrofluidReflectionShadowBounds;
+        float4 _FerrofluidReflectionShadowParameters;
         int _FerrofluidMenuLightCount;
         float4x4 _FerrofluidMenuLightWorldToLocal[8];
         float4 _FerrofluidMenuLightBounds[8];
@@ -225,8 +234,6 @@ Shader "ChromaGLS/FerrofluidSurface"
         float _SphereBulgeScale;
         float _PrimitiveSpikeHeightRadius;
         float _PrimitiveSpikeTiltRadius;
-        float _PrimitiveTipAspectCorrection;
-        float _PrimitiveTipFootprintFactor;
         float _MagnetHeightAmplification;
         // Rotate primitive UV folds away from the player-facing sides.
         float2 _PrimitiveYawCosSin;
@@ -487,9 +494,6 @@ Shader "ChromaGLS/FerrofluidSurface"
             float innerWeight;
             float strength;
             float openingStrength;
-            // World-space footprint radius used only by the tip aspect correction; zero on torus
-            // and padding sites so they keep the pure magnet-driven sharpening.
-            float footprintRadius;
         };
 
         void FerrofluidApplyMagnet(inout FerrofluidSiteField field, float3 position, float strength, float openingStrength, float radiusScale)
@@ -534,7 +538,6 @@ Shader "ChromaGLS/FerrofluidSurface"
 
             if (_SurfaceShapeMode < 0.5)
             {
-                field.footprintRadius = 0.0;
                 float2 siteUv = (tex2Dlod(_StateTex, float4(siteParticleUv, 0.0, 0.0)).xy * 0.5) + 0.5;
                 float3 siteEllipseNormal;
                 TorusSurface(siteUv, siteBasePosition, siteEllipseNormal);
@@ -560,8 +563,6 @@ Shader "ChromaGLS/FerrofluidSurface"
                 // The primitive buffer stores surface positions, whose normalized direction also gives the sphere normal.
                 float4 siteSurface = tex2Dlod(_SiteSurfaceTex, float4(siteParticleUv, 0.0, 0.0));
                 siteBasePosition = siteSurface.xyz;
-                // Local spacing scaled by the world length of the local X axis.
-                field.footprintRadius = siteSurface.w * length(mul((float3x3)objectToWorld, float3(1, 0, 0))) / _PrimitiveTipFootprintFactor;
                 float3 siteDirection = normalize(siteBasePosition);
                 siteSurfaceNormal = _SurfaceShapeMode > 1.5
                     ? siteDirection
@@ -721,15 +722,6 @@ Shader "ChromaGLS/FerrofluidSurface"
             float frontFieldResponse;
             magneticHeightScale = FerrofluidMagneticHeightTarget(field, frontFieldResponse);
             apexSharpening = smoothstep(0.25, 0.6, frontFieldResponse);
-            if (_PrimitiveTipAspectCorrection > 0.0 && field.footprintRadius > 0.0)
-            {
-                // Use current extrusion rather than the magnet target. One extra spring fetch per site.
-                float actualHeight = _HeightFactor * _FluidHeightScale
-                    * tex2Dlod(_SpringStateTex, float4(siteParticleUv, 0.0, 0.0)).x
-                    * (1.0 - saturate(_PrimitiveGlobalSpikeFlatten * min(_MagneticFieldStrength, _MagnetHeightStrengthCap)));
-                float aspectWeight = 1.0 - smoothstep(0.5, 1.0, actualHeight / max(2.0 * field.footprintRadius, 0.000001));
-                apexSharpening = max(apexSharpening, _PrimitiveTipAspectCorrection * aspectWeight);
-            }
             spikeDirection = FerrofluidSingleSpikeDirection(field);
             if (_SecondaryMagneticFieldStrength > 0.0)
             {
@@ -879,10 +871,7 @@ Shader "ChromaGLS/FerrofluidSurface"
                     float sharpening;
                     SpikeDeformation(particleUv, direction, instantHeightScale, sharpening);
                     float spring = tex2Dlod(_SpringStateTex, float4(particleUv, 0.0, 0.0)).x;
-                    float selectedHeight = lerp(height.r, height.a, min(sharpening, 1.0));
-                    if (sharpening > 1.0)
-                        selectedHeight = _HeightFactor * FerrofluidTipHeightWarp(selectedHeight / _HeightFactor, 2.0 * (sharpening - 1.0));
-                    selectedHeight *= _SpikesEnabled;
+                    float selectedHeight = lerp(height.r, height.a, sharpening) * _SpikesEnabled;
                     float3 tapOffset = direction * selectedHeight * spring * _FluidHeightScale * (1.0 - globalSpikeFlatten);
                     float tapDensity = height.b;
                     float lutHeightScale = _SurfaceShapeMode > 0.5 ? max(spring - 0.26, 0.0) : spring;
@@ -1128,6 +1117,34 @@ Shader "ChromaGLS/FerrofluidSurface"
             return fixed4(1.0, 1.0, 1.0, 1.0);
         }
 
+        // Attenuates only the captured floor image where the body shadow mask covers the
+        // reflection's floor hit, fading to nothing about one support height above ground.
+        float FerrofluidReflectionShadowFactor(float3 worldPosition, float3 reflectionRay)
+        {
+            if (_FerrofluidReflectionShadowParameters.w < 0.5f
+                || reflectionRay.y >= -0.0001f
+                || worldPosition.y <= _FerrofluidReflectionShadowParameters.x)
+            {
+                return 1.0f;
+            }
+
+            float normalizedHeight = (worldPosition.y - _FerrofluidReflectionShadowParameters.x) * _FerrofluidReflectionShadowParameters.y;
+            if (normalizedHeight >= 1.0f)
+                return 1.0f;
+
+            // Project the sample's reflection ray onto the floor plane inside the mask's
+            // shared world bounds; hits outside the footprint keep full brightness.
+            float floorDistance = (worldPosition.y - _FerrofluidReflectionShadowParameters.x) / -reflectionRay.y;
+            float2 shadowHit = worldPosition.xz + (reflectionRay.xz * floorDistance);
+            float2 shadowUV = (shadowHit - _FerrofluidReflectionShadowBounds.xy) * _FerrofluidReflectionShadowBounds.zw;
+            if (shadowUV.x < 0.0f || shadowUV.x > 1.0f || shadowUV.y < 0.0f || shadowUV.y > 1.0f)
+                return 1.0f;
+
+            float coverage = _FerrofluidReflectionShadowMask.SampleLevel(sampler_FerrofluidMenuLightReflections, shadowUV, 0).r;
+            float nearWeight = 1.0f - smoothstep(0.0f, 1.0f, normalizedHeight);
+            return 1.0f - (_FerrofluidReflectionShadowParameters.z * coverage * nearWeight);
+        }
+
         float3 FerrofluidSampleViewReflection(float3 worldPosition, float3 viewDirection, float3 lightingNormal)
         {
             // physical; artistic knobs were removed, so the room cube, feet patch, and the
@@ -1147,7 +1164,8 @@ Shader "ChromaGLS/FerrofluidSurface"
                 && floorUV.x >= 0.0 && floorUV.x <= 1.0
                 && floorUV.y >= 0.0 && floorUV.y <= 1.0
                 ? 1.0 : 0.0;
-            float3 floorPatch = tex2Dgrad(_FerrofluidFloorReflection, floorUV, ddx(floorUV), ddy(floorUV)).rgb * floorValid * _FerrofluidReflectionStrengths.y;
+            float reflectionShadow = FerrofluidReflectionShadowFactor(worldPosition, reflectionRay);
+            float3 floorPatch = tex2Dgrad(_FerrofluidFloorReflection, floorUV, ddx(floorUV), ddy(floorUV)).rgb * floorValid * _FerrofluidReflectionStrengths.y * reflectionShadow;
 
             // The horizon band is baked into the room cubemap; the opaque floor at
             // _FerrofluidRoomFloorY reprojects downward rays to the captured ground.
@@ -1172,6 +1190,10 @@ Shader "ChromaGLS/FerrofluidSurface"
             else
                 farDirection = reflectionRay;
             float3 farRoom = texCUBE(_FerrofluidRoomEnvironment, farDirection).rgb;
+            // Rays that reach the room floor take the body shadow; nearer sign hits and
+            // rays that miss the floor keep the unattenuated capture.
+            if (roomFloorHit && !planeHit)
+                farRoom *= reflectionShadow;
 
             radiance = farRoom * _FerrofluidReflectionStrengths.x + floorPatch;
         #else

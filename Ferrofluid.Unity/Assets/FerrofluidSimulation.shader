@@ -73,8 +73,6 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
     float _RadialRadius;
     float _SurfaceShapeMode;
     float _PrimitiveSpikeSize;
-    float _PrimitiveTipRoundness;
-    float _PrimitiveTipCapRounding;
     float _PrimitiveSpikeSpacing;
     // Surface distances keep spike footprints round where the primitive UV map stretches.
     sampler2D _SiteSurfaceTex;
@@ -1050,37 +1048,26 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
     #endif
 
         resultDistance = saturate(resultDistance * _SpikeFactor);
-
-        // _PrimitiveTipCapRounding is tip sharpness: 1 removes the cap transform and steepens the
-        // upper profile the most, 0 keeps the widest rounded cap. The torus keeps its legacy shape.
-        float tipSharpness = _SurfaceShapeMode < 0.5 ? 0.0 : saturate(_PrimitiveTipCapRounding);
-        float capRounding = _SurfaceShapeMode < 0.5 ? 1.0 : 1.0 - tipSharpness;
-        if (capRounding > 0.0)
-        {
-            resultDistance = FerrofluidAlmostIdentity(
-                resultDistance,
-                _SurfaceShapeMode < 0.5 ? 0.3 : 0.12 * capRounding,
-                _SurfaceShapeMode < 0.5 ? 0.05 : 0.02 * capRounding);
-        }
+        resultDistance = FerrofluidAlmostIdentity(
+            resultDistance,
+            _SurfaceShapeMode < 0.5 ? 0.3 : 0.12,
+            _SurfaceShapeMode < 0.5 ? 0.05 : 0.02);
 
         float coneHeight = 1.0 - resultDistance;
         coneHeight = coneHeight * coneHeight * (3.0 - (2.0 * coneHeight));
-        float roundedHeight = sqrt(max(0.0, 1.0 - (resultDistance * resultDistance)));
-        float spikeHeight = lerp(coneHeight, roundedHeight, _SurfaceShapeMode < 0.5 ? 0.2 : saturate(_PrimitiveTipRoundness));
-        float primitiveTipRoundness = _SurfaceShapeMode < 0.5 ? 0.0 : saturate(_PrimitiveTipRoundness);
-        float sharpConeHeight = lerp(
-            _SurfaceShapeMode < 0.5
-                ? saturate((1.0 - resultDistance) / 0.95)
-                : saturate(1.0 - resultDistance),
-            roundedHeight,
-            primitiveTipRoundness);
-
-        // One monotone upper-half warp driven by tip sharpness; the torus keeps its legacy profile.
-        if (_SurfaceShapeMode >= 0.5)
+        float spikeHeight;
+        float sharpConeHeight;
+        if (_SurfaceShapeMode < 0.5)
         {
-            float sharpWarp = 2.0 * tipSharpness;
-            spikeHeight = FerrofluidTipHeightWarp(spikeHeight, sharpWarp);
-            sharpConeHeight = FerrofluidTipHeightWarp(sharpConeHeight, sharpWarp);
+            // The torus keeps its legacy round-tip blend.
+            float roundedHeight = sqrt(max(0.0, 1.0 - (resultDistance * resultDistance)));
+            spikeHeight = lerp(coneHeight, roundedHeight, 0.2);
+            sharpConeHeight = saturate((1.0 - resultDistance) / 0.95);
+        }
+        else
+        {
+            spikeHeight = coneHeight;
+            sharpConeHeight = saturate(1.0 - resultDistance);
         }
 
         // Zero the cell boundary so bilinear filtering cannot bridge neighboring spikes.

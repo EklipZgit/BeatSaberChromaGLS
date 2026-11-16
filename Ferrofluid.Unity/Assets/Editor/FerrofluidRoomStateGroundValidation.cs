@@ -86,6 +86,131 @@ namespace ChromaGLS.FerrofluidBundle
                     CheckColor("elevated-sign-still-visible-before-floor",
                         Sample("elevated-sign", new Vector3(0f, 20f, 0f), new Vector3(0f, -4f, 26.1f)),
                         new Color(10f + Ground.r, Ground.g, Ground.b));
+
+                    // The floor shadow mask dims only captured floor content near the body:
+                    // a uniform white mask with floor 0, inverse fade 2 and strength .85
+                    // attenuates by up to 85 percent at ground and fades to nothing one
+                    // support radius up; every other case keeps factor 1.
+                    Color feetColor = new(2f, 3f, 4f, 1f);
+                    Vector3 groundDown = new(0f, -1f, 0f);
+                    Shader.SetGlobalTexture("_FerrofluidFloorReflection", feet);
+                    Shader.SetGlobalFloat("_FerrofluidFloorReflectionY", -1f);
+                    material.SetTexture("_FerrofluidReflectionShadowMask", Texture2D.whiteTexture);
+                    material.SetVector("_FerrofluidReflectionShadowBounds", new Vector4(-2f, -2f, 0.25f, 0.25f));
+                    material.SetVector("_FerrofluidReflectionShadowParameters", new Vector4(0f, 2f, 0.85f, 1f));
+                    material.SetVector("_FerrofluidReflectionStrengths", new Vector4(0f, 1f, 0f, 1f));
+                    CheckColor("shadow-contact-at-ground",
+                        Sample("shadow-contact-at-ground", new Vector3(0f, 0.001f, 0f), groundDown),
+                        feetColor * 0.1500104f);
+                    CheckColor("shadow-half-fade",
+                        Sample("shadow-half-fade", new Vector3(0f, 0.25f, 0f), groundDown),
+                        feetColor * 0.575f);
+                    CheckColor("shadow-fade-top",
+                        Sample("shadow-fade-top", new Vector3(0f, 0.5f, 0f), groundDown),
+                        feetColor);
+                    CheckColor("shadow-airborne",
+                        Sample("shadow-airborne", new Vector3(0f, 0.9f, 0f), groundDown),
+                        feetColor);
+                    material.SetTexture("_FerrofluidReflectionShadowMask", Texture2D.blackTexture);
+                    CheckColor("shadow-empty-mask",
+                        Sample("shadow-empty-mask", new Vector3(0f, 0.001f, 0f), groundDown),
+                        feetColor);
+                    material.SetTexture("_FerrofluidReflectionShadowMask", Texture2D.whiteTexture);
+                    material.SetVector("_FerrofluidReflectionShadowBounds", new Vector4(10f, 10f, 0.25f, 0.25f));
+                    CheckColor("shadow-outside-bounds",
+                        Sample("shadow-outside-bounds", new Vector3(0f, 0.001f, 0f), groundDown),
+                        feetColor);
+                    material.SetVector("_FerrofluidReflectionShadowBounds", new Vector4(-2f, -2f, 0.25f, 0.25f));
+                    material.SetVector("_FerrofluidReflectionShadowParameters", new Vector4(0f, 2f, 0.85f, 0f));
+                    CheckColor("shadow-disabled",
+                        Sample("shadow-disabled", new Vector3(0f, 0.001f, 0f), groundDown),
+                        feetColor);
+                    material.SetVector("_FerrofluidReflectionShadowParameters", new Vector4(0f, 2f, 0.85f, 1f));
+                    material.SetVector("_FerrofluidReflectionStrengths", new Vector4(1f, 0f, 0f, 1f));
+                    CheckColor("shadow-upward-untouched",
+                        Sample("shadow-upward", new Vector3(0f, 0.25f, 0f), new Vector3(0f, 1f, 0f)),
+                        new Color(10f + Ground.r, Ground.g, Ground.b));
+                    CheckColor("shadow-nearer-sign-untouched",
+                        Sample("shadow-nearer-sign", new Vector3(0f, 0.25f, 0f), new Vector3(0f, -0.005f, 1f)),
+                        Horizon);
+                    // The same factor dims the cubemap floor region itself when the ray
+                    // reaches the ground unobstructed by the nearer sign plane.
+                    material.SetVector("_FerrofluidReflectionStrengths", new Vector4(1f, 0f, 0f, 1f));
+                    CheckColor("shadow-room-floor-contact",
+                        Sample("shadow-room-floor-contact", new Vector3(0f, 0.001f, 0f), groundDown),
+                        Ground * 0.1500104f);
+                    CheckColor("shadow-room-floor-half-fade",
+                        Sample("shadow-room-floor-half-fade", new Vector3(0f, 0.25f, 0f), groundDown),
+                        Ground * 0.575f);
+                    CheckColor("shadow-room-floor-fade-top",
+                        Sample("shadow-room-floor-fade-top", new Vector3(0f, 0.5f, 0f), groundDown),
+                        Ground);
+                    material.SetVector("_FerrofluidReflectionStrengths", new Vector4(1f, 1f, 0f, 1f));
+                    Shader.SetGlobalTexture("_FerrofluidFloorReflection", Texture2D.blackTexture);
+                    Shader.SetGlobalFloat("_FerrofluidFloorReflectionY", 0.005f);
+
+                    // The menu-light contribution lands after the floor attenuation and
+                    // must be identical under the full mask and with dimming disabled.
+                    RenderTexture lightArray = new(4, 4, 0, RenderTextureFormat.RGB111110Float, RenderTextureReadWrite.Linear)
+                    {
+                        dimension = UnityEngine.Rendering.TextureDimension.Tex2DArray,
+                        volumeDepth = 1,
+                        useMipMap = true,
+                        autoGenerateMips = false,
+                    };
+                    owned.Add(lightArray);
+                    Texture previousLightArray = Shader.GetGlobalTexture("_FerrofluidMenuLightReflections");
+                    Matrix4x4[] previousMatrices = Shader.GetGlobalMatrixArray("_FerrofluidMenuLightWorldToLocal");
+                    Vector4[] previousLightBounds = Shader.GetGlobalVectorArray("_FerrofluidMenuLightBounds");
+                    Vector4[] previousLightFlags = Shader.GetGlobalVectorArray("_FerrofluidMenuLightFlags");
+                    try
+                    {
+                        Require(lightArray.Create(), "the menu-light marker array must allocate.");
+                        Graphics.SetRenderTarget(lightArray, 0, CubemapFace.Unknown, 0);
+                        GL.Clear(false, true, new Color(2f, 0.25f, 0.125f, 1f));
+                        lightArray.GenerateMips();
+                        Matrix4x4[] lightMatrices = new Matrix4x4[8];
+                        Vector4[] lightBounds = new Vector4[8];
+                        Vector4[] lightFlags = new Vector4[8];
+                        lightMatrices[0] = Matrix4x4.identity;
+                        lightBounds[0] = new Vector4(-2f, -2f, 0.25f, 0.25f);
+                        lightFlags[0] = new Vector4(1f, 0f, 0f, 0f);
+                        Shader.SetGlobalTexture("_FerrofluidMenuLightReflections", lightArray);
+                        Shader.SetGlobalFloat("_FerrofluidMenuLightCount", 1f);
+                        Shader.SetGlobalMatrixArray("_FerrofluidMenuLightWorldToLocal", lightMatrices);
+                        Shader.SetGlobalVectorArray("_FerrofluidMenuLightBounds", lightBounds);
+                        Shader.SetGlobalVectorArray("_FerrofluidMenuLightFlags", lightFlags);
+                        Color marker = new(2f, 0.25f, 0.125f);
+                        material.SetVector("_FerrofluidReflectionStrengths", new Vector4(0f, 0f, 1f, 1f));
+                        CheckColor("menu-light-under-mask",
+                            Sample("menu-light-under-mask", new Vector3(0f, 0.25f, 0f), groundDown),
+                            marker);
+                        material.SetVector("_FerrofluidReflectionShadowParameters", new Vector4(0f, 2f, 0.85f, 0f));
+                        CheckColor("menu-light-unmasked",
+                            Sample("menu-light-unmasked", new Vector3(0f, 0.25f, 0f), groundDown),
+                            marker);
+                        material.SetVector("_FerrofluidReflectionShadowParameters", new Vector4(0f, 2f, 0.85f, 1f));
+                        Shader.SetGlobalTexture("_FerrofluidFloorReflection", feet);
+                        Shader.SetGlobalFloat("_FerrofluidFloorReflectionY", -1f);
+                        material.SetVector("_FerrofluidReflectionStrengths", new Vector4(0f, 1f, 1f, 1f));
+                        CheckColor("shadow-floor-dims-beside-light",
+                            Sample("shadow-floor-dims-beside-light", new Vector3(0f, 0.25f, 0f), groundDown),
+                            marker + (feetColor * 0.575f));
+                        material.SetVector("_FerrofluidReflectionStrengths", new Vector4(1f, 1f, 0f, 1f));
+                    }
+                    finally
+                    {
+                        Shader.SetGlobalTexture("_FerrofluidMenuLightReflections", previousLightArray);
+                        Shader.SetGlobalFloat("_FerrofluidMenuLightCount", 0f);
+                        Shader.SetGlobalMatrixArray("_FerrofluidMenuLightWorldToLocal", previousMatrices ?? new Matrix4x4[8]);
+                        Shader.SetGlobalVectorArray("_FerrofluidMenuLightBounds", previousLightBounds ?? new Vector4[8]);
+                        Shader.SetGlobalVectorArray("_FerrofluidMenuLightFlags", previousLightFlags ?? new Vector4[8]);
+                        material.SetVector("_FerrofluidReflectionShadowParameters", Vector4.zero);
+                        material.SetTexture("_FerrofluidReflectionShadowMask", null);
+                        material.SetVector("_FerrofluidReflectionStrengths", new Vector4(1f, 1f, 0f, 1f));
+                        Shader.SetGlobalTexture("_FerrofluidFloorReflection", Texture2D.blackTexture);
+                        Shader.SetGlobalFloat("_FerrofluidFloorReflectionY", 0.005f);
+                    }
                 }
 
                 foreach (string tier in new[] { "Low", "High" })
@@ -149,6 +274,7 @@ namespace ChromaGLS.FerrofluidBundle
                     Shader.EnableKeyword("FERROFLUID_NO_REFLECTIONS");
                 else
                     Shader.DisableKeyword("FERROFLUID_NO_REFLECTIONS");
+                RenderTexture.active = null;
                 foreach (Object instance in owned)
                     Object.DestroyImmediate(instance);
             }

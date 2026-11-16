@@ -12,6 +12,8 @@ namespace ChromaGLS.Settings
         private static readonly int PlaneId = Shader.PropertyToID("_FerrofluidParabolaReflectionY");
         private static readonly int EnabledId = Shader.PropertyToID("_FerrofluidParabolaReflectionEnabled");
         private static readonly int BakeBoundsId = Shader.PropertyToID("_BakeBounds");
+        private static readonly int CorePatternTexId = Shader.PropertyToID("_CorePatternTex");
+        private static readonly int CorePatternEnabledId = Shader.PropertyToID("_CorePatternEnabled");
         private static readonly int BloomMultiplierId = Shader.PropertyToID("_BloomMultiplier");
         private static readonly int BakeSampleId = Shader.PropertyToID("_BakeSample");
         private static readonly Vector2[] BakeSampleOffsets =
@@ -90,13 +92,9 @@ namespace ChromaGLS.Settings
                     for (int segment = 0; segment < ParabolicFloorLightGeometry.SegmentCount; segment++)
                         Array.Copy(source.Triangles, segment * 24, top, segment * 6, 6);
 
-                    core = new Mesh
-                    {
-                        vertices = source.Vertices,
-                        colors = source.Colors,
-                        triangles = top,
-                    };
-                    core.RecalculateBounds();
+                    core = MenuLightCorePattern.CreateMesh(
+                        new ParabolicFloorLightMeshData(source.Vertices, top, source.Colors, source.UV),
+                        "ChromaGLS Parabolic Floor Reflection Core");
                     Bounds footprint = core.bounds;
                     if (settings.BloomWidthScale > 0f && settings.BloomBrightness > 0f)
                     {
@@ -161,15 +159,16 @@ namespace ChromaGLS.Settings
                 if (hasContent)
                 {
                     material.SetVector(BakeBoundsId, bounds);
+                    material.SetTexture(CorePatternTexId, MenuLightCorePattern.GetTexture());
 
                     // Four rotated-grid subpixel passes accumulate at quarter weight, so strip-edge
                     // coverage is antialiased without another render target.
                     foreach (Vector2 offset in BakeSampleOffsets)
                     {
                         material.SetVector(BakeSampleId, new Vector4(offset.x / destination.width, offset.y / destination.height, 0.25f, 0f));
-                        Draw(material, core!, appearance.EvaluateColor(), appearance.EvaluateBloomMultiplier());
+                        Draw(material, core!, appearance.EvaluateColor(), appearance.EvaluateBloomMultiplier(), true);
                         if (halo != null)
-                            Draw(material, halo, appearance.EvaluateGlowColor(), 0f);
+                            Draw(material, halo, appearance.EvaluateGlowColor(), 0f, false);
                     }
                 }
 
@@ -211,10 +210,11 @@ namespace ChromaGLS.Settings
             Object.Destroy(_material);
         }
 
-        private static void Draw(Material material, Mesh mesh, Color color, float bloomMultiplier)
+        private static void Draw(Material material, Mesh mesh, Color color, float bloomMultiplier, bool patternEnabled)
         {
             material.color = color;
             material.SetFloat(BloomMultiplierId, bloomMultiplier);
+            material.SetFloat(CorePatternEnabledId, patternEnabled ? 1f : 0f);
             if (!material.SetPass(0))
                 throw new InvalidOperationException("The procedural floor reflection bake pass is unavailable.");
 

@@ -133,11 +133,11 @@ namespace ChromaGLS.FerrofluidBundle
                 Check(low != null && low.width == 1024 && low.mipmapCount == 11 && low.volumeDepth == 1, "Low must preserve the current 1024 packed-HDR array with full mips.");
                 Matrix4x4[] planes = Shader.GetGlobalMatrixArray("_FerrofluidMenuLightWorldToLocal");
                 Vector4[] bounds = Shader.GetGlobalVectorArray("_FerrofluidMenuLightBounds");
-                expectedResolution = 8192;
+                expectedResolution = 4096;
                 Change("High");
                 Synchronize();
                 RenderTexture high = Current();
-                Check(high != null && high != low && high.width == 8192 && high.mipmapCount == 14 && high.volumeDepth == 1 && high.format == RenderTextureFormat.RGB111110Float, "High must allocate a real 8192 packed-HDR array, not upscale the old cache.");
+                Check(high != null && high != low && high.width == 4096 && high.mipmapCount == 13 && high.volumeDepth == 1 && high.format == RenderTextureFormat.RGB111110Float, "High must allocate a real 4096 packed-HDR array, not upscale the old cache.");
                 Check(low == null || !low.IsCreated(), "A tier change must release the old array instead of retaining both resolutions.");
                 Check(calls == 2, "High must regenerate exactly the saved slice once.");
                 Same(planes, Shader.GetGlobalMatrixArray("_FerrofluidMenuLightWorldToLocal"));
