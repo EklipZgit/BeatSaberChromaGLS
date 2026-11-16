@@ -90,7 +90,15 @@ namespace ChromaGLS.Settings
         internal Vector2 SampleSpinInput(VRController controller)
             => SampleStick(controller, spinKeys: true);
 
+        internal Vector2 SampleHeldSpinInput(VRController controller)
+            => FerrofluidGrabPhysics.EvaluateHeldSpinInput(SampleStick(controller, spinKeys: true), SampleSpinButtonInput(controller));
+
         internal int SampleGrabDepthInput(VRController holder)
+            => FerrofluidGrabPhysics.EvaluateGrabDepthStickInput(SampleRawStick(holder, spinKeys: true).y);
+
+        // The face buttons supply the held grip's vertical spin: A/X matches the old stick-down
+        // direction, B/Y the old stick-up, and pressing both cancels.
+        private int SampleSpinButtonInput(VRController holder)
         {
             if (!holder.active)
                 return 0;
@@ -381,6 +389,9 @@ namespace ChromaGLS.Settings
         }
 
         private Vector2 SampleStick(VRController controller, bool spinKeys)
+            => FerrofluidGrabPhysics.ApplyControllerDeadzone(SampleRawStick(controller, spinKeys));
+
+        private Vector2 SampleRawStick(VRController controller, bool spinKeys)
         {
             if (!controller.active)
                 return Vector2.zero;
@@ -401,7 +412,7 @@ namespace ChromaGLS.Settings
 #endif
             }
 
-            return FerrofluidGrabPhysics.ApplyControllerDeadzone(raw);
+            return raw;
         }
 
 #if FERROFLUID_TWEAKS
