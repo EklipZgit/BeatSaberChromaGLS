@@ -291,6 +291,44 @@ internal sealed class FerrofluidControllerTests
     }
 
     [Test]
+    public void HeldSpinInputMapsButtonsToVerticalAndKeepsHorizontal()
+    {
+        MethodInfo held = GetPhysicsMethod("EvaluateHeldSpinInput");
+        Assert.That(held, Is.Not.Null, "Held spin must combine the processed stick X with face-button vertical input.");
+
+        // The held hand's stick Y now drives grab depth instead of spin.
+        Assert.That((Vector2)held!.Invoke(null, [new Vector2(0f, 1f), 0])!, Is.EqualTo(Vector2.zero), "Stick Y must not spin a held body.");
+        Assert.That((Vector2)held.Invoke(null, [new Vector2(0f, -1f), 0])!, Is.EqualTo(Vector2.zero));
+
+        // A/X takes the old stick-down direction and B/Y takes stick-up.
+        Assert.That((Vector2)held.Invoke(null, [Vector2.zero, -1])!, Is.EqualTo(new Vector2(0f, -1f)));
+        Assert.That((Vector2)held.Invoke(null, [Vector2.zero, 1])!, Is.EqualTo(new Vector2(0f, 1f)));
+
+        // Opposite face buttons already cancel before this combine.
+        Assert.That((Vector2)held.Invoke(null, [new Vector2(0.4f, 0.3f), 0])!, Is.EqualTo(new Vector2(0.4f, 0f)), "No button keeps only the processed horizontal spin.");
+
+        // Horizontal spin survives alongside a button and the pair cannot exceed one stick.
+        Vector2 combined = (Vector2)held.Invoke(null, [new Vector2(1f, -1f), 1])!;
+        Assert.That(combined.magnitude, Is.LessThanOrEqualTo(1f + 0.000001f));
+        Assert.That(Mathf.Sign(combined.x), Is.EqualTo(1f));
+        Assert.That(Mathf.Sign(combined.y), Is.EqualTo(1f));
+    }
+
+    [Test]
+    public void HeldSpinSamplingExistsOnInputOwner()
+    {
+        Type magnet = GetPluginType("ChromaGLS.Settings.FerrofluidMagnetController");
+        Assert.That(
+            magnet.GetMethod("SampleHeldSpinInput", BindingFlags.Instance | BindingFlags.NonPublic),
+            Is.Not.Null,
+            "Held spin needs its own sample that swaps stick Y for the face buttons.");
+        Assert.That(
+            magnet.GetMethod("SampleSpinInput", BindingFlags.Instance | BindingFlags.NonPublic),
+            Is.Not.Null,
+            "An unheld selected hand still spins with the full processed stick.");
+    }
+
+    [Test]
     public void ControllerInputStoresPerBodySampleOnGrabbable()
     {
         Type grabbable = GetPluginType("ChromaGLS.Settings.FerrofluidGrabbable");

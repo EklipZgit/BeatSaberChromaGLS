@@ -151,11 +151,27 @@ internal sealed class FerrofluidDepthTests
     }
 
     [Test]
-    public void DepthButtonSamplingExistsOnInputOwner()
+    public void DepthStickInputReadsVerticalAxisWithTheStickDeadzone()
+    {
+        MethodInfo depth = GetPhysicsMethod("EvaluateGrabDepthStickInput");
+        Assert.That(depth, Is.Not.Null, "Grab depth must come from the raw vertical stick axis while held.");
+
+        Assert.That((int)depth!.Invoke(null, [1f])!, Is.EqualTo(1), "Stick up pushes the held body farther.");
+        Assert.That((int)depth.Invoke(null, [-1f])!, Is.EqualTo(-1), "Stick down pulls the held body closer.");
+        Assert.That((int)depth.Invoke(null, [0.05f])!, Is.EqualTo(0));
+        Assert.That((int)depth.Invoke(null, [-0.05f])!, Is.EqualTo(0));
+        Assert.That((int)depth.Invoke(null, [0.1f])!, Is.EqualTo(0), "The existing stick deadzone still swallows center noise.");
+        Assert.That((int)depth.Invoke(null, [-0.1f])!, Is.EqualTo(0));
+        Assert.That((int)depth.Invoke(null, [0.100001f])!, Is.EqualTo(1));
+        Assert.That((int)depth.Invoke(null, [-0.100001f])!, Is.EqualTo(-1));
+    }
+
+    [Test]
+    public void DepthStickSamplingExistsOnInputOwner()
     {
         Type magnet = GetPluginType("ChromaGLS.Settings.FerrofluidMagnetController");
         MethodInfo sample = magnet.GetMethod("SampleGrabDepthInput", BindingFlags.Instance | BindingFlags.NonPublic);
-        Assert.That(sample, Is.Not.Null, "The input owner must expose depth-button sampling for the holding controller.");
+        Assert.That(sample, Is.Not.Null, "The input owner must expose depth-stick sampling for the holding controller.");
         Assert.That(sample!.GetParameters().Length, Is.EqualTo(1));
         Assert.That(sample.ReturnType, Is.EqualTo(typeof(int)));
     }

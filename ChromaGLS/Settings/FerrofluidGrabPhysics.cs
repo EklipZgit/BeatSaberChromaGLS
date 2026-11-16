@@ -158,6 +158,22 @@ namespace ChromaGLS.Settings
             return stick * (Mathf.Min((magnitude - ControllerStickDeadzone) / (1f - ControllerStickDeadzone), 1f) / magnitude);
         }
 
+        // While held the stick's vertical axis drives grab depth instead of spin, so the face
+        // buttons take over the spin stick's vertical role.
+        internal static Vector2 EvaluateHeldSpinInput(Vector2 stick, int buttonDirection)
+        {
+            return Vector2.ClampMagnitude(new Vector2(stick.x, buttonDirection), 1f);
+        }
+
+        // Apply the deadzone to the raw vertical axis so horizontal spin cannot trigger depth.
+        internal static int EvaluateGrabDepthStickInput(float verticalAxis)
+        {
+            if (Mathf.Abs(verticalAxis) <= ControllerStickDeadzone)
+                return 0;
+
+            return verticalAxis < 0f ? -1 : 1;
+        }
+
 #if FERROFLUID_TWEAKS
         internal static Vector2 EvaluateControllerKeyVector(bool up, bool left, bool down, bool right)
             => new(

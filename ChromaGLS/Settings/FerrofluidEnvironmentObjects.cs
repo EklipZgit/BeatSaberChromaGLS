@@ -1020,15 +1020,17 @@ namespace ChromaGLS.Settings
 
                 if (spinHand is VRController spinner)
                 {
-                    spinStick = _grabInput.SampleSpinInput(spinner);
+                    spinStick = grabbable.IsHeld
+                        ? _grabInput.SampleHeldSpinInput(spinner)
+                        : _grabInput.SampleSpinInput(spinner);
                     pointerRotation = FerrofluidMagnetController.GetAttachTransform(spinner).rotation;
                 }
 
-                // On a shared target each holder's own stick spins the same body; opposite input
-                // cancels and two hands cannot push past the single-stick range.
+                // Both holders contribute spin, with opposing input cancelling within the
+                // single-stick range.
                 object? secondaryOwner = _grabOwnership.SecondaryOwnerOf(grabbable);
                 if (secondaryOwner is VRController secondHolder)
-                    spinStick = Vector2.ClampMagnitude(spinStick + _grabInput.SampleSpinInput(secondHolder), 1f);
+                    spinStick = Vector2.ClampMagnitude(spinStick + _grabInput.SampleHeldSpinInput(secondHolder), 1f);
 
                 grabbable.SetControllerInput(forceStick, spinStick, pointerRotation, playerRight);
                 grabbable.SetGrabDepthInput(
