@@ -7,8 +7,8 @@ namespace ChromaGLS.Helpers
     // Easings.CatmullRomTimeTangents, so adjoining unequal spans stay C1 continuous.
     internal static class GlsSplineMath
     {
-        internal const int CatmullRomId = 103;
-        internal const int CatmullRomSmoothedId = 104;
+        internal const int CatmullRomId = 99;
+        internal const int CatmullRomSmoothedId = 98;
 
         internal static bool IsCatmullRom(int easing) =>
             easing is CatmullRomId or CatmullRomSmoothedId;

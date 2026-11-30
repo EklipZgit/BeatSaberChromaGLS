@@ -14,13 +14,36 @@ namespace ChromaGLS.Settings
         internal readonly int[] Triangles;
         internal readonly Color[] Colors;
         internal readonly Vector2[] UV;
+        internal readonly Vector2[]? PatternUV;
+        internal readonly MenuLightSurfaceLayout? SurfaceLayout;
+        internal readonly Vector2[]? SurfaceUV;
 
         internal ParabolicFloorLightMeshData(Vector3[] vertices, int[] triangles, Color[] colors, Vector2[] uv)
+            : this(vertices, triangles, colors, uv, null)
+        {
+        }
+
+        internal ParabolicFloorLightMeshData(Vector3[] vertices, int[] triangles, Color[] colors, Vector2[] uv, Vector2[]? patternUV)
+            : this(vertices, triangles, colors, uv, patternUV, null, null)
+        {
+        }
+
+        internal ParabolicFloorLightMeshData(
+            Vector3[] vertices,
+            int[] triangles,
+            Color[] colors,
+            Vector2[] uv,
+            Vector2[]? patternUV,
+            MenuLightSurfaceLayout? surfaceLayout,
+            Vector2[]? surfaceUV)
         {
             Vertices = vertices;
             Triangles = triangles;
             Colors = colors;
             UV = uv;
+            PatternUV = patternUV;
+            SurfaceLayout = surfaceLayout;
+            SurfaceUV = surfaceUV;
         }
     }
 
@@ -59,7 +82,7 @@ namespace ChromaGLS.Settings
         internal const float BaseCurveScale = 0.75f;
         private const float HalfWidth = 0.0875f;
         internal const float TopHeight = 0.006f;
-        internal const float GlowHeight = 0.001f;
+        internal const float GlowHeight = MenuLightDefinition.MinimumFloorHeight;
         private const float BottomDepth = 0.015f;
 
         internal static bool TryCreate(
@@ -281,6 +304,7 @@ namespace ChromaGLS.Settings
 
         private readonly Config _config;
         private readonly Dictionary<string, MenuLightRenderer> _renderers = new();
+        private readonly Dictionary<string, MenuLightCollisionSource> _collisionSources = new();
         private readonly Dictionary<string, MenuLightDefinition> _savedDefinitions = new();
         private readonly Dictionary<string, MenuLightMeshes> _savedMeshes = new();
         private MenuLightReflectionCache? _reflectionCache;
@@ -339,6 +363,9 @@ namespace ChromaGLS.Settings
                 MenuLightDefinition definition = pair.Key == _previewId && _preview != null ? _preview : _savedDefinitions[pair.Key];
                 pair.Value.SetEnabled(_enabled, definition.Enabled);
             }
+
+            foreach (KeyValuePair<string, MenuLightCollisionSource> pair in _collisionSources)
+                pair.Value.SetEnabled(IsCollisionEnabled(_savedDefinitions[pair.Key]));
 
             _reflectionCache?.SetEnabled(_enabled);
             _cubeSpill?.SetEnabled(_enabled);
@@ -454,6 +481,12 @@ namespace ChromaGLS.Settings
                     _renderers.Remove(id);
                 }
 
+                if (_collisionSources.TryGetValue(id, out MenuLightCollisionSource? source))
+                {
+                    source.Dispose();
+                    _collisionSources.Remove(id);
+                }
+
                 _savedDefinitions.Remove(id);
                 _savedMeshes.Remove(id);
             }
@@ -481,26 +514,37 @@ namespace ChromaGLS.Settings
                     || previous.RotationY != clone.RotationY
                     || previous.RotationZ != clone.RotationZ;
 
-                if (exists && !changed && _renderers.TryGetValue(definition.Id, out MenuLightRenderer? unchanged))
+                if (exists && !changed)
                 {
-                    // An unchanged save over an active preview restores the committed geometry.
-                    if (definition.Id == _previewId)
-                        unchanged.Apply(clone, _savedMeshes[definition.Id], _enabled);
-                    else
-                        unchanged.SetEnabled(_enabled, clone.Enabled);
+                    // An unchanged save commits visibility without recooking the mesh.
+                    SynchronizeCollision(clone, _savedMeshes[definition.Id], false);
+                    if (_renderers.TryGetValue(definition.Id, out MenuLightRenderer? unchanged))
+                    {
+                        if (definition.Id == _previewId)
+                            unchanged.Apply(clone, _savedMeshes[definition.Id], _enabled);
+                        else
+                            unchanged.SetEnabled(_enabled, clone.Enabled);
+                    }
                 }
                 else if (MenuLightGeometry.TryCreate(_enclosure, _playerPosition, _baseForward, clone, out MenuLightMeshes meshes))
                 {
                     _savedMeshes[definition.Id] = meshes;
+                    SynchronizeCollision(clone, meshes, true);
                     if (_renderers.TryGetValue(definition.Id, out MenuLightRenderer? renderer))
                         renderer.Apply(clone, meshes, _enabled);
                     else
                         _renderers[definition.Id] = new MenuLightRenderer(_shader!, _anchorScene, clone, meshes, _enabled);
                 }
-                else if (_renderers.TryGetValue(definition.Id, out MenuLightRenderer? renderer))
+                else
                 {
-                    renderer.SetEnabled(false, false);
+                    if (_renderers.TryGetValue(definition.Id, out MenuLightRenderer? renderer))
+                        renderer.SetEnabled(false, false);
                     _savedMeshes.Remove(definition.Id);
+                    if (_collisionSources.TryGetValue(definition.Id, out MenuLightCollisionSource? source))
+                    {
+                        source.Dispose();
+                        _collisionSources.Remove(definition.Id);
+                    }
                 }
 
                 _savedDefinitions[definition.Id] = clone;
@@ -533,6 +577,10 @@ namespace ChromaGLS.Settings
                 renderer.Dispose();
 
             _renderers.Clear();
+            foreach (MenuLightCollisionSource source in _collisionSources.Values)
+                source.Dispose();
+
+            _collisionSources.Clear();
             _savedDefinitions.Clear();
             _savedMeshes.Clear();
             _preview = null;
@@ -555,6 +603,30 @@ namespace ChromaGLS.Settings
             _shader = null;
             _renderBloom = null;
             _mainEffectContainer = null;
+        }
+
+        // Collision belongs to the committed definition: previews never reach this helper,
+        // and an unchanged save only retoggles enabled state without recooking the mesh.
+        private void SynchronizeCollision(MenuLightDefinition definition, MenuLightMeshes meshes, bool geometryChanged)
+        {
+            bool enabled = IsCollisionEnabled(definition);
+            if (_collisionSources.TryGetValue(definition.Id, out MenuLightCollisionSource? source))
+            {
+                if (geometryChanged)
+                    source.Update(meshes);
+                source.SetEnabled(enabled);
+            }
+            else
+            {
+                _collisionSources[definition.Id] = new MenuLightCollisionSource(meshes, enabled);
+            }
+        }
+
+        private bool IsCollisionEnabled(MenuLightDefinition definition)
+        {
+            ParabolicFloorLightSettings appearance = definition.Appearance;
+            return _enabled && definition.Enabled && appearance.Brightness > 0f
+                && (appearance.Red > 0f || appearance.Green > 0f || appearance.Blue > 0f);
         }
 
         private void InitializeCore()

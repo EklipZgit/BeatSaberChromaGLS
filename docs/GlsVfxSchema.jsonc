@@ -38,7 +38,7 @@
         "v": 1.0,         // float value, meaning depends on the effect and environment
         "i": 0,           // transition easing, 0 = linear, -1 = instant
         "customData": {
-          "easing": "IO^3"  // FloatFX easing curve. Overrides i when ChromaGLS is enabled. Names or IDs -1..30 and 100..104 (Cat 103, CatS 104). https://github.com/EklipZgit/BeatSaberChromaGLS/blob/main/UsingChromaGLS.md#property-reference
+          "easing": "IO^3"  // FloatFX easing curve. Overrides i when ChromaGLS is enabled. Accepts abbreviations or integer IDs -1–30, 98 (CatS), 99 (Cat), and 100–102. https://github.com/EklipZgit/BeatSaberChromaGLS/blob/main/UsingChromaGLS.md#property-reference
         }
       }
     ],

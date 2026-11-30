@@ -25,6 +25,29 @@ internal sealed class ParabolicFloorLightSettingsTests
     }
 
     [Test]
+    public void FloorHeightMappingHitsKnotsAndRoundTrips()
+    {
+        MethodInfo height = GetMappingMethod("EvaluateFloorHeight");
+        MethodInfo heightInverse = GetMappingMethod("EvaluateFloorHeightSlider");
+
+        Assert.That((float)height.Invoke(null, [-0.1f])!, Is.EqualTo(0.0005f).Within(0.000001f));
+        Assert.That((float)height.Invoke(null, [0f])!, Is.EqualTo(0.0005f).Within(0.000001f));
+        Assert.That((float)height.Invoke(null, [0.25f])!, Is.EqualTo(0.00671875f).Within(0.000001f));
+        Assert.That((float)height.Invoke(null, [0.5f])!, Is.EqualTo(0.025375f).Within(0.000001f));
+        Assert.That((float)height.Invoke(null, [1f])!, Is.EqualTo(0.1f).Within(0.000001f));
+        Assert.That((float)height.Invoke(null, [2f])!, Is.EqualTo(0.1f).Within(0.000001f));
+
+        foreach (float slider in new[] { 0f, 0.1f, 0.25f, 0.5f, 0.75f, 0.9f, 1f })
+        {
+            float value = (float)height.Invoke(null, [slider])!;
+            Assert.That((float)heightInverse.Invoke(null, [value])!, Is.EqualTo(slider).Within(0.0001f), $"slider {slider} must round-trip");
+        }
+
+        Assert.That((float)heightInverse.Invoke(null, [0.25f])!, Is.EqualTo(1f).Within(0.0001f), "saved heights above the 0.1 cap must clamp to the slider top");
+        Assert.That((float)heightInverse.Invoke(null, [-0.05f])!, Is.EqualTo(0f).Within(0.0001f));
+    }
+
+    [Test]
     public void IntensityAndWidthInversesRoundTrip()
     {
         MethodInfo intensity = GetMappingMethod("EvaluateIntensity");
@@ -472,7 +495,7 @@ internal sealed class ParabolicFloorLightSettingsTests
             Assert.That(index, Is.InRange(0, vertices.Length - 1));
 
         foreach (Vector3 vertex in vertices)
-            Assert.That(vertex.y, Is.EqualTo(0.001f).Within(0.0001f), "the glow must hover 1mm above the floor");
+            Assert.That(vertex.y, Is.EqualTo(0.0005f).Within(0.0001f), "the glow must hover a half millimetre above the floor");
 
         float spillReach = 1.5f;
         float whiteReach = Mathf.Min(spillReach * 0.125f, 0.12f);
@@ -1153,7 +1176,7 @@ internal sealed class ParabolicFloorLightSettingsTests
             ("parabola-rotation", "Yaw", -180f, 180f),
             ("light-height", "Up/down", 0f, 1f),
             ("light-depth", "Underside depth", 0.001f, 2f),
-            ("floor-height", "Floor light height", 0.001f, 2f),
+            ("floor-height", "Floor light height", 0f, 1f),
             ("light-size", "Side length / diameter", 0.1f, 10f),
             ("light-end-length", "End length (0 = automatic)", 0f, 20f),
             ("light-fade-start", "Fade start", 0f, 0.95f),

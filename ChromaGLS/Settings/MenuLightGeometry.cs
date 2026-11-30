@@ -154,6 +154,8 @@ namespace ChromaGLS.Settings
             }
 
             core = CreateRibbon(positive, negative, definition.Type == MenuLightType.Floor ? renderHeight : definition.Depth, alpha, true);
+            if (definition.Type == MenuLightType.Floor)
+                core = new ParabolicFloorLightMeshData(core.Vertices, core.Triangles, core.Colors, core.UV);
 
             // Diffuse the source mask along the static ribbon instead of copying its transparency into the spill.
             float[] spillAlpha = new float[stations];
@@ -204,7 +206,7 @@ namespace ChromaGLS.Settings
 
             ParabolicFloorLightMeshData ribbon = CreateRibbon(positive, negative, definition.Depth, null, false);
             core = solid
-                ? (round ? CreateSphere(definition.Size, definition.Depth) : CreateBox(definition.Size, definition.Depth))
+                ? (round ? CreateSphere(definition.Size) : CreateBox(definition.Size, definition.Depth))
                 : ribbon;
             reflection = solid ? FilledFootprint(positive) : TopSurface(ribbon);
 
@@ -255,7 +257,53 @@ namespace ChromaGLS.Settings
                 WriteQuad(triangles, ref triangle, end + 1, end + 2, end, end + 3);
             }
 
-            return new ParabolicFloorLightMeshData(vertices, triangles, colors, uv);
+            // Unfold the ribbon into a metric net so every face keeps its physical edge
+            // lengths in the generated pattern atlas.
+            float[] arcs = new float[stations];
+            for (int station = 1; station < stations; station++)
+            {
+                Vector3 previous = (positive[station - 1] + negative[station - 1]) * .5f;
+                Vector3 midpoint = (positive[station] + negative[station]) * .5f;
+                arcs[station] = arcs[station - 1] + Vector3.Distance(previous, midpoint);
+            }
+
+            float width = Vector3.Distance(positive[0], negative[0]);
+            MenuLightSurfaceLayout surfaceLayout = new(arcs[stations - 1], width, depth, capEnds);
+            Vector2[] surfaceUV = new Vector2[triangles.Length];
+            for (int segment = 0; segment < stations - 1; segment++)
+            {
+                int offset = segment * 24;
+                for (int local = 0; local < 24; local++)
+                {
+                    int source = triangles[offset + local];
+                    int face = local / 6;
+                    int corner = source % 4;
+                    float v = face == 0
+                        ? (corner == 0 ? 0f : width)
+                        : face == 1
+                            ? (corner == 2 ? width + depth : (2f * width) + depth)
+                            : face == 2
+                                ? (corner == 0 ? 0f : -depth)
+                                : (corner == 1 ? width : width + depth);
+                    surfaceUV[offset + local] = new Vector2(arcs[source / 4], v);
+                }
+            }
+
+            if (capEnds)
+            {
+                int cap = (stations - 1) * 24;
+                for (int local = 0; local < 12; local++)
+                {
+                    int source = triangles[cap + local];
+                    int corner = source % 4;
+                    float s = corner <= 1
+                        ? (local < 6 ? 0f : arcs[stations - 1])
+                        : (local < 6 ? -depth : arcs[stations - 1] + depth);
+                    surfaceUV[cap + local] = new Vector2(s, corner == 0 || corner == 3 ? 0f : width);
+                }
+            }
+
+            return new ParabolicFloorLightMeshData(vertices, triangles, colors, uv, null, surfaceLayout, surfaceUV);
         }
 
         // Duplicate triangle vertices so top and vertical faces can carry independent
@@ -266,6 +314,7 @@ namespace ChromaGLS.Settings
             Vector3[] vertices = new Vector3[indexCount];
             Color[] colors = new Color[indexCount];
             Vector2[] uv = new Vector2[indexCount];
+            Vector2[] patternUV = new Vector2[indexCount];
             int[] triangles = new int[indexCount];
             for (int triangle = 0; triangle < indexCount; triangle += 3)
             {
@@ -281,24 +330,34 @@ namespace ChromaGLS.Settings
                 for (int i = 0; i < 3; i++)
                 {
                     int sourceIndex = core.Triangles[triangle + i];
-                    vertices[triangle + i] = core.Vertices[sourceIndex];
+                    Vector3 vertex = core.Vertices[sourceIndex];
+                    vertices[triangle + i] = vertex;
                     uv[triangle + i] = core.UV[sourceIndex];
+                    patternUV[triangle + i] = normal.y > 0f
+                        ? new Vector2(vertex.x, vertex.z)
+                        : MenuLightCorePattern.UnpatternedUV;
                     Color color = core.Colors[sourceIndex];
                     colors[triangle + i] = new Color(color.r * factor, color.g * factor, color.b * factor, color.a * alphaFactor);
                     triangles[triangle + i] = triangle + i;
                 }
             }
 
-            return new ParabolicFloorLightMeshData(vertices, triangles, colors, uv);
+            return new ParabolicFloorLightMeshData(vertices, triangles, colors, uv, patternUV);
         }
 
         private static ParabolicFloorLightMeshData TopSurface(ParabolicFloorLightMeshData core)
         {
             int segments = (core.Vertices.Length / 4) - 1;
             int[] triangles = new int[segments * 6];
+            Vector2[]? surfaceUV = core.SurfaceUV == null ? null : new Vector2[segments * 6];
             for (int segment = 0; segment < segments; segment++)
+            {
                 System.Array.Copy(core.Triangles, segment * 24, triangles, segment * 6, 6);
-            return new ParabolicFloorLightMeshData(core.Vertices, triangles, core.Colors, core.UV);
+                if (surfaceUV != null)
+                    System.Array.Copy(core.SurfaceUV!, segment * 24, surfaceUV, segment * 6, 6);
+            }
+
+            return new ParabolicFloorLightMeshData(core.Vertices, triangles, core.Colors, core.UV, core.PatternUV, core.SurfaceLayout, surfaceUV);
         }
 
         private static ParabolicFloorLightMeshData FilledFootprint(Vector3[] outline)
@@ -342,7 +401,7 @@ namespace ChromaGLS.Settings
             return new ParabolicFloorLightMeshData(vertices, triangles, colors, new Vector2[vertices.Length]);
         }
 
-        private static ParabolicFloorLightMeshData CreateSphere(float size, float depth)
+        private static ParabolicFloorLightMeshData CreateSphere(float size)
         {
             const int latitudeCount = 16;
             const int longitudeCount = 24;
@@ -358,7 +417,7 @@ namespace ChromaGLS.Settings
                 float theta = latitude * Mathf.PI / latitudeCount;
                 float ringRadius = latitude == 0 || latitude == latitudeCount ? 0f : radius * Mathf.Sin(theta);
                 float cosine = Mathf.Cos(theta);
-                float y = radius + ((radius + (cosine < 0f ? depth : 0f)) * cosine);
+                float y = radius + (radius * cosine);
                 for (int longitude = 0; longitude <= longitudeCount; longitude++)
                 {
                     float phi = (longitude % longitudeCount) * Mathf.PI * 2f / longitudeCount;

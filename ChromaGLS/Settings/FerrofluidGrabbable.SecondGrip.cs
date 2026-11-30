@@ -18,25 +18,32 @@ namespace ChromaGLS.Settings
         private float _secondarySampleDeltaTime;
         private int _secondaryDepthInput;
         private float _secondaryDepthHeldTime;
+        private Vector3 _sharedPrimaryOffset;
+        private Vector3 _sharedSecondaryOffset;
         private FerrofluidGrabTargetHistory _secondaryHistory = new FerrofluidGrabTargetHistory();
 
         internal bool HasSecondaryGrip => _secondaryAttachTransform != null;
 
-        // A second hand grips the same body at its own anchor. The primary mass frame, pose,
-        // velocity, and inputs are untouched; the grip adds only a torque about the pivot.
+        // A second grip preserves the primary mass frame and motion. Resolve its anchor
+        // in the physical pose so an older rendered pose cannot displace the grip.
         private void AcquireSecondary(Transform attachTransform, Vector3 worldGrabPoint)
         {
             _secondaryAttachTransform = attachTransform;
             _secondaryBodyAnchor = transform.InverseTransformPoint(worldGrabPoint);
+            _sharedPrimaryOffset = Vector3.zero;
+            _sharedSecondaryOffset = Vector3.zero;
 
-            // The pointer offset references the body's physical anchor point, not the rendered
-            // grab position, so a stale render pose never displaces the grip.
             Vector3 actualPoint = _body.position + (_body.rotation * Vector3.Scale(_secondaryBodyAnchor, _body.transform.lossyScale));
-            _secondaryGrabOffset = attachTransform.InverseTransformPoint(actualPoint);
-            _secondarySmoothedTarget = actualPoint;
-            _secondaryPreviousTarget = actualPoint;
-            _secondaryRawTarget = actualPoint;
-            _secondaryPreviousPivotTarget = actualPoint;
+            Vector3 primaryPoint = _body.position
+                + (_body.rotation * Vector3.Scale(_bodyAnchor, _body.transform.lossyScale));
+
+            // Both desired grips share the existing drive's tracking error on acquisition.
+            Vector3 desiredPoint = actualPoint + (_previousPivotTarget - primaryPoint);
+            _secondaryGrabOffset = attachTransform.InverseTransformPoint(desiredPoint);
+            _secondarySmoothedTarget = desiredPoint;
+            _secondaryPreviousTarget = desiredPoint;
+            _secondaryRawTarget = desiredPoint;
+            _secondaryPreviousPivotTarget = desiredPoint;
             _secondaryPreviousPivotTargetVelocity = Vector3.zero;
             _secondarySampleTime = Time.unscaledTime;
             _secondarySampleDeltaTime = 0f;
@@ -60,6 +67,8 @@ namespace ChromaGLS.Settings
             _secondaryAttachTransform = null;
             _secondaryDepthInput = 0;
             _secondaryDepthHeldTime = 0f;
+            _sharedPrimaryOffset = Vector3.zero;
+            _sharedSecondaryOffset = Vector3.zero;
         }
 
         // Releases exactly the grip attached to the passed controller transform. Releasing the
@@ -69,6 +78,7 @@ namespace ChromaGLS.Settings
         {
             if (ReferenceEquals(attachTransform, _secondaryAttachTransform))
             {
+                TranslatePrimaryGrabTarget(_sharedPrimaryOffset);
                 ClearSecondaryGrip();
                 return;
             }
@@ -82,6 +92,7 @@ namespace ChromaGLS.Settings
                 return;
             }
 
+            TranslateSecondaryGrabTarget(_sharedSecondaryOffset);
             Transform promotedAttach = _secondaryAttachTransform;
             Vector3 localAnchor = _secondaryBodyAnchor;
             Vector3 grabOffset = _secondaryGrabOffset;
@@ -159,8 +170,21 @@ namespace ChromaGLS.Settings
             if (delta == 0f)
                 return;
 
-            Vector3 worldShift = forward * delta;
-            _secondaryGrabOffset += _secondaryAttachTransform.InverseTransformVector(worldShift);
+            TranslateSecondaryGrabTarget(forward * delta);
+        }
+
+        private void TranslatePrimaryGrabTarget(Vector3 worldShift)
+        {
+            _grabOffset += _attachTransform!.InverseTransformVector(worldShift);
+            _smoothedGrabPosition += worldShift;
+            _previousGrabTarget += worldShift;
+            _rawGrabTarget += worldShift;
+            _grabHistory.Translate(worldShift);
+        }
+
+        private void TranslateSecondaryGrabTarget(Vector3 worldShift)
+        {
+            _secondaryGrabOffset += _secondaryAttachTransform!.InverseTransformVector(worldShift);
             _secondarySmoothedTarget += worldShift;
             _secondaryPreviousTarget += worldShift;
             _secondaryRawTarget += worldShift;
@@ -173,20 +197,22 @@ namespace ChromaGLS.Settings
         // about that line is left free by construction.
         private void UpdateSecondaryGrip(float sampleTime, float deltaTime)
         {
-            Vector3 desired = CalculateSecondaryTarget(sampleTime);
+            // UpdateGrabAnchor projects both targets before this angular drive runs.
+            Vector3 desired = CalculateSecondaryTarget(sampleTime) + _sharedSecondaryOffset;
             Vector3 targetVelocity = (desired - _secondaryPreviousPivotTarget) / deltaTime;
             _secondaryPreviousPivotTarget = desired;
             _secondaryPreviousPivotTargetVelocity = targetVelocity;
 
             Vector3 scale = _body.transform.lossyScale;
             Vector3 lever = _body.rotation * (Vector3.Scale(_secondaryBodyAnchor, scale) - Vector3.Scale(_bodyAnchor, scale));
-            Vector3 actualPoint = _body.position + (_body.rotation * Vector3.Scale(_secondaryBodyAnchor, scale));
 
-            // The primary drive writes linear velocity before gravity integrates. Damping must
-            // use relative grip motion, not that intermediate velocity.
+            // Position and velocity both compare desired to actual grip vectors, so a common
+            // translation lag cannot rotate the body. The primary drive writes linear velocity
+            // before gravity integrates, so damping uses relative grip motion, not that
+            // intermediate velocity.
             Vector3 torque = FerrofluidGrabPhysics.EvaluateSecondaryGripTorque(
                 lever,
-                desired - actualPoint,
+                desired - _previousPivotTarget - lever,
                 targetVelocity - _previousPivotTargetVelocity,
                 Vector3.Cross(_body.angularVelocity, lever),
                 _body.inertiaTensor,

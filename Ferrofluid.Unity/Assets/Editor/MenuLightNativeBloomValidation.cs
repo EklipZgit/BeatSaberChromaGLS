@@ -17,6 +17,13 @@ namespace ChromaGLS.FerrofluidBundle
 
         public static void Run() => FerrofluidValidationRunner.Run(typeof(MenuLightNativeBloomValidation));
 
+        // Runs only the editor control-group visibility checks; skips all render setup.
+        public static void RunEditorGroups()
+        {
+            Environment.SetEnvironmentVariable("CHROMAGLS_BLOOM_EDITOR_ONLY", "1");
+            Run();
+        }
+
         private static void RunRuntime()
         {
             string managed = Environment.GetEnvironmentVariable("CHROMAGLS_TEST_MANAGED");
@@ -28,6 +35,14 @@ namespace ChromaGLS.FerrofluidBundle
                 return File.Exists(path) ? Assembly.LoadFrom(path) : null;
             };
             _plugin = Assembly.LoadFrom(Path.Combine(managed, "ChromaGLS.dll"));
+            if (Environment.GetEnvironmentVariable("CHROMAGLS_BLOOM_EDITOR_ONLY") == "1")
+            {
+                Environment.SetEnvironmentVariable("CHROMAGLS_BLOOM_EDITOR_ONLY", null);
+                ValidateEditorGroups();
+                Debug.Log("[MenuLightNativeBloomValidation] PASS: editor control groups only.");
+                return;
+            }
+
             Shader shader = AssetDatabase.LoadAssetAtPath<Shader>("Assets/Editor/MenuLightCompositionReference.shader");
             Check(shader != null && shader.isSupported, "The native-particle reference pass must be available.");
             Type resources = TypeOf("FerrofluidGpuResources");
@@ -244,7 +259,7 @@ namespace ChromaGLS.FerrofluidBundle
                 float glow = float.PositiveInfinity;
                 foreach (Vector3 vertex in halo.GetComponent<MeshFilter>().sharedMesh.vertices)
                     glow = Mathf.Min(glow, halo.transform.TransformPoint(vertex).y);
-                Check(Mathf.Abs(glow - .001f) < 1e-5f, "The floor glow must hover one millimetre above the floor at any saved height.");
+                Check(Mathf.Abs(glow - .0005f) < 1e-5f, "The floor glow must hover a half millimetre above the floor at any saved height.");
             }
             finally
             {
@@ -466,7 +481,7 @@ namespace ChromaGLS.FerrofluidBundle
                 Check(halo.activeInHierarchy, "Floor must retain its projected glow.");
                 Check(Mathf.Abs(root.transform.position.y - .02f) < 1e-5f, "Floor strip must stay at20mm.");
                 foreach (Vector3 vertex in halo.GetComponent<MeshFilter>().sharedMesh.vertices)
-                    Check(Mathf.Abs(halo.transform.TransformPoint(vertex).y - .001f) < 1e-5f, "Floor glow must stay at1mm.");
+                    Check(Mathf.Abs(halo.transform.TransformPoint(vertex).y - .0005f) < 1e-5f, "Floor glow must stay at a half millimetre.");
                 object cube = Definition("Cube");
                 Call(renderer, "Apply", cube, Geometry(cube), true);
                 Check(!halo.activeSelf, "Changing Floor to Cube must remove the planar glow.");
@@ -504,14 +519,14 @@ namespace ChromaGLS.FerrofluidBundle
                     ui.GetType().GetField(fields[index], Members).SetValue(ui, groups[index]);
                 }
                 Call(ui, "BeginEditor", null, (Action)(() => { }));
-                foreach (string shape in new[] { "Floor", "Cube", "Parabola", "Square", "Circle" })
+                foreach (string shape in new[] { "Floor", "Cube", "Parabola", "Square", "Circle", "Sphere" })
                 {
                     Set(ui, "TypeValue", Enum.Parse(TypeOf("MenuLightType"), shape));
                     bool floor = shape == "Floor";
                     Check(groups[3].activeSelf == floor, "Only Floor may expose floor-glow controls.");
                     Check(groups[4].activeSelf != floor, "Floor may not expose Height/Pitch/Roll.");
                     Check(groups[5].activeSelf == floor, "Only Floor may expose the floor-height slider.");
-                    Check(groups[6].activeSelf != floor, "Only non-floor shapes may expose underside depth.");
+                    Check(groups[6].activeSelf == (!floor && shape != "Sphere"), "Only non-floor, non-sphere shapes may expose underside depth.");
                     Check(groups[7].activeSelf == (shape == "Square" || shape == "Circle"), "Only Square and Circle show the capped light-width hint.");
                     Check(groups[0].activeSelf == (shape == "Parabola" || shape == "Floor"), "Only Parabola and Floor must expose curve controls.");
                     Check(groups[1].activeSelf == (shape != "Parabola" && shape != "Floor"), "Only closed shapes may expose Size.");

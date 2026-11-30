@@ -144,6 +144,17 @@ namespace ChromaGLS.Settings
             Vector4 bounds,
             RenderTexture destination,
             Action<RenderTexture, RenderTexture> renderBloom)
+            => BakeWithPattern(material, core, halo, appearance, bounds, destination, renderBloom, MenuLightCorePattern.GetTexture());
+
+        internal static void BakeWithPattern(
+            Material material,
+            Mesh? core,
+            Mesh? halo,
+            ParabolicFloorLightSettings appearance,
+            Vector4 bounds,
+            RenderTexture destination,
+            Action<RenderTexture, RenderTexture> renderBloom,
+            Texture patternTexture)
         {
             bool hasContent = core != null;
             RenderTexture previous = RenderTexture.active;
@@ -159,7 +170,7 @@ namespace ChromaGLS.Settings
                 if (hasContent)
                 {
                     material.SetVector(BakeBoundsId, bounds);
-                    material.SetTexture(CorePatternTexId, MenuLightCorePattern.GetTexture());
+                    material.SetTexture(CorePatternTexId, patternTexture);
 
                     // Four rotated-grid subpixel passes accumulate at quarter weight, so strip-edge
                     // coverage is antialiased without another render target.

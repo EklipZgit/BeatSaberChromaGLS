@@ -43,8 +43,8 @@ internal sealed class GlsSplineHandlerTests
         lifecycle.TearDown();
     }
 
-    [TestCase(103)]
-    [TestCase(104)]
+    [TestCase(99)]
+    [TestCase(98)]
     public void TranslationHandlerPreparesGeneratedSpline(int easing)
     {
         object effect = NewEffect();

@@ -65,6 +65,9 @@ namespace ChromaGLS.Settings
         // Run at 120 Hz with an 8 ms integration step and at most two catch-up ticks per rendered frame.
         private const float SimulationDeltaTimeMilliseconds = 8f;
 
+        // The support bulge follows the spike spring's response curve at twice the speed.
+        private const float BulgeSpringTimeScale = 2f;
+
         private static readonly Dictionary<(FerrofluidSurfaceShape Shape, int Count, float Roundness, Vector4 Pressure, float Damping), (Vector3[] Positions, float[] Densities)> PrimitiveHomeCache = new();
         private static readonly int StateTextureId = Shader.PropertyToID("_StateTex");
         private static readonly int RestPositionTextureId = Shader.PropertyToID("_RestPositionTex");
@@ -133,7 +136,12 @@ namespace ChromaGLS.Settings
         private static readonly int PrimitiveLinearVelocityDeltaId = Shader.PropertyToID("_PrimitiveLinearVelocityDelta");
         private static readonly int PrimitivePreviousAngularVelocityId = Shader.PropertyToID("_PrimitivePreviousAngularVelocity");
         private static readonly int PrimitiveAngularVelocityId = Shader.PropertyToID("_PrimitiveAngularVelocity");
+        private static readonly int PrimitiveLinearAccelerationId = Shader.PropertyToID("_PrimitiveLinearAcceleration");
+        private static readonly int PrimitiveAngularAccelerationId = Shader.PropertyToID("_PrimitiveAngularAcceleration");
         private static readonly int MagnetHeightAmplificationId = Shader.PropertyToID("_MagnetHeightAmplification");
+        private static readonly int BulgeAmplificationId = Shader.PropertyToID("_BulgeAmplification");
+        private static readonly int BulgeFieldStrengthId = Shader.PropertyToID("_BulgeFieldStrength");
+        private static readonly int BulgeSecondaryFieldStrengthId = Shader.PropertyToID("_BulgeSecondaryFieldStrength");
 
         private static readonly int ParticleTextureSizeId = Shader.PropertyToID("_ParticleTextureSize");
         private static readonly int PrimitiveSpikeSizeId = Shader.PropertyToID("_PrimitiveSpikeSize");
@@ -207,12 +215,22 @@ namespace ChromaGLS.Settings
         // Carry fractional frame time forward rather than changing the fixed integration step.
         private float _simulationAccumulator;
         private float _lastSimulationAt;
+        private float _bulgeFieldStrength;
+        private float _bulgeFieldVelocity;
+        private float _bulgeFieldTarget;
+        private float _bulgeSecondaryFieldStrength;
+        private float _bulgeSecondaryFieldVelocity;
+        private float _bulgeSecondaryFieldTarget;
+        private float _bulgeAmplification = 1f;
+        private float _bulgeAmplificationVelocity;
+        private float _bulgeAmplificationTarget = 1f;
         private Quaternion _previousPrimitiveRotation;
         private Vector3 _previousPrimitiveLinearVelocity;
         private Vector3 _previousPrimitiveAngularVelocity;
         private Vector3 _pendingPrimitiveLinearVelocity;
         private Vector3 _pendingPrimitiveAngularVelocity;
         private bool _primitiveHistoryValid;
+        private float _primitiveMotionElapsedSeconds;
         private bool _renderEnabled;
         private bool _spikesAllowed = true;
         private float _absSourceWorldScale = 1f;
@@ -966,6 +984,7 @@ namespace ChromaGLS.Settings
             RecordSnapshotVector(_surfaceMaterial, MagneticFieldPositionId, magneticFieldPosition);
             _surfaceMaterial.SetFloat(MagneticFieldStrengthId, focusedStrength);
             RecordSnapshotFloat(_surfaceMaterial, MagneticFieldStrengthId, focusedStrength);
+            _bulgeFieldTarget = focusedStrength;
             _surfaceMaterial.SetVector(MagnetOpeningPositionId, openingPointerPosition);
             RecordSnapshotVector(_surfaceMaterial, MagnetOpeningPositionId, openingPointerPosition);
             _surfaceMaterial.SetVector(MagnetOpeningNormalId, openingPlaneNormal);
@@ -976,6 +995,7 @@ namespace ChromaGLS.Settings
             RecordSnapshotFloat(_surfaceMaterial, MagnetOpeningStrengthId, openingStrength);
             _surfaceMaterial.SetFloat(MagnetHeightAmplificationId, heightAmplification);
             RecordSnapshotFloat(_surfaceMaterial, MagnetHeightAmplificationId, heightAmplification);
+            _bulgeAmplificationTarget = heightAmplification;
             ApplySecondaryMagnet(handPosition, handPointer, handStrength);
             AdvanceSimulation();
         }
@@ -999,6 +1019,7 @@ namespace ChromaGLS.Settings
             SetPrimitiveMotion(bodyVelocity, bodyAngularVelocity);
             _surfaceMaterial.SetFloat(MagnetHeightAmplificationId, heightAmplification);
             RecordSnapshotFloat(_surfaceMaterial, MagnetHeightAmplificationId, heightAmplification);
+            _bulgeAmplificationTarget = heightAmplification;
             ApplyWorldScaleParameters(sourceWorldScale);
             _simulationMaterial.SetFloat(PointerStrengthId, magneticFieldStrength);
             RecordSnapshotFloat(_simulationMaterial, PointerStrengthId, magneticFieldStrength);
@@ -1006,6 +1027,7 @@ namespace ChromaGLS.Settings
             RecordSnapshotVector(_surfaceMaterial, MagneticFieldPositionId, magneticFieldPosition);
             _surfaceMaterial.SetFloat(MagneticFieldStrengthId, magneticFieldStrength);
             RecordSnapshotFloat(_surfaceMaterial, MagneticFieldStrengthId, magneticFieldStrength);
+            _bulgeFieldTarget = magneticFieldStrength;
             ApplySecondaryMagnet(handPosition, Vector2.zero, handStrength);
 
             _simulationMaterial.SetVector(PrimitiveMagnetPositionId, _renderer.transform.InverseTransformPoint(pointerSurfacePosition));
@@ -1031,6 +1053,7 @@ namespace ChromaGLS.Settings
             RecordSnapshotVector(_surfaceMaterial, SecondaryMagneticFieldPositionId, position);
             _surfaceMaterial.SetFloat(SecondaryMagneticFieldStrengthId, strength);
             RecordSnapshotFloat(_surfaceMaterial, SecondaryMagneticFieldStrengthId, strength);
+            _bulgeSecondaryFieldTarget = strength;
             _simulationMaterial.SetVector(SecondaryPointerPositionId, pointer);
             RecordSnapshotVector(_simulationMaterial, SecondaryPointerPositionId, pointer);
             _simulationMaterial.SetFloat(SecondaryMagneticFieldStrengthId, strength);
@@ -1065,12 +1088,34 @@ namespace ChromaGLS.Settings
             int totalSteps = tickCount * stepCount;
             if (totalSteps == 0)
             {
+                _primitiveMotionElapsedSeconds += elapsedSeconds;
                 return;
             }
 
             Transform rendererTransform = _renderer.transform;
             Quaternion rotationNow = rendererTransform.rotation;
             float uniformScale = rendererTransform.lossyScale.x;
+
+            // The motion endpoints can span several frames when no step ran; the elapsed clock
+            // accumulates until the pair is consumed so interpolation and derivatives use the
+            // real interval between the sampled velocities.
+            float motionSeconds = _primitiveMotionElapsedSeconds + elapsedSeconds;
+            _primitiveMotionElapsedSeconds = 0f;
+
+            // The fluid acceleration is the specific force after weak quasi-static support:
+            // at rest only a small fraction of the support acceleration feeds the material,
+            // free fall reports zero, and an impact loads the contact direction beyond gravity.
+            // The remainder flows into the per-step velocity delta as flowGravity so tangent
+            // transport still feels real body acceleration instead of the full static support.
+            Vector3 bodyAcceleration = (_pendingPrimitiveLinearVelocity - _previousPrimitiveLinearVelocity) / motionSeconds;
+            Vector3 fluidAcceleration = EvaluatePrimitiveFluidAcceleration(bodyAcceleration);
+            Vector3 flowGravity = bodyAcceleration - fluidAcceleration;
+            Vector3 linearAcceleration = fluidAcceleration / uniformScale;
+            Vector3 angularAcceleration = (_pendingPrimitiveAngularVelocity - _previousPrimitiveAngularVelocity) / motionSeconds;
+
+            // The physical substep consumes the same sampled motion interval the interpolation
+            // uses, capped at the authored integration budget so hitches keep the old limit.
+            float primitiveStepSeconds = Mathf.Min(motionSeconds / totalSteps, FerrofluidSimulationTiming.IntervalSeconds);
             int globalStep = 0;
             for (int tick = 0; tick < tickCount; tick++)
             {
@@ -1083,14 +1128,14 @@ namespace ChromaGLS.Settings
                             rotationNow,
                             _previousPrimitiveAngularVelocity,
                             _pendingPrimitiveAngularVelocity,
-                            elapsedSeconds,
+                            motionSeconds,
                             (float)globalStep / totalSteps);
                         Quaternion next = FerrofluidGrabPhysics.InterpolateSpinRotation(
                             _previousPrimitiveRotation,
                             rotationNow,
                             _previousPrimitiveAngularVelocity,
                             _pendingPrimitiveAngularVelocity,
-                            elapsedSeconds,
+                            motionSeconds,
                             (globalStep + 1f) / totalSteps);
                         Vector3 previousLinear = Vector3.Lerp(_previousPrimitiveLinearVelocity, _pendingPrimitiveLinearVelocity, (float)globalStep / totalSteps);
                         Vector3 nextLinear = Vector3.Lerp(_previousPrimitiveLinearVelocity, _pendingPrimitiveLinearVelocity, (globalStep + 1f) / totalSteps);
@@ -1102,16 +1147,22 @@ namespace ChromaGLS.Settings
                         RecordSnapshotMatrix(_simulationMaterial, PrimitiveFrameRotationId, Matrix4x4.Rotate(inverseNext * previous));
                         _simulationMaterial.SetVector(
                             PrimitiveLinearVelocityDeltaId,
-                            inverseNext * ((previousLinear - nextLinear) / uniformScale));
+                            inverseNext * ((previousLinear - nextLinear + (flowGravity * primitiveStepSeconds)) / uniformScale));
                         RecordSnapshotVector(
                             _simulationMaterial,
                             PrimitiveLinearVelocityDeltaId,
-                            inverseNext * ((previousLinear - nextLinear) / uniformScale));
+                            inverseNext * ((previousLinear - nextLinear + (flowGravity * primitiveStepSeconds)) / uniformScale));
                         _simulationMaterial.SetVector(PrimitivePreviousAngularVelocityId, inversePrevious * previousAngular);
                         RecordSnapshotVector(_simulationMaterial, PrimitivePreviousAngularVelocityId, inversePrevious * previousAngular);
                         _simulationMaterial.SetVector(PrimitiveAngularVelocityId, inverseNext * nextAngular);
                         RecordSnapshotVector(_simulationMaterial, PrimitiveAngularVelocityId, inverseNext * nextAngular);
-                        Simulate(1000f * (tickSeconds / stepCount));
+                        _surfaceMaterial.SetVector(PrimitiveAngularVelocityId, inverseNext * nextAngular);
+                        RecordSnapshotVector(_surfaceMaterial, PrimitiveAngularVelocityId, inverseNext * nextAngular);
+                        _surfaceMaterial.SetVector(PrimitiveLinearAccelerationId, inverseNext * linearAcceleration);
+                        RecordSnapshotVector(_surfaceMaterial, PrimitiveLinearAccelerationId, inverseNext * linearAcceleration);
+                        _surfaceMaterial.SetVector(PrimitiveAngularAccelerationId, inverseNext * angularAcceleration);
+                        RecordSnapshotVector(_surfaceMaterial, PrimitiveAngularAccelerationId, inverseNext * angularAcceleration);
+                        Simulate(1000f * primitiveStepSeconds);
                     }
                     else
                     {
@@ -1121,7 +1172,7 @@ namespace ChromaGLS.Settings
                     globalStep++;
                 }
 
-                RenderHeightMap(primitive ? 1000f * tickSeconds : SimulationDeltaTimeMilliseconds);
+                RenderHeightMap(primitive ? 1000f * primitiveStepSeconds * stepCount : SimulationDeltaTimeMilliseconds);
             }
 
             if (primitive)
@@ -1142,10 +1193,22 @@ namespace ChromaGLS.Settings
                 _previousPrimitiveLinearVelocity = bodyVelocity;
                 _previousPrimitiveAngularVelocity = bodyAngularVelocity;
                 _primitiveHistoryValid = true;
+                _primitiveMotionElapsedSeconds = 0f;
             }
 
             _pendingPrimitiveLinearVelocity = bodyVelocity;
             _pendingPrimitiveAngularVelocity = bodyAngularVelocity;
+        }
+
+        // The material is a weak quasi-static support: only a small fraction of the static
+        // vertical support load feeds the fluid acceleration, while free fall and horizontal
+        // impulses pass through unchanged. Hard upward impacts lose only the support term.
+        internal static Vector3 EvaluatePrimitiveFluidAcceleration(Vector3 bodyAcceleration)
+        {
+            const float response = 0.025f;
+            Vector3 specific = bodyAcceleration + (Vector3.up * FerrofluidGrabPhysics.GravityMagnitude);
+            float support = Mathf.Clamp(specific.y, 0f, FerrofluidGrabPhysics.GravityMagnitude);
+            return specific - (Vector3.up * (support * (1f - response)));
         }
 
         // Keep arc-length order identical to the shader so saber interaction stays continuous around corners.
@@ -1445,6 +1508,48 @@ namespace ChromaGLS.Settings
 
             _surfaceMaterial.SetFloat(DeltaTimeMillisecondsId, deltaTimeMilliseconds);
             RecordSnapshotFloat(_surfaceMaterial, DeltaTimeMillisecondsId, deltaTimeMilliseconds);
+
+            // The support bulge rides the same spring as spike height so magnet and trigger
+            // changes swell and settle instead of snapping the shell in one frame. Read the
+            // uniforms the spring pass uses so harness overrides stay in lockstep, then
+            // time-scale the spring: strength grows with the square and damping linearly,
+            // which preserves the damping ratio while doubling the response rate.
+            float springStrength = _surfaceMaterial.GetFloat(SpikeSpringStrengthId) * BulgeSpringTimeScale * BulgeSpringTimeScale;
+            float springDamping = _surfaceMaterial.GetFloat(SpikeSpringDampingId) * BulgeSpringTimeScale;
+            float deltaSeconds = deltaTimeMilliseconds * 0.001f;
+            Vector2 bulgeField = IntegrateSpikeSpringScale(
+                _bulgeFieldStrength,
+                _bulgeFieldVelocity,
+                _bulgeFieldTarget,
+                springStrength,
+                springDamping,
+                deltaSeconds);
+            _bulgeFieldStrength = bulgeField.x;
+            _bulgeFieldVelocity = bulgeField.y;
+            Vector2 bulgeSecondary = IntegrateSpikeSpringScale(
+                _bulgeSecondaryFieldStrength,
+                _bulgeSecondaryFieldVelocity,
+                _bulgeSecondaryFieldTarget,
+                springStrength,
+                springDamping,
+                deltaSeconds);
+            _bulgeSecondaryFieldStrength = bulgeSecondary.x;
+            _bulgeSecondaryFieldVelocity = bulgeSecondary.y;
+            Vector2 bulgeAmplification = IntegrateSpikeSpringScale(
+                _bulgeAmplification,
+                _bulgeAmplificationVelocity,
+                _bulgeAmplificationTarget,
+                springStrength,
+                springDamping,
+                deltaSeconds);
+            _bulgeAmplification = bulgeAmplification.x;
+            _bulgeAmplificationVelocity = bulgeAmplification.y;
+            _surfaceMaterial.SetFloat(BulgeFieldStrengthId, _bulgeFieldStrength);
+            RecordSnapshotFloat(_surfaceMaterial, BulgeFieldStrengthId, _bulgeFieldStrength);
+            _surfaceMaterial.SetFloat(BulgeSecondaryFieldStrengthId, _bulgeSecondaryFieldStrength);
+            RecordSnapshotFloat(_surfaceMaterial, BulgeSecondaryFieldStrengthId, _bulgeSecondaryFieldStrength);
+            _surfaceMaterial.SetFloat(BulgeAmplificationId, _bulgeAmplification);
+            RecordSnapshotFloat(_surfaceMaterial, BulgeAmplificationId, _bulgeAmplification);
             _surfaceMaterial.SetTexture(SpringStateTextureId, _springCurrent);
             RecordSnapshotTexture(_surfaceMaterial, SpringStateTextureId, _springCurrent);
             Graphics.Blit(Texture2D.blackTexture, _springNext, _surfaceMaterial, 1);
@@ -1707,6 +1812,12 @@ namespace ChromaGLS.Settings
             ReleaseAndRecreate(ref _springStateB, "ChromaGLS Ferrofluid Spring State B", FilterMode.Point, TextureWrapMode.Clamp);
             _springCurrent = _springStateA;
             _springNext = _springStateB;
+            _bulgeFieldStrength = 0f;
+            _bulgeFieldVelocity = 0f;
+            _bulgeSecondaryFieldStrength = 0f;
+            _bulgeSecondaryFieldVelocity = 0f;
+            _bulgeAmplification = 1f;
+            _bulgeAmplificationVelocity = 0f;
             if (_siteSurface != null)
             {
                 _siteSurface.Release();

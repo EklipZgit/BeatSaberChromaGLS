@@ -21,6 +21,8 @@ namespace ChromaGLS.Settings
         private Material? _material;
         private Material? _haloMaterial;
         private Material? _coverageMaterial;
+        private MenuLightSurfaceLayout? _patternLayout;
+        private Texture2D? _patternTexture;
 
         internal MenuLightRenderer(Shader shader, Scene scene, MenuLightDefinition definition, MenuLightMeshes meshes, bool masterEnabled)
         {
@@ -84,6 +86,13 @@ namespace ChromaGLS.Settings
                 _coverageMaterial = null;
             }
 
+            if (_patternTexture != null)
+            {
+                Object.Destroy(_patternTexture);
+                _patternTexture = null;
+                _patternLayout = null;
+            }
+
             if (_material != null)
             {
                 Object.Destroy(_material);
@@ -94,6 +103,7 @@ namespace ChromaGLS.Settings
         private void Create(MenuLightMeshes meshes)
         {
             _material = CreateCoreMaterial(_shader, _definition.Appearance);
+            ApplyPattern(meshes.Core.SurfaceLayout);
             _haloMaterial = CreateGlowMaterial(_shader, _definition.Appearance);
             if (FerrofluidGpuResources.TryGet(out FerrofluidGpuResources? resources)
                 && resources!.MenuLightCoreOcclusionShader != null
@@ -134,10 +144,41 @@ namespace ChromaGLS.Settings
         {
             _root!.transform.SetPositionAndRotation(meshes.Position, meshes.Rotation);
             AssignMesh(_mesh!, meshes.Core);
+            ApplyPattern(meshes.Core.SurfaceLayout);
             AssignMesh(_haloMesh!, meshes.Glow);
             _material!.color = _definition.Appearance.EvaluateColor();
             _material.SetFloat("_BloomMultiplier", _definition.Appearance.EvaluateBloomMultiplier());
             _haloMaterial!.color = _definition.Appearance.EvaluateGlowColor();
+        }
+
+        // Ribbon meshes carry a metric surface net that needs a per-layout generated atlas;
+        // appearance and pose changes reuse the cached texture and other meshes keep the
+        // shared embedded pattern.
+        private void ApplyPattern(MenuLightSurfaceLayout? layout)
+        {
+            if (layout == null)
+            {
+                if (_patternTexture != null)
+                {
+                    Object.Destroy(_patternTexture);
+                    _patternTexture = null;
+                    _patternLayout = null;
+                }
+
+                _material!.mainTexture = MenuLightCorePattern.GetTexture();
+                return;
+            }
+
+            if (_patternTexture != null && _patternLayout!.HasSameTextureLayout(layout))
+                return;
+
+            Texture2D texture = layout.CreateTexture();
+            _material!.mainTexture = texture;
+            if (_patternTexture != null)
+                Object.Destroy(_patternTexture);
+
+            _patternTexture = texture;
+            _patternLayout = layout;
         }
 
         private static void AssignMesh(Mesh mesh, ParabolicFloorLightMeshData data) => MenuLightCorePattern.AssignMesh(mesh, data);

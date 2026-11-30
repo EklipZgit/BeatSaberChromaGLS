@@ -762,7 +762,7 @@ namespace ChromaGLS.Settings
 
         [UsedImplicitly]
         private string FormatCornerGrip(float value)
-            => value.ToString("F4", CultureInfo.InvariantCulture);
+            => value.ToString("F5", CultureInfo.InvariantCulture);
 
         private void Preview(Action<Config> update)
         {

@@ -872,6 +872,40 @@ namespace ChromaGLS.Settings
                 UpdateGrabInteraction();
             }
 
+            private FerrofluidGrabbable? FindHandGrab(Vector3 handPosition, out Vector3 grabPoint)
+            {
+                FerrofluidGrabbable? closest = null;
+                grabPoint = Vector3.zero;
+                float closestDistance = float.PositiveInfinity;
+                ConsiderHandGrab(_cube?.Grabbable, handPosition, ref closest, ref grabPoint, ref closestDistance);
+                ConsiderHandGrab(_sphere?.Grabbable, handPosition, ref closest, ref grabPoint, ref closestDistance);
+                ConsiderHandGrab(_fluidCube?.Grabbable, handPosition, ref closest, ref grabPoint, ref closestDistance);
+                ConsiderHandGrab(_fluidSphere?.Grabbable, handPosition, ref closest, ref grabPoint, ref closestDistance);
+                return closest;
+            }
+
+            private static void ConsiderHandGrab(
+                FerrofluidGrabbable? candidate,
+                Vector3 handPosition,
+                ref FerrofluidGrabbable? closest,
+                ref Vector3 grabPoint,
+                ref float closestDistance)
+            {
+                if (candidate == null || !candidate.isActiveAndEnabled
+                    || !candidate.TryGetHandGrabPoint(handPosition, out Vector3 point))
+                {
+                    return;
+                }
+
+                float distance = (point - handPosition).sqrMagnitude;
+                if (distance >= closestDistance)
+                    return;
+
+                closest = candidate;
+                grabPoint = point;
+                closestDistance = distance;
+            }
+
             private void UpdateGrabInteraction()
             {
                 if (!_enclosureResolved || _grabInput == null || _grabOwnership == null)
@@ -889,8 +923,6 @@ namespace ChromaGLS.Settings
                     grabPoint = hovering.worldPosition;
                 }
 
-                _grabInput.SuppressGrabCursor(hovered != null);
-
                 // Each hand's crossing is judged on its own previous sample, so a binary pull is
                 // never lost when the pointer switches hands on the same frame.
                 _grabInput.TryGetHandTriggers(out float leftTrigger, out float rightTrigger);
@@ -899,10 +931,25 @@ namespace ChromaGLS.Settings
                     rightTrigger,
                     out bool leftCrossing,
                     out bool rightCrossing);
+                bool selectedIsLeft = controller != null && ReferenceEquals(controller, _grabInput.LeftController);
+                bool selectedCrossing = selectedIsLeft
+                    ? leftCrossing
+                    : rightCrossing;
+                if (controller != null && selectedCrossing && _grabOwnership.HeldTarget(controller) == null)
+                {
+                    FerrofluidGrabbable? handGrab = FindHandGrab(controller.transform.position, out Vector3 handPoint);
+                    if (handGrab != null)
+                    {
+                        hovered = handGrab;
+                        grabPoint = handPoint;
+                    }
+                }
+
+                _grabInput.SuppressGrabCursor(hovered != null);
                 if (EvaluateGrabDecision(
                         _grabOwnership,
                         controller,
-                        controller != null && ReferenceEquals(controller, _grabInput.LeftController),
+                        selectedIsLeft,
                         leftCrossing,
                         rightCrossing,
                         hovered))
@@ -920,7 +967,12 @@ namespace ChromaGLS.Settings
                     && _grabOwnership.HeldTarget(other) == null
                     && _grabInput.TryGetPointerState(other, out _, out RaycastResult otherHovering))
                 {
-                    FerrofluidGrabbable? otherHovered = ResolveHovered(otherHovering.gameObject);
+                    Vector3 otherGrabPoint = otherHovering.worldPosition;
+                    FerrofluidGrabbable? otherHovered = FindHandGrab(other.transform.position, out Vector3 handPoint);
+                    if (otherHovered != null)
+                        otherGrabPoint = handPoint;
+                    else
+                        otherHovered = ResolveHovered(otherHovering.gameObject);
                     if (EvaluateGrabDecision(
                             _grabOwnership,
                             other,
@@ -928,7 +980,7 @@ namespace ChromaGLS.Settings
                             leftCrossing,
                             rightCrossing,
                             otherHovered))
-                        otherHovered!.Acquire(FerrofluidMagnetController.GetAttachTransform(other), otherHovering.worldPosition);
+                        otherHovered!.Acquire(FerrofluidMagnetController.GetAttachTransform(other), otherGrabPoint);
                 }
 
                 _grabInput.UpdateDualGrabPointer(leftTrigger, rightTrigger);
@@ -1048,20 +1100,30 @@ namespace ChromaGLS.Settings
                 if (grabbable == null)
                     return;
 
-                // Each grip releases on its own hand's trigger; releasing one hand on a shared
-                // target keeps the other grip, and the surviving grip is promoted to primary.
-                if (_grabOwnership!.SecondaryOwnerOf(grabbable) is VRController secondary
-                    && (!secondary.active || FerrofluidGrabPhysics.ShouldReleaseGrab(secondary.triggerValue)))
+                VRController? primary = _grabOwnership!.OwnerOf(grabbable) as VRController;
+                VRController? secondary = _grabOwnership.SecondaryOwnerOf(grabbable) as VRController;
+                bool releasePrimary = primary != null
+                    && (!primary.active || FerrofluidGrabPhysics.ShouldReleaseGrab(primary.triggerValue));
+                bool releaseSecondary = secondary != null
+                    && (!secondary.active || FerrofluidGrabPhysics.ShouldReleaseGrab(secondary.triggerValue));
+                if (releasePrimary && releaseSecondary)
                 {
-                    _grabOwnership.ReleaseHand(secondary);
-                    grabbable.ReleaseGrip(FerrofluidMagnetController.GetAttachTransform(secondary));
+                    // Neither grip survives, so do not promote or rebase one just to release it.
+                    _grabOwnership.ReleaseTarget(grabbable);
+                    grabbable.Release();
+                    return;
                 }
 
-                if (_grabOwnership.OwnerOf(grabbable) is VRController holder
-                    && (!holder.active || FerrofluidGrabPhysics.ShouldReleaseGrab(holder.triggerValue)))
+                if (releaseSecondary)
                 {
-                    _grabOwnership.ReleaseHand(holder);
-                    grabbable.ReleaseGrip(FerrofluidMagnetController.GetAttachTransform(holder));
+                    _grabOwnership.ReleaseHand(secondary!);
+                    grabbable.ReleaseGrip(FerrofluidMagnetController.GetAttachTransform(secondary!));
+                }
+
+                if (releasePrimary)
+                {
+                    _grabOwnership.ReleaseHand(primary!);
+                    grabbable.ReleaseGrip(FerrofluidMagnetController.GetAttachTransform(primary!));
                 }
             }
 
@@ -1589,8 +1651,8 @@ namespace ChromaGLS.Settings
                 _magneticFieldStrength,
                 _handPosition,
                 _handStrength,
-                Grabbable != null ? Grabbable.BodyVelocity : Vector3.zero,
-                Grabbable != null ? Grabbable.BodyAngularVelocity : Vector3.zero,
+                Grabbable != null ? Grabbable.RenderedBodyVelocity : Vector3.zero,
+                Grabbable != null ? Grabbable.RenderedBodyAngularVelocity : Vector3.zero,
                 Grabbable != null ? Grabbable.MagnetHeightAmplification : 1f);
 
             _floorShadow?.Update();

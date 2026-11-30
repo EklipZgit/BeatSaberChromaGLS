@@ -98,7 +98,7 @@ internal sealed class GlsCustomNodeEasingIntegrationTests
                  {
                      "4", "unknown", null, true, 9.5, double.NaN, double.PositiveInfinity,
                      double.NegativeInfinity, double.MaxValue, long.MaxValue, ulong.MaxValue,
-                     4.000000000000000000001m, 99, 107, -2, new object()
+                     4.000000000000000000001m, 97, 107, -2, new object()
                  })
         {
             Assert.That(Resolve(invalid, true, out _), Is.False);
@@ -106,8 +106,8 @@ internal sealed class GlsCustomNodeEasingIntegrationTests
 
         foreach (var (raw, expectedId) in new (object Raw, int Id)[]
                  {
-                     ("Cat", 103), ("CatS", 104), ("splineCatmullRom", 103),
-                     ("splineCatmullRomSmoothed", 104), (103, 103), (104, 104)
+                     ("Cat", 99), ("CatS", 98), ("splineCatmullRom", 99),
+                     ("splineCatmullRomSmoothed", 98), (99, 99), (98, 98)
                  })
         {
             object[] args = [raw, 0];
@@ -119,7 +119,7 @@ internal sealed class GlsCustomNodeEasingIntegrationTests
 
         foreach (object removed in new object[]
                  {
-                     "Cat.5", "Cat1", "splineCatmullRomCentripetal", "splineCatmullRomChordal", 105, 106
+                     "Cat.5", "Cat1", "splineCatmullRomCentripetal", "splineCatmullRomChordal", 103, 104, 105, 106
                  })
         {
             object[] args = [removed, 0];
@@ -255,9 +255,9 @@ internal sealed class GlsCustomNodeEasingIntegrationTests
         expectedIds.Add(9);
         foreach (var (value, id) in new (JToken Value, int Id)[]
                  {
-                     (new JValue("Cat"), 103), (new JValue("CatS"), 104),
-                     (new JValue("splineCatmullRom"), 103), (new JValue("splineCatmullRomSmoothed"), 104),
-                     (new JValue(103), 103), (new JValue(104), 104),
+                     (new JValue("Cat"), 99), (new JValue("CatS"), 98),
+                     (new JValue("splineCatmullRom"), 99), (new JValue("splineCatmullRomSmoothed"), 98),
+                     (new JValue(99), 99), (new JValue(98), 98),
                  })
         {
             nodes.Add(new JObject { ["b"] = nodes.Count, [key] = 21, ["customData"] = new JObject { ["easing"] = value } });
@@ -268,7 +268,7 @@ internal sealed class GlsCustomNodeEasingIntegrationTests
         foreach (JToken spline in new JToken[]
                  {
                      new JValue("Cat.5"), new JValue("Cat1"), new JValue("splineCatmullRomCentripetal"),
-                     new JValue("splineCatmullRomChordal"), new JValue(105), new JValue(106)
+                     new JValue("splineCatmullRomChordal"), new JValue(103), new JValue(104), new JValue(105), new JValue(106)
                  })
         {
             nodes.Add(new JObject { ["b"] = nodes.Count, [key] = 21, ["customData"] = new JObject { ["easing"] = spline } });

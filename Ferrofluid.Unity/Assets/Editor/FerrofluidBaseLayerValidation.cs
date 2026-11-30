@@ -63,6 +63,7 @@ namespace ChromaGLS.FerrofluidBundle
             Capture(0.5f, out Color[] low, out Color[] lowFilm);
             Capture(1.5f, out Color[] high, out Color[] highFilm);
             material.SetFloat("_MagnetHeightAmplification", 1.6f);
+            material.SetFloat("_BulgeAmplification", 1.6f);
             SetSpringHeight(0.96f);
             Capture(1.5f, out Color[] amplified, out Color[] amplifiedFilm);
             Capture(10f, out Color[] saturated, out _);

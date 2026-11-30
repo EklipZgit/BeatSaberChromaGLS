@@ -86,7 +86,7 @@ namespace ChromaGLS.HarmonyPatches
             { "IEl", 25 }, { "OEl", 26 }, { "IOTEl", 27 },
             { "IBo", 28 }, { "OBo", 29 }, { "IOTBo", 30 },
             { "IOBk", 100 }, { "IOEl", 101 }, { "IOBo", 102 },
-            { "Cat", 103 }, { "CatS", 104 },
+            { "Cat", GlsSplineMath.CatmullRomId }, { "CatS", GlsSplineMath.CatmullRomSmoothedId },
             { "easeStep", -1 }, { "easeNone", -1 }, { "easeLinear", 0 },
             { "easeInQuad", 1 }, { "easeOutQuad", 2 }, { "easeInOutQuad", 3 },
             { "easeInSine", 4 }, { "easeOutSine", 5 }, { "easeInOutSine", 6 },
@@ -101,8 +101,8 @@ namespace ChromaGLS.HarmonyPatches
             { "easeBeatSaberInOutBack", 100 },
             { "easeBeatSaberInOutElastic", 101 },
             { "easeBeatSaberInOutBounce", 102 },
-            { "splineCatmullRom", 103 },
-            { "splineCatmullRomSmoothed", 104 },
+            { "splineCatmullRom", GlsSplineMath.CatmullRomId },
+            { "splineCatmullRomSmoothed", GlsSplineMath.CatmullRomSmoothedId },
         };
 
         private static readonly Dictionary<EaseType, Func<float, float>> AdditionalNativeCurves = CreateAdditionalNativeCurves();
@@ -148,7 +148,8 @@ namespace ChromaGLS.HarmonyPatches
                     }
 
                     double value = Convert.ToDouble(raw, CultureInfo.InvariantCulture);
-                    if (!(value is -1 or >= 0 and <= 30 or >= 100 and <= 104)
+                    if (!(value is -1 or >= 0 and <= 30 or >= 100 and <= 102
+                            or GlsSplineMath.CatmullRomId or GlsSplineMath.CatmullRomSmoothedId)
                         || value != Math.Truncate(value))
                     {
                         return false;

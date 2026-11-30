@@ -110,8 +110,8 @@ namespace ChromaGLS.Settings
         [UIValue("floor-height")]
         private float FloorHeightValue
         {
-            get => Current.Height;
-            set => PreviewLight(def => def.Height = value);
+            get => ParabolicFloorLightSliderMapping.EvaluateFloorHeightSlider(Current.Height);
+            set => PreviewLight(def => def.Height = ParabolicFloorLightSliderMapping.EvaluateFloorHeight(value));
         }
 
         [UIValue("light-size")]
@@ -402,7 +402,7 @@ namespace ChromaGLS.Settings
             if (_floorHeightControls != null)
                 _floorHeightControls.SetActive(def.Type == MenuLightType.Floor);
             if (_undersideDepthControls != null)
-                _undersideDepthControls.SetActive(def.Type != MenuLightType.Floor);
+                _undersideDepthControls.SetActive(def.Type is not MenuLightType.Floor and not MenuLightType.Sphere);
             if (_frameWidthHint != null)
                 _frameWidthHint.SetActive(def.Type is MenuLightType.Square or MenuLightType.Circle);
             _loading = false;
@@ -458,6 +458,8 @@ namespace ChromaGLS.Settings
         private string FormatDepth(float value) => value.ToString("0.000");
 
         private string FormatHeight(float value) => ParabolicFloorLightSliderMapping.EvaluateHeight(value).ToString("0.000");
+
+        private string FormatFloorHeight(float value) => ParabolicFloorLightSliderMapping.EvaluateFloorHeight(value).ToString("0.0000");
 
         private string FormatEndLength(float value) => value <= 0f ? "Automatic" : value.ToString("F2");
     }

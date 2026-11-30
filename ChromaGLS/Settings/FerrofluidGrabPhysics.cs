@@ -90,8 +90,9 @@ namespace ChromaGLS.Settings
     {
         internal const float GrabTriggerThreshold = 0.8f;
         internal const float MagnetHeightBoost = 0.6f;
-        internal const float GravityMagnitude = 9.8f * 1.15f;
+        internal const float GravityMagnitude = 9.8f * 1.15f * 1.1f;
         internal const float MaximumGrabAcceleration = 200f;
+        internal const float HandGrabDistance = 0.08f;
         internal const float EnclosureRestitution = FloorRestitution;
         internal const float DefaultCubeFaceDampingStrength = 1.2f;
         internal const float DefaultCubeFaceDampingExponent = 2f;
@@ -101,11 +102,12 @@ namespace ChromaGLS.Settings
         internal const float DefaultFloorFriction = 0.34f;
         internal const float DefaultCubeFloorFriction = 0.27f;
         internal const float DefaultCubeFloorStaticFriction = 0.25f;
-        internal const float DefaultCubeCornerFriction = 0.0141f;
-        internal const float DefaultCubeFaceLandingStrength = 0.55f;
+        internal const float DefaultCubeCornerFriction = 0.02115f;
+        internal const float CubeCornerFrictionGain = 1.5f;
+        internal const float DefaultCubeFaceLandingStrength = 0f;
 
-        // A corner top moving faster than 0.05 m/s slides, so the shared material's normal floor
-        // grip applies; only an effectively stationary top keeps the low corner grip.
+        // A corner top moving faster than 0.05 m/s switches to stronger floor traction than the
+        // normal floor contact; only an effectively stationary top keeps the low corner grip.
         internal const float CubeCornerMotionSpeedSquared = 0.05f * 0.05f;
 
         // The extra spin-generated kick is bounded separately from the ordinary translational
@@ -136,9 +138,24 @@ namespace ChromaGLS.Settings
         internal const float SphereWallFriction = 0.6f;
         private const float MinimumEnclosureRadius = 0.5f;
 
-        private const float SphereFloorSpinDamping = 0.1875f;
+        private const float SphereFloorSpinDamping = 0.075f;
+        private const float SphereSlowSpinDamping = 0.1875f;
         private const float SphereSlowSpinThreshold = 2f * Mathf.PI;
         private const float SphereSlowSpinDeceleration = 0.35f;
+
+        // Rebound height scales with restitution squared, so height-efficiency
+        // gains go inside the square root.
+        internal static readonly float SphereRestitution = Mathf.Sqrt(
+            1.05f * 1.05f * 0.9f * 0.9f * 0.9f * (1f - ((1f - (FloorRestitution * FloorRestitution)) / 3f)));
+
+        private static readonly float SphereContactVelocityScale = Mathf.Sqrt(1.05f * 1.05f * 0.9f * 0.9f);
+
+        internal static float EvaluateSphereContactRestitution(float pairedRestitution)
+            => Mathf.Max(SphereRestitution, pairedRestitution * SphereContactVelocityScale);
+
+        // Enclosure walls lose more rebound energy without retuning native floor contacts.
+        internal static float EvaluateWallRestitution(bool isSphere)
+            => (isSphere ? SphereRestitution : EnclosureRestitution) * 0.7f;
 
         internal static float EvaluateMagnetHeightAmplification(float triggerValue)
             => 1f + (MagnetHeightBoost * Mathf.Clamp01(triggerValue / GrabTriggerThreshold));
@@ -241,16 +258,26 @@ namespace ChromaGLS.Settings
         }
 
         internal static float EvaluateFloorSpinAngularAcceleration(float angularSpeed, float deltaTime)
-            => -Mathf.Clamp(angularSpeed / deltaTime, -FloorSpinAngularDeceleration, FloorSpinAngularDeceleration);
+            => EvaluateCubeFloorSpinAngularAcceleration(angularSpeed, deltaTime, false);
+
+        // Corner tops brake fifty percent harder than face contacts; the clamp after the gain
+        // still lands the last step exactly at rest instead of reversing the spin.
+        internal static float EvaluateCubeFloorSpinAngularAcceleration(float angularSpeed, float deltaTime, bool cornerTop)
+        {
+            float deceleration = FloorSpinAngularDeceleration * (cornerTop ? CubeCornerFrictionGain : 1f);
+            return -Mathf.Clamp(angularSpeed / deltaTime, -deceleration, deceleration);
+        }
 
         // Sphere twist about the floor normal is an angular acceleration opposite the spin:
-        // the measured contact rate above one revolution plus an additional finish brake below
-        // one revolution per second, clamped so the last step lands exactly at rest.
+        // a reduced rate at high spin blending back to the measured rate plus a finish brake
+        // below one revolution per second, clamped so the last step lands exactly at rest.
         internal static float EvaluateSphereFloorSpinAngularAcceleration(float angularSpeed, float deltaTime)
         {
             float speed = Mathf.Abs(angularSpeed);
             float lowExtra = SphereSlowSpinDeceleration * (1f - Mathf.Clamp01(speed / SphereSlowSpinThreshold));
-            float deceleration = (SphereFloorSpinDamping * speed) + lowExtra;
+            float highSpeedBlend = Mathf.Clamp01((speed - SphereSlowSpinThreshold) / SphereSlowSpinThreshold);
+            float damping = Mathf.Lerp(SphereSlowSpinDamping, SphereFloorSpinDamping, highSpeedBlend);
+            float deceleration = (damping * speed) + lowExtra;
             return -Mathf.Sign(angularSpeed) * Mathf.Min(speed / deltaTime, deceleration);
         }
 
@@ -368,6 +395,14 @@ namespace ChromaGLS.Settings
         internal static float EvaluateCubeFloorMaterialFriction(float friction)
             => Mathf.Clamp(friction, 0f, MaximumCubeFloorFriction) / FloorFriction;
 
+        // Use Multiply to exceed the floor Minimum cap while preserving the old pair's
+        // floor-slider response.
+        internal static float EvaluateCubeCornerTravelMaterialFriction(float bodyFriction, float floorFriction)
+        {
+            float floor = Mathf.Clamp01(floorFriction);
+            return CubeCornerFrictionGain * (floor > bodyFriction ? bodyFriction / floor : 1f);
+        }
+
         // Manual snaps may only cover contact slop plus one step of downward travel so a
         // shrinking support radius cannot drag the center down centimeters in a single step.
         internal static bool ShouldSnapFloorContact(
@@ -386,6 +421,40 @@ namespace ChromaGLS.Settings
 
             float stepTravel = Mathf.Max(0f, -incomingVerticalVelocity + (GravityMagnitude * deltaTime)) * deltaTime;
             return gap <= 0.002f + stepTravel;
+        }
+
+        // Unity's global bounce cutoff can erase visibly energetic sphere rebounds. The
+        // cached incoming velocity precedes the pending gravity applied by the solver.
+        internal static float EvaluateSphereFloorReboundVelocity(
+            float incomingVerticalVelocity,
+            float resolvedVerticalVelocity,
+            float deltaTime,
+            float bounceThreshold)
+            => EvaluateSphereSurfaceReboundVelocity(
+                incomingVerticalVelocity,
+                resolvedVerticalVelocity,
+                deltaTime,
+                bounceThreshold,
+                SphereRestitution);
+
+        // Fine tail steps let falling contacts continue below a millimetre. Keep the rest
+        // guard so gravity alone never restarts a settled body.
+        internal static float EvaluateSphereSurfaceReboundVelocity(
+            float incomingVerticalVelocity,
+            float resolvedVerticalVelocity,
+            float deltaTime,
+            float bounceThreshold,
+            float restitution)
+        {
+            float gravityStep = GravityMagnitude * deltaTime;
+            if (incomingVerticalVelocity >= -gravityStep)
+                return resolvedVerticalVelocity;
+
+            float impactSpeed = -incomingVerticalVelocity + gravityStep;
+            if (impactSpeed < 0.08f || impactSpeed >= bounceThreshold)
+                return resolvedVerticalVelocity;
+
+            return Mathf.Max(resolvedVerticalVelocity, impactSpeed * restitution);
         }
 
         // Adjacent vertex heights identify edge contact without penalizing a smoothly tilted top.
@@ -488,6 +557,25 @@ namespace ChromaGLS.Settings
             float smooth = u * u * (3f - (2f * u));
             float rate = Mathf.Lerp(15f, 90f, smooth);
             return current + ((target - current) * (1f - Mathf.Exp(-rate * deltaTime)));
+        }
+
+        // Two rigid grip points cannot follow a changing hand separation. Preserve their
+        // shared midpoint instead of letting one hand drag the whole body.
+        internal static void ProjectSharedGrabTargets(
+            Vector3 primary,
+            Vector3 secondary,
+            Vector3 physicalLever,
+            out Vector3 primaryTarget,
+            out Vector3 secondaryTarget)
+        {
+            Vector3 desiredLever = secondary - primary;
+            float distance = desiredLever.magnitude;
+            Vector3 lever = distance > 0.000001f
+                ? desiredLever * (physicalLever.magnitude / distance)
+                : physicalLever;
+            Vector3 midpoint = (primary + secondary) * 0.5f;
+            primaryTarget = midpoint - (lever * 0.5f);
+            secondaryTarget = midpoint + (lever * 0.5f);
         }
 
         // Second-grip spring/damper solved implicitly at the actual lever arm. The rotational
@@ -1037,12 +1125,16 @@ namespace ChromaGLS.Settings
         {
             float worst = 0f;
             worstCorner = 0;
-            for (int corner = 0; corner < 8; corner++)
+            Vector3[]? vertices = shape.LocalContactVertices;
+            int count = vertices != null ? vertices.Length : 8;
+            for (int corner = 0; corner < count; corner++)
             {
-                Vector3 local = new(
-                    (corner & 1) == 0 ? -shape.HalfExtents.x : shape.HalfExtents.x,
-                    (corner & 2) == 0 ? -shape.HalfExtents.y : shape.HalfExtents.y,
-                    (corner & 4) == 0 ? -shape.HalfExtents.z : shape.HalfExtents.z);
+                Vector3 local = vertices != null
+                    ? Vector3.Scale(vertices[corner], shape.HalfExtents * 2f)
+                    : new Vector3(
+                        (corner & 1) == 0 ? -shape.HalfExtents.x : shape.HalfExtents.x,
+                        (corner & 2) == 0 ? -shape.HalfExtents.y : shape.HalfExtents.y,
+                        (corner & 4) == 0 ? -shape.HalfExtents.z : shape.HalfExtents.z);
                 float radius = EvaluateEnclosureRadial(enclosure, position + (rotation * local)).magnitude;
                 if (radius > worst)
                 {

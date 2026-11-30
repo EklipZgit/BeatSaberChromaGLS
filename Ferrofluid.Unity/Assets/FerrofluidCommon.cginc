@@ -89,4 +89,147 @@ float4 LoadFerrofluidTexel(sampler2D textureSampler, int index)
     return tex2Dlod(textureSampler, float4(FerrofluidParticleUv(index), 0.0, 0.0));
 }
 
+// Analytic octahedral chart frame shared by the simulation and surface passes: position,
+// surface normal, and the Jacobian columns that map chart velocity to physical tangent
+// velocity (and back through the Gram inverse in the simulation shader).
+void FerrofluidPrimitiveFrame(
+    float2 chart,
+    float shapeMode,
+    float roundness,
+    float2 yawCosSin,
+    out float3 position,
+    out float3 normal,
+    out float3 jx,
+    out float3 jy)
+{
+    float2 p = saturate((chart * 0.5) + 0.5) * 2.0 - 1.0;
+    float sx = p.x >= 0.0 ? 1.0 : -1.0;
+    float sy = p.y >= 0.0 ? 1.0 : -1.0;
+    float ax = abs(p.x);
+    float ay = abs(p.y);
+    float3 q;
+    float3 qx;
+    float3 qy;
+    if (1.0 - ax - ay >= 0.0)
+    {
+        q = float3(p.x, 1.0 - ax - ay, p.y);
+        qx = float3(1.0, -sx, 0.0);
+        qy = float3(0.0, -sy, 1.0);
+    }
+    else
+    {
+        q = float3((1.0 - ay) * sx, 1.0 - ax - ay, (1.0 - ax) * sy);
+        qx = float3(0.0, -sx, -sx * sy);
+        qy = float3(-sx * sy, -sy, 0.0);
+    }
+
+    q = float3((q.x * yawCosSin.x) + (q.z * yawCosSin.y), q.y, (q.z * yawCosSin.x) - (q.x * yawCosSin.y));
+    qx = float3((qx.x * yawCosSin.x) + (qx.z * yawCosSin.y), qx.y, (qx.z * yawCosSin.x) - (qx.x * yawCosSin.y));
+    qy = float3((qy.x * yawCosSin.x) + (qy.z * yawCosSin.y), qy.y, (qy.z * yawCosSin.x) - (qy.x * yawCosSin.y));
+    position = FerrofluidPrimitiveBasePosition((chart * 0.5) + 0.5, shapeMode, roundness, yawCosSin);
+    normal = shapeMode > 1.5
+        ? normalize(position)
+        : normalize(sign(position) * pow(abs(position), lerp(8.0, 2.0, saturate(roundness)) - 1.0));
+    float scale = dot(position, q) / max(dot(q, q), 0.000001);
+    float normalQ = max(dot(normal, q), 0.000001);
+    jx = scale * (qx - (q * (dot(normal, qx) / normalQ)));
+    jy = scale * (qy - (q * (dot(normal, qy) / normalQ)));
+}
+
+// Subtract the normal acceleration required by relative surface flow to find the outward load.
+// On a sphere, world-stationary fluid moves opposite the body's surface velocity, so its
+// curvature term cancels the rotating-frame terms instead of inventing a normal force.
+float FerrofluidPrimitiveNormalInertialAcceleration(
+    float3 position,
+    float3 normal,
+    float3 relativeVelocity,
+    float3 linearAcceleration,
+    float3 angularVelocity,
+    float3 angularAcceleration,
+    float shapeMode,
+    float roundness)
+{
+    float3 a = -linearAcceleration
+        - cross(angularAcceleration, position)
+        - cross(angularVelocity, cross(angularVelocity, position))
+        - (2.0 * cross(angularVelocity, relativeVelocity));
+
+    float p = shapeMode > 1.5 ? 2.0 : lerp(8.0, 2.0, saturate(roundness));
+    float curvature;
+    if (p <= 2.0)
+    {
+        // The sphere and fully rounded cube use speed squared divided by radius.
+        curvature = dot(relativeVelocity, relativeVelocity) / length(position);
+    }
+    else
+    {
+        // The implicit surface's gradient gives its curvature along the relative flow.
+        float3 gradient = pow(abs(position), p - 1.0);
+        curvature = (p - 1.0)
+            * dot(pow(abs(position), p - 2.0), relativeVelocity * relativeVelocity)
+            / length(gradient);
+    }
+
+    return dot(a, normal) + curvature;
+}
+
+// Progressive inertial material: compression is softer than extension, which stiffens without
+// clipping height differences (cube 200k*x^2 for a visible spin gradient, sphere 400k*x^3
+// calibration). Keep outward recovery from compression viscous even under curvature loads, but
+// let inward impacts act quickly. The step is implicit because the stiff nonlinear term needs
+// stable handling at high spin without extra substeps.
+// Returns the next inertial offset and its velocity in spring units.
+float2 FerrofluidPrimitiveInertialSpringStep(
+    float offset,
+    float velocity,
+    float normalLoad,
+    float heightPerSpringUnit,
+    float springStrength,
+    float springDamping,
+    float deltaTimeMilliseconds,
+    bool quadraticExtension)
+{
+    float deltaTime = deltaTimeMilliseconds * 0.001;
+    float external = 0.5 * normalLoad / max(heightPerSpringUnit, 0.000001);
+    float positive = max(offset, 0.0);
+    float oldLinear = (offset < 0.0 ? 2.0 : 20.0) * springStrength;
+    float restoring = (oldLinear * offset)
+        + ((quadraticExtension ? 200.0 : 400.0) * springStrength
+            * positive * positive * (quadraticExtension ? 1.0 : positive));
+    float slope = oldLinear + (quadraticExtension
+        ? 400.0 * springStrength * positive
+        : 1200.0 * springStrength * positive * positive);
+    float damping = springDamping;
+    if ((offset * (external - restoring) < 0.0) && ((offset < 0.0) || (external >= 0.0)))
+        damping *= 1.0 + (0.05 * slope);
+    float constant = ((1.0 + (damping * deltaTime)) * offset)
+        + (velocity * deltaTime)
+        + (external * deltaTime * deltaTime);
+    float linearCoefficient = 1.0 + (damping * deltaTime)
+        + ((constant <= 0.0 ? 2.0 : 20.0) * springStrength * deltaTime * deltaTime);
+    float nonlinear = (quadraticExtension ? 200.0 : 400.0) * springStrength * deltaTime * deltaTime;
+    float next;
+    if (constant <= 0.0)
+    {
+        next = constant / linearCoefficient;
+    }
+    else if (quadraticExtension)
+    {
+        next = (2.0 * constant) / (linearCoefficient + sqrt((linearCoefficient * linearCoefficient) + (4.0 * nonlinear * constant)));
+    }
+    else
+    {
+        // A*x + B*x^3 = C is monotone for positive C.
+        next = min(constant / linearCoefficient, pow(constant / nonlinear, 1.0 / 3.0));
+        [unroll]
+        for (int iteration = 0; iteration < 4; iteration++)
+        {
+            next -= ((linearCoefficient * next) + (nonlinear * next * next * next) - constant)
+                / (linearCoefficient + (3.0 * nonlinear * next * next));
+        }
+    }
+
+    return float2(next, (next - offset) / deltaTime);
+}
+
 #endif

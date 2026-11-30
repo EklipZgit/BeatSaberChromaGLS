@@ -371,42 +371,11 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
     }
 
     // Analytic octahedral chart frame: position, surface normal, and the Jacobian columns that map
-    // chart velocity to physical tangent velocity (and back through the Gram inverse below).
+    // chart velocity to physical tangent velocity (and back through the Gram inverse below). The
+    // shared explicit-parameter version lives in the common include for the surface pass.
     void FerrofluidPrimitiveFrame(float2 chart, out float3 position, out float3 normal, out float3 jx, out float3 jy)
     {
-        float2 p = saturate((chart * 0.5) + 0.5) * 2.0 - 1.0;
-        float sx = p.x >= 0.0 ? 1.0 : -1.0;
-        float sy = p.y >= 0.0 ? 1.0 : -1.0;
-        float ax = abs(p.x);
-        float ay = abs(p.y);
-        float3 q;
-        float3 qx;
-        float3 qy;
-        if (1.0 - ax - ay >= 0.0)
-        {
-            q = float3(p.x, 1.0 - ax - ay, p.y);
-            qx = float3(1.0, -sx, 0.0);
-            qy = float3(0.0, -sy, 1.0);
-        }
-        else
-        {
-            q = float3((1.0 - ay) * sx, 1.0 - ax - ay, (1.0 - ax) * sy);
-            qx = float3(0.0, -sx, -sx * sy);
-            qy = float3(-sx * sy, -sy, 0.0);
-        }
-
-        float2 yaw = _PrimitiveYawCosSin;
-        q = float3((q.x * yaw.x) + (q.z * yaw.y), q.y, (q.z * yaw.x) - (q.x * yaw.y));
-        qx = float3((qx.x * yaw.x) + (qx.z * yaw.y), qx.y, (qx.z * yaw.x) - (qx.x * yaw.y));
-        qy = float3((qy.x * yaw.x) + (qy.z * yaw.y), qy.y, (qy.z * yaw.x) - (qy.x * yaw.y));
-        position = FerrofluidPrimitiveBasePosition((chart * 0.5) + 0.5, _SurfaceShapeMode, _SurfaceRoundness, yaw);
-        normal = _SurfaceShapeMode > 1.5
-            ? normalize(position)
-            : normalize(sign(position) * pow(abs(position), lerp(8.0, 2.0, saturate(_SurfaceRoundness)) - 1.0));
-        float scale = dot(position, q) / max(dot(q, q), 0.000001);
-        float normalQ = max(dot(normal, q), 0.000001);
-        jx = scale * (qx - (q * (dot(normal, qx) / normalQ)));
-        jy = scale * (qy - (q * (dot(normal, qy) / normalQ)));
+        FerrofluidPrimitiveFrame(chart, _SurfaceShapeMode, _SurfaceRoundness, _PrimitiveYawCosSin, position, normal, jx, jy);
     }
 
     float2 FerrofluidTangentToChart(float3 physical, float3 jx, float3 jy)
@@ -418,6 +387,41 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
         return float2(
             ((jyy * dot(physical, jx)) - (jxy * dot(physical, jy))) * inverse,
             ((jxx * dot(physical, jy)) - (jxy * dot(physical, jx))) * inverse);
+    }
+
+    // Retract a chart position to the home bound by binary search along the rest delta, folding
+    // at seams. Both primitive transports share this constraint and only differ in the fold
+    // direction they feed from their own velocity representation.
+    float2 FerrofluidPrimitiveRetractToHome(float2 restPosition, float2 position, float2 foldVelocity, float3 home, float bound, out bool capped)
+    {
+        float3 uncapped = FerrofluidPrimitiveBasePosition((position * 0.5) + 0.5, _SurfaceShapeMode, _SurfaceRoundness, _PrimitiveYawCosSin);
+        capped = length(uncapped - home) > bound;
+        if (capped)
+        {
+            float low = 0.0;
+            float high = 1.0;
+            [unroll]
+            for (int iteration = 0; iteration < 6; iteration++)
+            {
+                float middle = (low + high) * 0.5;
+                float2 candidate = restPosition + (FerrofluidPairDelta(restPosition, position) * middle);
+                float2 candidateFold = foldVelocity;
+                candidate = FerrofluidChartFold(candidate, candidateFold);
+                float3 candidateSurface = FerrofluidPrimitiveBasePosition((candidate * 0.5) + 0.5, _SurfaceShapeMode, _SurfaceRoundness, _PrimitiveYawCosSin);
+                if (length(candidateSurface - home) <= bound)
+                {
+                    low = middle;
+                }
+                else
+                {
+                    high = middle;
+                }
+            }
+
+            position = FerrofluidChartFold(restPosition + (FerrofluidPairDelta(restPosition, position) * low), foldVelocity);
+        }
+
+        return position;
     }
 
     float4 FerrofluidInitialStateFragment(FerrofluidBlitVaryings input) : SV_Target
@@ -483,62 +487,104 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
             float spacing = LoadFerrofluidTexel(_SiteSurfaceTex, particleId).w;
             float3 slide = FerrofluidPrimitiveSlide(home, homeNormal, spacing, _PrimitiveMagnetPosition, _PointerStrength)
                 + FerrofluidPrimitiveSlide(home, homeNormal, spacing, _PrimitiveHandPosition, _SecondaryMagneticFieldStrength);
+            targetPosition = (FerrofluidPrimitiveSurfaceUv(home + slide, _PrimitiveYawCosSin) * 2.0) - 1.0;
+            float3 targetSurface = FerrofluidPrimitiveBasePosition((targetPosition * 0.5) + 0.5, _SurfaceShapeMode, _SurfaceRoundness, _PrimitiveYawCosSin);
+            // The pull direction is the physical tangent, not a chart delta that deforms under folds.
+            float3 homePull = home - live;
+            float3 targetOffset = (targetSurface - home) + (homePull * (3.0 * _PrimitiveHomeElasticityGain));
+            float3 homeOffset = live - home;
+            float homeLimit = _PrimitiveHomeTravelLimit;
+            // Preserve the local spring and add stronger resistance farther beyond its soft range.
+            float stretch = max((length(homeOffset) / homeLimit) - _PrimitiveHomeSoftRange, 0.0);
+            float farStretch = max(stretch - 0.16, 0.0);
+            float extraElasticity = _Elasticity * _PrimitiveHomeElasticityGain * _PrimitiveHomeQuadraticGain
+                * ((stretch * stretch) + (64.0 * farStretch * farStretch));
+            float homeImpulse = extraElasticity * deltaTime;
+            // The magnet target never expands the configured home limit.
+            float bound = homeLimit;
+            if (_SurfaceShapeMode > 1.5)
+            {
+                // The sphere follows exact great-circle transport of world momentum: build the
+                // relative velocity in the previous frame, convert to absolute next-frame
+                // velocity, advance on a geodesic, then remove the new body-surface velocity.
+                // The absolute conversion already accounts for Coriolis, so no extra term is
+                // subtracted and pure co-rotation keeps zero relative velocity.
+                float3 relative = (jx * state.z) + (jy * state.w);
+                relative += (jx * acceleration.x + jy * acceleration.y) * deltaTime;
+                relative += targetOffset * _Elasticity * deltaTime;
+                relative = (relative + (homePull * homeImpulse)) / (1.0 + (homeImpulse * deltaTime));
+                relative *= exp(-_Damping * _PrimitiveHomeDampingGain * deltaTime);
+                float3 start = mul((float3x3)_PrimitiveFrameRotation, live);
+                float3 absolute = mul((float3x3)_PrimitiveFrameRotation, relative + cross(_PrimitivePreviousAngularVelocity, live))
+                    + _PrimitiveLinearVelocityDelta;
+                float radius = length(live);
+                float3 startNormal = start / radius;
+                absolute -= startNormal * dot(startNormal, absolute);
+                float speed = length(absolute);
+                float angle = speed * deltaTime / radius;
+                float3 nextPoint;
+                float3 absoluteNext;
+                if (speed > 0.0)
+                {
+                    float cosine = cos(angle);
+                    float sine = sin(angle);
+                    nextPoint = (start * cosine) + (absolute * (radius * sine / speed));
+                    absoluteNext = (absolute * cosine) - (start * (speed * sine / radius));
+                }
+                else
+                {
+                    nextPoint = start;
+                    absoluteNext = 0.0;
+                }
+
+                float3 relativeNext = absoluteNext - cross(_PrimitiveAngularVelocity, nextPoint);
+                float2 position = (FerrofluidPrimitiveSurfaceUv(nextPoint, _PrimitiveYawCosSin) * 2.0) - 1.0;
+                bool capped;
+                position = FerrofluidPrimitiveRetractToHome(restPosition, position, FerrofluidTangentToChart(relativeNext, jx, jy), home, bound, capped);
+
+                float3 newSurface;
+                float3 newNormal;
+                float3 newJx;
+                float3 newJy;
+                FerrofluidPrimitiveFrame(position, newSurface, newNormal, newJx, newJy);
+                if (capped)
+                {
+                    // The capped point belongs to a different body-surface velocity than the
+                    // uncapped geodesic endpoint, and the outward constraint impulse is
+                    // intentional home enforcement rather than a Coriolis correction.
+                    relativeNext -= cross(_PrimitiveAngularVelocity, newSurface - nextPoint);
+                    float3 outward = newSurface - home;
+                    outward -= newNormal * dot(newNormal, outward);
+                    float outwardLength = length(outward);
+                    if (outwardLength > 0.000001)
+                    {
+                        float3 outwardDirection = outward / outwardLength;
+                        relativeNext -= outwardDirection * max(0.0, dot(relativeNext, outwardDirection));
+                    }
+                }
+
+                velocity = FerrofluidTangentToChart(relativeNext, newJx, newJy);
+                return float4(position, velocity);
+            }
+
             // Body momentum transports the physical tangent velocity: relative-frame rotation,
-            // the 0.28 linear delta, and the released angular momentum each carry forward.
+            // the linear delta, and the released angular momentum each carry forward at full gain.
             // One body-surface velocity delta couples linear and angular motion at the same gain.
             float3 bodyDelta = _PrimitiveLinearVelocityDelta
                 + mul((float3x3)_PrimitiveFrameRotation, cross(_PrimitivePreviousAngularVelocity, live))
                 - cross(_PrimitiveAngularVelocity, live);
             float3 u = mul((float3x3)_PrimitiveFrameRotation, (jx * state.z) + (jy * state.w))
-                + (0.28 * bodyDelta);
+                + bodyDelta;
             u -= liveNormal * dot(liveNormal, u);
             velocity = FerrofluidTangentToChart(u, jx, jy) + (acceleration * deltaTime);
-            targetPosition = (FerrofluidPrimitiveSurfaceUv(home + slide, _PrimitiveYawCosSin) * 2.0) - 1.0;
-            float3 targetSurface = FerrofluidPrimitiveBasePosition((targetPosition * 0.5) + 0.5, _SurfaceShapeMode, _SurfaceRoundness, _PrimitiveYawCosSin);
-            // The pull direction is the physical tangent, not a chart delta that deforms under folds.
-            float3 homePull = home - live;
-            float3 targetOffset = (targetSurface - home) + (homePull * _PrimitiveHomeElasticityGain);
             velocity += FerrofluidTangentToChart(targetOffset, jx, jy) * _Elasticity * deltaTime;
-            float3 homeOffset = live - home;
-            float homeLimit = _PrimitiveHomeTravelLimit;
-            // Keep small shifts soft, then harden quadratically before a face can drain.
-            float stretch = max(length(homeOffset) - (homeLimit * _PrimitiveHomeSoftRange), 0.0);
-            float extraElasticity = _Elasticity * _PrimitiveHomeElasticityGain * _PrimitiveHomeQuadraticGain * stretch * stretch / (homeLimit * homeLimit);
-            float homeImpulse = extraElasticity * deltaTime;
             velocity = (velocity + (FerrofluidTangentToChart(homePull, jx, jy) * homeImpulse)) / (1.0 + (homeImpulse * deltaTime));
             velocity *= exp(-_Damping * _PrimitiveHomeDampingGain * deltaTime);
             float3 physical = (jx * velocity.x) + (jy * velocity.y);
             // A large chart Euler step can overshoot a nearby home. Retract the physical step to the surface.
             float2 position = (FerrofluidPrimitiveSurfaceUv(live + (physical * deltaTime), _PrimitiveYawCosSin) * 2.0) - 1.0;
-            float3 nextSurface = FerrofluidPrimitiveBasePosition((position * 0.5) + 0.5, _SurfaceShapeMode, _SurfaceRoundness, _PrimitiveYawCosSin);
-            // The magnet target never expands the configured home limit.
-            float bound = homeLimit;
-            bool capped = length(nextSurface - home) > bound;
-            if (capped)
-            {
-                float low = 0.0;
-                float high = 1.0;
-                [unroll]
-                for (int iteration = 0; iteration < 6; iteration++)
-                {
-                    float middle = (low + high) * 0.5;
-                    float2 candidate = restPosition + (FerrofluidPairDelta(restPosition, position) * middle);
-                    float2 foldVelocity = velocity;
-                    candidate = FerrofluidChartFold(candidate, foldVelocity);
-                    float3 candidateSurface = FerrofluidPrimitiveBasePosition((candidate * 0.5) + 0.5, _SurfaceShapeMode, _SurfaceRoundness, _PrimitiveYawCosSin);
-                    if (length(candidateSurface - home) <= bound)
-                    {
-                        low = middle;
-                    }
-                    else
-                    {
-                        high = middle;
-                    }
-                }
-
-                float2 foldVelocity = velocity;
-                position = FerrofluidChartFold(restPosition + (FerrofluidPairDelta(restPosition, position) * low), foldVelocity);
-            }
+            bool capped;
+            position = FerrofluidPrimitiveRetractToHome(restPosition, position, velocity, home, bound, capped);
 
             float3 newSurface;
             float3 newNormal;
@@ -547,7 +593,7 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
             FerrofluidPrimitiveFrame(position, newSurface, newNormal, newJx, newJy);
             // A site sliding across the rotating surface leaves the body's velocity field: the
             // Coriolis term removes the body-surface speed gained by that relative motion.
-            physical -= 0.28 * cross(_PrimitiveAngularVelocity, newSurface - live);
+            physical -= cross(_PrimitiveAngularVelocity, newSurface - live);
             if (capped)
             {
                 float3 outward = newSurface - home;

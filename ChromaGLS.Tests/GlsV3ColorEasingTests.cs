@@ -52,9 +52,9 @@ internal sealed class GlsV3ColorEasingTests
     [Test]
     public void SplineMetadataSurvivesV3ConversionAndCopies(
         [Values("easing", "colorEasing", "strobeColorEasing")] string key,
-        [Values("103", "104", "\"Cat\"", "\"CatS\"")] string raw)
+        [Values("99", "98", "\"Cat\"", "\"CatS\"")] string raw)
     {
-        string json = "[{\"b\":0,\"g\":1,\"e\":[{\"f\":{\"f\":2,\"p\":0,\"t\":1},\"e\":["
+        string json = "[{\"b\":0,\"g\":1,\"e\":[{\"f\":{\"f\":2,\"p\":0,\"t\":1},\"d\":1,\"t\":1,\"e\":["
             + "{\"b\":0,\"i\":1,\"c\":0,\"s\":1},"
             + "{\"b\":1,\"i\":1,\"c\":1,\"s\":1,\"customData\":{\"" + key + "\":" + raw + "}}]}]}]";
         object[] events = UnpackJson(json, 0);
@@ -433,7 +433,9 @@ internal sealed class GlsV3ColorEasingTests
     [TestCase("\"4\"")]
     [TestCase("4.5")]
     [TestCase("31")]
-    [TestCase("99")]
+    [TestCase("97")]
+    [TestCase("103")]
+    [TestCase("104")]
     [TestCase("105")]
     [TestCase("-1")]
     [TestCase("0")]

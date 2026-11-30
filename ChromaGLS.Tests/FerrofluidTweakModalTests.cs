@@ -154,7 +154,7 @@ internal sealed class FerrofluidTweakModalTests
             ("ferrofluid-cube-floor-friction", 0f, 2f, 0.01f),
             ("ferrofluid-cube-floor-static-friction", 0f, 2f, 0.01f),
             ("ferrofluid-floor-friction", 0f, 1f, 0.01f),
-            ("ferrofluid-cube-corner-friction", 0f, 0.05f, 0.0001f),
+            ("ferrofluid-cube-corner-friction", 0f, 0.05f, 0.00005f),
             ("ferrofluid-cube-impact-rotational-resistance", 1f, 16f, 0.25f),
             ("ferrofluid-cube-impact-maximum-kick-speed", 0f, 10f, 0.1f),
             ("ferrofluid-cube-face-landing-strength", 0f, 1f, 0.05f),
@@ -225,10 +225,10 @@ internal sealed class FerrofluidTweakModalTests
         Assert.That((float)configType.GetProperty("FerrofluidCubeFloorFriction")!.GetValue(live)!, Is.EqualTo(0.27f));
         Assert.That((float)configType.GetProperty("FerrofluidCubeFloorStaticFriction")!.GetValue(live)!, Is.EqualTo(0.25f));
         Assert.That((float)configType.GetProperty("FerrofluidFloorFriction")!.GetValue(live)!, Is.EqualTo(0.34f));
-        Assert.That((float)configType.GetProperty("FerrofluidCubeCornerFriction")!.GetValue(live)!, Is.EqualTo(0.0141f));
+        Assert.That((float)configType.GetProperty("FerrofluidCubeCornerFriction")!.GetValue(live)!, Is.EqualTo(0.02115f));
         Assert.That((float)configType.GetProperty("FerrofluidCubeImpactRotationalResistance")!.GetValue(live)!, Is.EqualTo(16f));
         Assert.That((float)configType.GetProperty("FerrofluidCubeImpactMaximumKickSpeed")!.GetValue(live)!, Is.EqualTo(2f));
-        Assert.That((float)configType.GetProperty("FerrofluidCubeFaceLandingStrength")!.GetValue(live)!, Is.EqualTo(0.55f));
+        Assert.That((float)configType.GetProperty("FerrofluidCubeFaceLandingStrength")!.GetValue(live)!, Is.EqualTo(0f));
         Assert.That((float)configType.GetProperty("FerrofluidCubeFaceDampingStrength")!.GetValue(live)!, Is.EqualTo(1.2f), "cancel restores defaults");
         Assert.That((float)configType.GetProperty("FerrofluidCubeFaceDampingExponent")!.GetValue(live)!, Is.EqualTo(2f));
         Assert.That((float)configType.GetProperty("FerrofluidCubeFaceDampingStartAngle")!.GetValue(live)!, Is.EqualTo(10f));
@@ -267,10 +267,10 @@ internal sealed class FerrofluidTweakModalTests
         Assert.That((float)configType.GetProperty("FerrofluidCubeFloorFriction")!.GetValue(live)!, Is.EqualTo(0.27f));
         Assert.That((float)configType.GetProperty("FerrofluidCubeFloorStaticFriction")!.GetValue(live)!, Is.EqualTo(0.25f));
         Assert.That((float)configType.GetProperty("FerrofluidFloorFriction")!.GetValue(live)!, Is.EqualTo(0.34f));
-        Assert.That((float)configType.GetProperty("FerrofluidCubeCornerFriction")!.GetValue(live)!, Is.EqualTo(0.0141f));
+        Assert.That((float)configType.GetProperty("FerrofluidCubeCornerFriction")!.GetValue(live)!, Is.EqualTo(0.02115f));
         Assert.That((float)configType.GetProperty("FerrofluidCubeImpactRotationalResistance")!.GetValue(live)!, Is.EqualTo(16f));
         Assert.That((float)configType.GetProperty("FerrofluidCubeImpactMaximumKickSpeed")!.GetValue(live)!, Is.EqualTo(2f));
-        Assert.That((float)configType.GetProperty("FerrofluidCubeFaceLandingStrength")!.GetValue(live)!, Is.EqualTo(0.55f));
+        Assert.That((float)configType.GetProperty("FerrofluidCubeFaceLandingStrength")!.GetValue(live)!, Is.EqualTo(0f));
         Assert.That((float)configType.GetProperty("FerrofluidCubeFaceDampingStrength")!.GetValue(live)!, Is.EqualTo(1.2f));
         Assert.That((float)configType.GetProperty("FerrofluidCubeFaceDampingExponent")!.GetValue(live)!, Is.EqualTo(2f));
         Assert.That((float)configType.GetProperty("FerrofluidCubeFaceDampingStartAngle")!.GetValue(live)!, Is.EqualTo(10f));
@@ -506,7 +506,7 @@ internal sealed class FerrofluidTweakModalTests
     }
 
     [Test]
-    public void CornerGripFormatterShowsFourDecimals()
+    public void CornerGripFormatterShowsFiveDecimals()
     {
         CultureInfo previous = CultureInfo.CurrentCulture;
         try
@@ -516,16 +516,17 @@ internal sealed class FerrofluidTweakModalTests
             object config = Activator.CreateInstance(configType, true)!;
             Type host = Plugin.GetType("ChromaGLS.Settings.FerrofluidSettingsUI", true)!;
             MethodInfo? formatter = host.GetMethod("FormatCornerGrip", BindingFlags.Instance | BindingFlags.NonPublic);
-            Assert.That(formatter, Is.Not.Null, "the corner grip slider needs a four-decimal formatter");
+            Assert.That(formatter, Is.Not.Null, "the corner grip slider needs a five-decimal formatter");
             object controller = Activator.CreateInstance(
                 host,
                 BindingFlags.Instance | BindingFlags.NonPublic,
                 null,
                 new[] { config, CreateTypedCallback(configType, _ => { }) },
                 null)!;
-            Assert.That(formatter!.Invoke(controller, new object[] { 0.0176f }), Is.EqualTo("0.0176"));
-            Assert.That(formatter.Invoke(controller, new object[] { 0.024f }), Is.EqualTo("0.0240"));
-            Assert.That(formatter.Invoke(controller, new object[] { 0f }), Is.EqualTo("0.0000"));
+            Assert.That(formatter!.Invoke(controller, new object[] { 0.0176f }), Is.EqualTo("0.01760"));
+            Assert.That(formatter.Invoke(controller, new object[] { 0.024f }), Is.EqualTo("0.02400"));
+            Assert.That(formatter.Invoke(controller, new object[] { 0.02115f }), Is.EqualTo("0.02115"));
+            Assert.That(formatter.Invoke(controller, new object[] { 0f }), Is.EqualTo("0.00000"));
             ((IDisposable)controller).Dispose();
         }
         finally

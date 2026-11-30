@@ -171,9 +171,20 @@ namespace ChromaGLS.Settings
                         (Mesh? core, Mesh? halo, Vector4 bounds) = hasMeshes && IsVisible(definition)
                             ? BuildBakeMeshes(definition, current)
                             : ((Mesh?)null, (Mesh?)null, Vector4.zero);
+                        Texture2D? patternTexture = null;
                         try
                         {
-                            ParabolicFloorReflectionCache.Bake(_material, core, halo, definition.Appearance, bounds, temp, _renderBloom);
+                            MenuLightSurfaceLayout? layout = hasMeshes ? current.ReflectionCore.SurfaceLayout : null;
+                            if (core != null && layout != null)
+                            {
+                                patternTexture = layout.CreateTexture();
+                                ParabolicFloorReflectionCache.BakeWithPattern(_material, core, halo, definition.Appearance, bounds, temp, _renderBloom, patternTexture);
+                            }
+                            else
+                            {
+                                ParabolicFloorReflectionCache.Bake(_material, core, halo, definition.Appearance, bounds, temp, _renderBloom);
+                            }
+
                             Graphics.CopyTexture(temp, 0, 0, _banks[index / _slicesPerArray], index % _slicesPerArray, 0);
                             bakedBanks[index / _slicesPerArray] = true;
                         }
@@ -184,6 +195,9 @@ namespace ChromaGLS.Settings
 
                             if (halo != null)
                                 Object.Destroy(halo);
+
+                            if (patternTexture != null)
+                                Object.Destroy(patternTexture);
                         }
                     }
                 }

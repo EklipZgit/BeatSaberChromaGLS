@@ -40,6 +40,7 @@ namespace ChromaGLS.FerrofluidBundle
                     ValidateAmplificationResponse(shader, shape, 0.06f, failures);
                 ValidateRuntimeBinding("RoundedCube", failures);
                 ValidateRuntimeBinding("Sphere", failures);
+                ValidateSpringResponse("RoundedCube", failures);
 
                 if (failures.Count != 0)
                     throw new Exception(string.Join(" | ", failures));
@@ -114,8 +115,10 @@ namespace ChromaGLS.FerrofluidBundle
                 material.SetFloat("_MagnetHeightStrengthCap", 0.74f);
                 material.SetFloat("_SphereBulgeScale", 0.6f);
                 material.SetFloat("_MagnetHeightAmplification", 1f);
+                material.SetFloat("_BulgeAmplification", 1f);
                 material.SetVector("_MagneticFieldPosition", new Vector4(0f, 0.5f + gap, 0f, 0f));
                 material.SetFloat("_SecondaryMagneticFieldStrength", 0f);
+                material.SetFloat("_BulgeSecondaryFieldStrength", 0f);
                 material.SetMatrix("_FerrofluidObjectToWorld", Matrix4x4.identity);
                 material.SetMatrix("_FerrofluidWorldToObject", Matrix4x4.identity);
                 material.SetVector("_SourceLocalScale", Vector4.one);
@@ -132,9 +135,11 @@ namespace ChromaGLS.FerrofluidBundle
                 // angle so the feather check stays valid at the real .07 magnet gap on both hulls.
                 uv[259] = Encode(SurfaceAtDistance(surfaceAt, shapeEnum, 0.46f));
                 material.SetFloat("_MagneticFieldStrength", 0f);
+                material.SetFloat("_BulgeFieldStrength", 0f);
                 Color[] rest = FerrofluidSurfaceProbe.Sample(material, uv, 0);
                 Color[] baseNormals = FerrofluidSurfaceProbe.Sample(material, uv, 1);
                 material.SetFloat("_MagneticFieldStrength", 0.74f);
+                material.SetFloat("_BulgeFieldStrength", 0.74f);
                 Color[] positions = FerrofluidSurfaceProbe.Sample(material, uv, 0);
                 Color[] normals = FerrofluidSurfaceProbe.Sample(material, uv, 1);
                 float centre = Height(positions[0], rest[0], baseNormals[0]);
@@ -213,6 +218,7 @@ namespace ChromaGLS.FerrofluidBundle
                         Vector3 cornerMagnet = anchor + (normal * gap);
                         material.SetVector("_MagneticFieldPosition", cornerMagnet);
                         material.SetFloat("_MagneticFieldStrength", 0.74f);
+                        material.SetFloat("_BulgeFieldStrength", 0.74f);
                         string tag = cornerDirection.z < 0f ? "edge-corner" : "edge";
                         Debug.Log($"[FerrofluidMagnetBulgeValidation] {tag} anchor={anchor} normal={normal} magnet={cornerMagnet} gap={gap:R}");
                         Capture(material, Path.Combine(directory, $"shape-1-{tag}.png"), new Vector3(0f, 0.9f, -1.6f));
@@ -412,24 +418,30 @@ namespace ChromaGLS.FerrofluidBundle
                 material.SetFloat("_MagnetHeightStrengthCap", 0.74f);
                 material.SetFloat("_SphereBulgeScale", 0.6f);
                 material.SetFloat("_MagneticFieldStrength", 0.74f);
+                material.SetFloat("_BulgeFieldStrength", 0.74f);
                 material.SetFloat("_SecondaryMagneticFieldStrength", 0f);
+                material.SetFloat("_BulgeSecondaryFieldStrength", 0f);
                 material.SetVector("_MagneticFieldPosition", new Vector4(0f, 0.5f + GetGap(), 0f, 0f));
                 material.SetMatrix("_FerrofluidObjectToWorld", Matrix4x4.identity);
                 material.SetMatrix("_FerrofluidWorldToObject", Matrix4x4.identity);
                 material.SetVector("_SourceLocalScale", Vector4.one);
                 var uvs = new[] { Encode(new Vector3(0f, 1f, 0f)), Encode(new Vector3(Mathf.Sin(0.08f), Mathf.Cos(0.08f), 0f)), Encode(new Vector3(-Mathf.Sin(0.08f), Mathf.Cos(0.08f), 0f)), Encode(new Vector3(Mathf.Sin(0.16f), Mathf.Cos(0.16f), 0f)), Encode(new Vector3(-Mathf.Sin(0.16f), Mathf.Cos(0.16f), 0f)) };
                 material.SetFloat("_MagneticFieldStrength", 0f);
+                material.SetFloat("_BulgeFieldStrength", 0f);
                 material.SetFloat("_MagnetHeightAmplification", 1f);
+                material.SetFloat("_BulgeAmplification", 1f);
                 Color[] rest = FerrofluidSurfaceProbe.Sample(material, uvs, 0);
                 Color[] restNormals = FerrofluidSurfaceProbe.Sample(material, uvs, 1);
                 CheckDrawn(shape, 0f, rest, restNormals, failures);
                 material.SetFloat("_MagneticFieldStrength", 0.74f);
+                material.SetFloat("_BulgeFieldStrength", 0.74f);
                 Color[] amp1 = FerrofluidSurfaceProbe.Sample(material, uvs, 0);
                 Color[] amp1Normals = FerrofluidSurfaceProbe.Sample(material, uvs, 1);
                 CheckDrawn(shape, 1f, amp1, amp1Normals, failures);
                 foreach (float amp in new[] { 1.3f, 1.6f })
                 {
                     material.SetFloat("_MagnetHeightAmplification", amp);
+                    material.SetFloat("_BulgeAmplification", amp);
                     Color[] positions = FerrofluidSurfaceProbe.Sample(material, uvs, 0);
                     Color[] normals = FerrofluidSurfaceProbe.Sample(material, uvs, 1);
                     CheckDrawn(shape, amp, positions, normals, failures);
@@ -490,8 +502,52 @@ namespace ChromaGLS.FerrofluidBundle
                 1f);
             Material surface = (Material)runtime.Get("_surfaceMaterial");
             float bound = surface.GetFloat("_BulgeHeight");
-            if (!float.IsFinite(bound) || Mathf.Abs(bound - 0.06f) > 0.000001f)
-                failures.Add($"{shapeName} surface _BulgeHeight {bound:R} is not the primitive half height 0.06.");
+            if (!float.IsFinite(bound) || Mathf.Abs(bound - 0.078f) > 0.000001f)
+                failures.Add($"{shapeName} surface _BulgeHeight {bound:R} is not the primitive half height 0.078.");
+        }
+
+        // The bulge spring must share the spike spring's gradual response: an amplified
+        // trigger pull and an appearing magnet rise over ticks, and release recedes the
+        // same way instead of snapping the shell in one frame.
+        private static void ValidateSpringResponse(string shapeName, List<string> failures)
+        {
+            using FerrofluidValidationRuntime runtime = new(shapeName, FerrofluidValidationRuntime.CreateConfig());
+            runtime.Invoke(
+                "UpdatePrimitiveFrame",
+                1f,
+                new Vector3(0f, 0.5f, 0f),
+                Vector3.zero,
+                0.6f,
+                new Vector3(0f, 0f, -1000f),
+                0f,
+                Vector3.zero,
+                Vector3.zero,
+                1.6f);
+            runtime.Invoke("RenderHeightMap", 8f);
+            Material surface = (Material)runtime.Get("_surfaceMaterial");
+            float risenAmplification = surface.GetFloat("_BulgeAmplification");
+            float risenField = surface.GetFloat("_BulgeFieldStrength");
+            if (risenAmplification <= 1f || risenAmplification >= 1.6f)
+                failures.Add($"{shapeName}: bulge amplification must rise toward 1.6 gradually, after one tick it was {risenAmplification:R}.");
+            if (risenField <= 0f || risenField >= 0.6f)
+                failures.Add($"{shapeName}: bulge field strength must rise toward 0.6 gradually, after one tick it was {risenField:R}.");
+            for (int index = 0; index < 240; index++)
+                runtime.Invoke("RenderHeightMap", 8f);
+            float settledAmplification = surface.GetFloat("_BulgeAmplification");
+            float settledField = surface.GetFloat("_BulgeFieldStrength");
+            if (Mathf.Abs(settledAmplification - 1.6f) > 0.001f)
+                failures.Add($"{shapeName}: bulge amplification must settle at the trigger target, got {settledAmplification:R}.");
+            if (Mathf.Abs(settledField - 0.6f) > 0.001f)
+                failures.Add($"{shapeName}: bulge field strength must settle at the magnet target, got {settledField:R}.");
+            runtime.Set("_bulgeAmplificationTarget", 1f);
+            runtime.Set("_bulgeFieldTarget", 0f);
+            runtime.Invoke("RenderHeightMap", 8f);
+            float recedingAmplification = surface.GetFloat("_BulgeAmplification");
+            float recedingField = surface.GetFloat("_BulgeFieldStrength");
+            if (recedingAmplification <= 1f || recedingAmplification >= settledAmplification)
+                failures.Add($"{shapeName}: bulge amplification must recede gradually on release, got {recedingAmplification:R} after {settledAmplification:R}.");
+            if (recedingField <= 0f || recedingField >= settledField)
+                failures.Add($"{shapeName}: bulge field strength must recede gradually on release, got {recedingField:R} after {settledField:R}.");
         }
     }
 }

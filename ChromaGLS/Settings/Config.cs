@@ -220,7 +220,7 @@ namespace ChromaGLS.Settings
         public virtual float FerrofluidCubeSpikeDensity { get; set; } = 1.2f;
 
         [Ignore]
-        public virtual float FerrofluidSphereSpikeDensity { get; set; } = 0.95f;
+        public virtual float FerrofluidSphereSpikeDensity { get; set; } = 0.8f;
 
         [Ignore]
         public virtual float FerrofluidCubeRoundness { get; set; } = 0.48f;
@@ -262,20 +262,20 @@ namespace ChromaGLS.Settings
         public virtual float FerrofluidSphereChartYaw { get; set; }
 
         [Ignore]
-        public virtual float FerrofluidHomeElasticityGain { get; set; } = 0.1f;
+        public virtual float FerrofluidHomeElasticityGain { get; set; } = 0.25f;
 
         [Ignore]
-        public virtual float FerrofluidHomeQuadraticPower { get; set; } = 8f;
+        public virtual float FerrofluidHomeQuadraticPower { get; set; } = 4.5f;
 
-        // Fraction of the travel bound where the quadratic ramp starts. 0.04 is 2% face width.
+        // Fraction of the travel bound where the quadratic ramp starts.
         [Ignore]
-        public virtual float FerrofluidHomeSoftRange { get; set; } = 0.04f;
+        public virtual float FerrofluidHomeSoftRange { get; set; } = 0.16f;
 
         [Ignore]
         public virtual float FerrofluidHomeTravelLimit { get; set; } = 0.5f;
 
         [Ignore]
-        public virtual float FerrofluidHomeDampingGain { get; set; } = 1f;
+        public virtual float FerrofluidHomeDampingGain { get; set; } = 1.15f;
 
         public virtual bool ParabolicFloorLightEnabled { get; set; } = true;
 

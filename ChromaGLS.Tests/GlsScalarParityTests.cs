@@ -40,12 +40,12 @@ internal sealed class GlsScalarParityTests
         lifecycle.TearDown();
     }
 
-    [TestCase("unequal-103")]
-    [TestCase("unequal-104")]
-    [TestCase("repeat-103")]
-    [TestCase("repeat-104")]
-    [TestCase("held-103")]
-    [TestCase("held-104")]
+    [TestCase("unequal-99")]
+    [TestCase("unequal-98")]
+    [TestCase("repeat-99")]
+    [TestCase("repeat-98")]
+    [TestCase("held-99")]
+    [TestCase("held-98")]
     public void FloatFxMatchesCapturedChroMapperTarget(string name)
     {
         if (AccessTools.TypeByName("FloatFxGroupEffect") == null)
@@ -102,7 +102,7 @@ internal sealed class GlsScalarParityTests
             {
                 ["time"] = index,
                 ["value"] = counterclockwise && index > 0 ? 360f - (index * step) : index * step,
-                ["easing"] = index == 0 ? 0 : 104,
+                ["easing"] = index == 0 ? 0 : 98,
                 ["usePrevious"] = false,
                 ["axis"] = 0,
                 ["light"] = 0,

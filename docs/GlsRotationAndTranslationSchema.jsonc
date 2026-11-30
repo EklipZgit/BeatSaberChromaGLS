@@ -34,7 +34,7 @@
           "o": 0,         // ROTATION ONLY: 0 = automatic, 1 = clockwise, 2 = counterclockwise
           "t": 1.0,       // TRANSLATION ONLY: normalized, -1 = -100%, 1 = 100%. Environment-scaled, values outside this range allowed. This kinda is just whatever scale Beat Games felt like for that thing on that day.
           "customData": {
-            "easing": "CatS"  // Translation or rotational position easing curve. Overrides e.  IDs  -1..30 and 100..104 or Names in abbreviation format, EG IO^2 for in out quadratic, L for linear, OCr for out-circular, etc. https://github.com/EklipZgit/BeatSaberChromaGLS/blob/main/UsingChromaGLS.md#property-reference
+            "easing": "CatS"  // Rotation or translation easing override for e. Accepts abbreviations or integer IDs -1–30, 98 (CatS), 99 (Cat), and 100–102. https://github.com/EklipZgit/BeatSaberChromaGLS/blob/main/UsingChromaGLS.md#property-reference
           }
         }
       ]

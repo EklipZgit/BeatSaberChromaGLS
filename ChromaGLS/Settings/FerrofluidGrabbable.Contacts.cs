@@ -7,10 +7,12 @@ namespace ChromaGLS.Settings
     internal sealed partial class FerrofluidGrabbable
     {
         private int _ownColliderInstanceId;
+        private int _wallColliderInstanceId;
         private int _floorColliderInstanceId;
         private volatile float _inverseInertiaScale = 1f;
         private float _cubeImpactRotationalResistance = FerrofluidGrabPhysics.DefaultCubeImpactRotationalResistance;
         private bool _contactModifySubscribed;
+        private bool _sphereContactBody;
 #if !PRE_V1_40_8
         private volatile float _contactDeltaTime;
         private volatile bool _spinImpactActive;
@@ -22,6 +24,15 @@ namespace ChromaGLS.Settings
 
         private void InitializeContactModification()
         {
+            _wallColliderInstanceId = _world != null ? _world.ConfigureEnclosure(_enclosure) : 0;
+            if (_grabShape.IsSphere)
+            {
+                SphereCollider collider = _colliderObject!.GetComponent<SphereCollider>();
+                collider.hasModifiableContacts = true;
+                _ownColliderInstanceId = collider.GetInstanceID();
+                _sphereContactBody = true;
+            }
+
             if (!_grabShape.IsSphere)
             {
                 _cubeCollider.hasModifiableContacts = true;
@@ -83,9 +94,15 @@ namespace ChromaGLS.Settings
         // Physics-thread callback: only cached IDs, mass, offset, and the volatile spin state may be read here.
         private void OnContactModify(PhysicsScene scene, NativeArray<ModifiableContactPair> contacts)
         {
+            if (_sphereContactBody)
+            {
+                OnSphereContactModify(contacts);
+                return;
+            }
+
             float scale = _inverseInertiaScale;
 #if PRE_V1_40_8
-            if (scale >= 1f)
+            if (scale >= 1f && _wallColliderInstanceId == 0)
                 return;
 #endif
 #if !PRE_V1_40_8
@@ -104,6 +121,14 @@ namespace ChromaGLS.Settings
                 bool first = pair.colliderInstanceID == _ownColliderInstanceId;
                 if (!first && pair.otherColliderInstanceID != _ownColliderInstanceId)
                     continue;
+
+                bool wall = pair.colliderInstanceID == _wallColliderInstanceId
+                    || pair.otherColliderInstanceID == _wallColliderInstanceId;
+                if (wall)
+                {
+                    for (int c = 0; c < pair.contactCount; c++)
+                        pair.SetBounciness(c, FerrofluidGrabPhysics.EvaluateWallRestitution(false));
+                }
 
 #if !PRE_V1_40_8
                 int acceptedCount = 0;
@@ -138,7 +163,9 @@ namespace ChromaGLS.Settings
                     continue;
 #endif
 
-                if (scale < 1f)
+                // Native walls use the body's real inertia; scaling their persistent
+                // contacts can add kinetic energy during rapid corner strikes.
+                if (!wall && scale < 1f)
                 {
                     ModifiableMassProperties mass = pair.massProperties;
                     if (first)
@@ -146,6 +173,31 @@ namespace ChromaGLS.Settings
                     else
                         mass.otherInverseInertiaScale *= scale;
                     pair.massProperties = mass;
+                }
+            }
+        }
+
+        // Static supports may combine above the sphere's own material. Scale only its
+        // pair in the solver; shared support materials and cube contacts stay unchanged.
+        private void OnSphereContactModify(NativeArray<ModifiableContactPair> contacts)
+        {
+            for (int i = 0; i < contacts.Length; i++)
+            {
+                ModifiableContactPair pair = contacts[i];
+                bool first = pair.colliderInstanceID == _ownColliderInstanceId;
+                if (!first && pair.otherColliderInstanceID != _ownColliderInstanceId)
+                    continue;
+                if ((first ? pair.otherBodyInstanceID : pair.bodyInstanceID) != 0)
+                    continue;
+
+                bool wall = pair.colliderInstanceID == _wallColliderInstanceId
+                    || pair.otherColliderInstanceID == _wallColliderInstanceId;
+                for (int c = 0; c < pair.contactCount; c++)
+                {
+                    float restitution = wall
+                        ? FerrofluidGrabPhysics.EvaluateWallRestitution(true)
+                        : FerrofluidGrabPhysics.EvaluateSphereContactRestitution(pair.GetBounciness(c));
+                    pair.SetBounciness(c, restitution);
                 }
             }
         }
