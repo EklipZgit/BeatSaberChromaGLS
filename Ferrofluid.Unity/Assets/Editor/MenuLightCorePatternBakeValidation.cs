@@ -145,6 +145,73 @@ namespace ChromaGLS.FerrofluidBundle
                 Check(maximumHaloError < .002f, "The saved reflection halo must stay spatially uniform and unpatterned.");
                 Debug.Log("[MenuLightCorePatternBakeValidation] PASS: core pattern agrees with the visible-light reference; HDR and alpha survive; halo stays unpatterned.");
 
+                // The production ribbon path bakes an unfolded surface net through
+                // BakeWithPattern: build a capped ribbon, draw its reflection top with the
+                // generated per-light atlas, and compare it to the baked slice.
+                object[] ribbon = BuildRibbon(plugin, .18375f, .2f);
+                object netLayout = ribbon[0];
+                Mesh netMesh = (Mesh)pattern.GetMethod("CreateMesh", Members).Invoke(null, new[] { ribbon[1], (object)"Pattern net core" });
+                Texture netAtlas = (Texture)netLayout.GetType().GetMethod("CreateTexture", Members).Invoke(netLayout, null);
+                try
+                {
+                    Bounds netBounds = netMesh.bounds;
+                    Vector4 netBoundsVector = new(netBounds.min.x, netBounds.min.z, 1f / netBounds.size.x, 1f / netBounds.size.z);
+                    physical.mainTexture = netAtlas;
+                    lightRoot.GetComponent<MeshFilter>().sharedMesh = netMesh;
+                    camera.aspect = netBounds.size.x / netBounds.size.z;
+                    camera.orthographicSize = netBounds.size.z / 2f;
+                    Vector3 netCenter = new(netBounds.center.x, 2f, netBounds.center.z);
+                    float worldPerPixelX = netBounds.size.x / 128f;
+                    float worldPerPixelZ = netBounds.size.z / 128f;
+                    Color[] netPhysical = new Color[128 * 128];
+                    foreach (Vector2 offset in offsets)
+                    {
+                        camera.transform.position = netCenter + new Vector3(-offset.x * worldPerPixelX, 0f, -offset.y * worldPerPixelZ);
+                        camera.Render();
+                        Color[] sample = FerrofluidValidationRuntime.Read(frame);
+                        for (int index = 0; index < sample.Length; index++)
+                            netPhysical[index] += sample[index] / offsets.Length;
+                    }
+
+                    Action<RenderTexture, RenderTexture> netCopy = (source, target) => Graphics.Blit(source, target);
+                    plugin.GetType("ChromaGLS.Settings.ParabolicFloorReflectionCache", true)
+                        .GetMethod("BakeWithPattern", Members).Invoke(null, new object[]
+                        {
+                            bake, netMesh, null, appearance, netBoundsVector, destination, netCopy, netAtlas,
+                        });
+                    Color[] netBaked = FerrofluidValidationRuntime.Read(destination);
+                    SaveAlpha("net-physical-alpha.png", netPhysical, alphaScale);
+                    SaveAlpha("net-baked-alpha.png", netBaked, alphaScale);
+                    float netError = 0f;
+                    float netMin = 1f;
+                    float netMax = 0f;
+                    for (int y = 4; y < 124; y++)
+                    {
+                        for (int x = 4; x < 124; x++)
+                        {
+                            int index = (y * 128) + x;
+                            Color a = netPhysical[index];
+                            Color b = netBaked[index];
+                            for (int channel = 0; channel < 3; channel++)
+                                netError = Mathf.Max(netError, Mathf.Abs(a[channel] - b[channel]) / rgbScale);
+
+                            netError = Mathf.Max(netError, Mathf.Abs(a.a - b.a) / alphaScale);
+                            netMin = Mathf.Min(netMin, b.a / alphaScale);
+                            netMax = Mathf.Max(netMax, b.a / alphaScale);
+                        }
+                    }
+
+                    Debug.Log($"[MenuLightCorePatternBakeValidation] netAtlas={netAtlas.width}x{netAtlas.height} maximumNormalizedDifference={netError:R} bakedMaskMinimum={netMin:R} maximum={netMax:R}");
+                    Check(netMin < .97f && netMax - netMin > .03f, "The baked surface net must contain the circle pattern.");
+                    Check(netError < .025f, "The generated surface atlas must bake the same pattern the visible core renders.");
+                    Debug.Log("[MenuLightCorePatternBakeValidation] PASS: the unfolded net atlas binds through BakeWithPattern identically to the visible core.");
+                }
+                finally
+                {
+                    Object.DestroyImmediate(netMesh);
+                    Object.DestroyImmediate(netAtlas);
+                }
+
                 void Bake()
                 {
                     Action<RenderTexture, RenderTexture> copy = (source, target) => Graphics.Blit(source, target);
@@ -261,6 +328,21 @@ namespace ChromaGLS.FerrofluidBundle
             }
         }
 
+        private static object[] BuildRibbon(Assembly plugin, float width, float depth)
+        {
+            Type geometry = plugin.GetType("ChromaGLS.Settings.MenuLightGeometry", true);
+            Vector3[] positive = { new(-.6f, 0f, -width * .5f), new(.6f, 0f, -width * .5f) };
+            Vector3[] negative = { new(-.6f, 0f, width * .5f), new(.6f, 0f, width * .5f) };
+            object core = geometry.GetMethod("CreateRibbon", Members).Invoke(
+                null, new object[] { positive, negative, depth, null, true });
+            object reflection = geometry.GetMethod("TopSurface", Members).Invoke(null, new[] { core });
+            return new[]
+            {
+                reflection.GetType().GetField("SurfaceLayout", Members).GetValue(reflection),
+                reflection,
+            };
+        }
+
         private static object Data(Type dataType, float minimumX, float maximumX)
             => Activator.CreateInstance(
                 dataType,
@@ -272,6 +354,13 @@ namespace ChromaGLS.FerrofluidBundle
                     new[] { 0, 2, 1, 0, 3, 2 },
                     new[] { Color.white, Color.white, Color.white, Color.white },
                     new Vector2[4],
+                    new[]
+                    {
+                        new Vector2(minimumX, 0f),
+                        new Vector2(maximumX, 0f),
+                        new Vector2(maximumX, 1f),
+                        new Vector2(minimumX, 1f),
+                    },
                 },
                 null);
 

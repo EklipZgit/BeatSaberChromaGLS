@@ -16,6 +16,7 @@ namespace ChromaGLS.Settings
     internal sealed class MenuLightDefinition
     {
         internal const float FloorHeight = 0.02f;
+        internal const float MinimumFloorHeight = 0.0005f;
 
         [JsonProperty]
         public string Id { get; set; } = string.Empty;
@@ -73,7 +74,7 @@ namespace ChromaGLS.Settings
         public float RotationZ { get; set; }
 
         internal float GetHeight()
-            => Type == MenuLightType.Floor ? Mathf.Clamp(Height, 0.001f, 2f) : Mathf.Clamp(Height, 0f, 7f);
+            => Type == MenuLightType.Floor ? Mathf.Clamp(Height, MinimumFloorHeight, 2f) : Mathf.Clamp(Height, 0f, 7f);
 
         internal void ConstrainPose()
         {

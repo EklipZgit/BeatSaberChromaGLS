@@ -9,6 +9,7 @@ namespace ChromaGLS.FerrofluidBundle
     internal static class MenuLightCorePatternValidation
     {
         private const BindingFlags Members = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
+        private const int PatternResolution = 1024;
 
         public static void Run() => FerrofluidValidationRunner.Run(typeof(MenuLightCorePatternValidation));
 
@@ -22,13 +23,17 @@ namespace ChromaGLS.FerrofluidBundle
             Material core = null;
             Material otherCore = null;
             Material halo = null;
-            RenderTexture target = new(512, 512, 0, RenderTextureFormat.ARGBFloat, RenderTextureReadWrite.Linear);
-            Texture2D readback = new(512, 512, TextureFormat.RGBAFloat, false, true);
+            RenderTexture target = new(PatternResolution, PatternResolution, 0, RenderTextureFormat.ARGBFloat, RenderTextureReadWrite.Linear);
+            Texture2D readback = new(PatternResolution, PatternResolution, TextureFormat.RGBAFloat, false, true);
             RenderTexture previous = RenderTexture.active;
             try
             {
                 Check(shader != null && shader.isSupported && target.Create(), "The pattern validation GPU target and reference shader must be available.");
+                CheckPhysicalScale(plugin);
                 core = (Material)renderer.GetMethod("CreateCoreMaterial", Members).Invoke(null, new[] { (object)shader, appearance });
+                Check(
+                    core.mainTexture.width == PatternResolution && core.mainTexture.height == PatternResolution,
+                    "The shared core pattern must load at 1024 by 1024 pixels.");
                 Graphics.Blit(core.mainTexture, target);
                 Color[] pixels = Pixels(target, readback);
                 float minimum = 1f;
@@ -41,8 +46,8 @@ namespace ChromaGLS.FerrofluidBundle
 
                 Debug.Log($"[MenuLightCorePatternValidation] core texture alpha minimum={minimum:R} maximum={maximum:R}");
                 Check(maximum - minimum > .03f, "The light core must have a nonuniform circle pattern.");
-                Check(minimum < .55f, "The circle pattern must reach the newly doubled darkness.");
-                Check(minimum >= .30f && maximum <= 1.001f, "The circle pattern must modulate emission without cutting holes in the light.");
+                Check(minimum < .20f, "The circle pattern must reach the additional fifty percent darkness.");
+                Check(minimum >= .05f && maximum <= 1.001f, "The circle pattern must modulate emission without cutting holes in the light.");
                 foreach (Color pixel in pixels)
                 {
                     Check(
@@ -77,6 +82,36 @@ namespace ChromaGLS.FerrofluidBundle
                 Object.DestroyImmediate(readback);
                 target.Release();
                 Object.DestroyImmediate(target);
+            }
+        }
+
+        private static void CheckPhysicalScale(Assembly plugin)
+        {
+            Type dataType = plugin.GetType("ChromaGLS.Settings.ParabolicFloorLightMeshData", true);
+            object data = Activator.CreateInstance(
+                dataType, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null,
+                new object[]
+                {
+                    new[] { Vector3.zero, new Vector3(2f, 0f, 0f), new Vector3(0f, 0f, 2f) },
+                    new[] { 0, 1, 2 },
+                    new[] { Color.white, Color.white, Color.white },
+                    new Vector2[3],
+                }, null);
+            Mesh mesh = (Mesh)plugin.GetType("ChromaGLS.Settings.MenuLightCorePattern", true)
+                .GetMethod("CreateMesh", Members).Invoke(null, new[] { data, "Pattern physical scale validation" });
+            try
+            {
+                Vector2[] uv = mesh.uv;
+                Check(
+                    Vector2.Distance(uv[0], Vector2.zero) < .000001f
+                        && Vector2.Distance(uv[1], Vector2.right) < .000001f
+                        && Vector2.Distance(uv[2], Vector2.up) < .000001f,
+                    "One pattern repeat must span two meters, doubling both circle diameters and line widths.");
+                Debug.Log("[MenuLightCorePatternValidation] PASS: one repeat spans two meters on the production core mesh.");
+            }
+            finally
+            {
+                Object.DestroyImmediate(mesh);
             }
         }
 

@@ -46,7 +46,20 @@ namespace ChromaGLS.FerrofluidBundle
                 RenderTexture output = new(2, 2, 0, RenderTextureFormat.ARGBFloat) { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
                 resources.Add(springState);
                 resources.Add(output);
+                // The primitive spring pass also integrates the inertial offset from the particle
+                // state; zero velocity keeps this fixture measuring the magnetic spring alone.
+                Texture2D particleState = new(2, 2, TextureFormat.RGBAFloat, false) { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
+                particleState.SetPixels(new[]
+                {
+                    new Color(0f, 0.5f, 0f, 0f),
+                    new Color(0f, -0.5f, 0f, 0f),
+                    new Color(0.5f, 0f, 0f, 0f),
+                    new Color(0f, 0f, 0f, 0f),
+                });
+                particleState.Apply();
+                resources.Add(particleState);
                 material.SetTexture("_SiteSurfaceTex", sites);
+                material.SetTexture("_StateTex", particleState);
                 material.SetTexture("_SpringStateTex", springState);
                 material.SetFloat("_SpikeSpringStrength", 100f);
                 material.SetFloat("_SpikeSpringDamping", 0f);
@@ -63,6 +76,9 @@ namespace ChromaGLS.FerrofluidBundle
                 material.SetFloat("_HeightFalloffExponent", 2f);
                 material.SetFloat("_MagnetHeightStrengthCap", 0.8f);
                 material.SetFloat("_MagnetHeightDeadZoneRadius", 0f);
+                material.SetVector("_PrimitiveYawCosSin", new Vector2(1f, 0f));
+                material.SetFloat("_FluidHeightScale", 1f);
+                material.SetFloat("_HeightFactor", 1f);
                 material.SetFloat("_HeightGain", 1f);
                 material.SetFloat("_BackHeightLoss", 0.5f);
                 material.SetFloat("_SpikeMoundCurvature", 1f);
@@ -102,9 +118,12 @@ namespace ChromaGLS.FerrofluidBundle
                 float[] Heights(float amplification, float strength, Vector4 magnet, float secondaryStrength = 0f, float gain = 1f)
                 {
                     material.SetFloat("_MagnetHeightAmplification", amplification);
+                    material.SetFloat("_BulgeAmplification", amplification);
                     material.SetFloat("_MagneticFieldStrength", strength);
+                    material.SetFloat("_BulgeFieldStrength", strength);
                     material.SetVector("_MagneticFieldPosition", magnet);
                     material.SetFloat("_SecondaryMagneticFieldStrength", secondaryStrength);
+                    material.SetFloat("_BulgeSecondaryFieldStrength", secondaryStrength);
                     material.SetVector("_SecondaryMagneticFieldPosition", magnet);
                     material.SetFloat("_HeightGain", gain);
                     Color[] pixels = RenderPass(SpringPass);

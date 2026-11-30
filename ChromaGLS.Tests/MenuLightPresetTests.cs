@@ -161,7 +161,7 @@ public class MenuLightPresetTests
         Assert.That((float)Get(light, "RotationZ"), Is.EqualTo(0f).Within(1e-5f));
         object appearance = Get(light, "Appearance");
         string[] fields = { "Brightness", "Red", "Green", "Blue", "LightWidthScale", "BloomWidthScale", "BloomBrightness", "HdrGlowThreshold", "HdrGlowWidthScale", "HdrGlowBrightness" };
-        float[] expected = { 0.4f, 2.4f, 0f, 0f, 1.05f, 0.96f, 1.25f, 1.3f, 0.04f, 4f };
+        float[] expected = { 0.4f, 2f, 0f, 0f, 1.05f, 0.96f, 1.25f, 1.3f, 0.04f, 4f };
         for (int index = 0; index < fields.Length; index++)
             Assert.That(Field(appearance, fields[index]), Is.EqualTo(expected[index]).Within(1e-5f), fields[index]);
     }

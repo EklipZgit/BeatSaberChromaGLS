@@ -338,18 +338,55 @@ internal sealed class FerrofluidFloorFrictionTests
         return (bool)gate.Invoke(null, [active, gap, point, omega])!;
     }
 
+    [TestCase(0.02f, 1f)]
+    [TestCase(0.02f, -1f)]
+    [TestCase(1f / 90f, 1f)]
+    [TestCase(1f / 90f, -1f)]
+    public void SphereFloorSpinLastsAtLeastHalfCubeTip(float dt, float sign)
+    {
+        MethodInfo sphere = GetPhysicsMethod("EvaluateSphereFloorSpinAngularAcceleration");
+        MethodInfo cube = GetPhysicsMethod("EvaluateCubeFloorSpinAngularAcceleration");
+        float sphereTime = TimeToOneRps(sphere, false);
+        float cubeTime = TimeToOneRps(cube, true);
+        Assert.That(
+            sphereTime,
+            Is.GreaterThanOrEqualTo(cubeTime * 0.5f),
+            $"Sphere spin lasted {sphereTime:F2}s versus cube tip {cubeTime:F2}s.");
+
+        float TimeToOneRps(MethodInfo acceleration, bool cubeTip)
+        {
+            float omega = sign * 20f * 2f * Mathf.PI;
+            float elapsed = 0f;
+            while (Mathf.Abs(omega) > 2f * Mathf.PI && elapsed < 120f)
+            {
+                object[] parameters = cubeTip
+                    ? [omega, dt, true]
+                    : [omega, dt];
+                float change = (float)acceleration.Invoke(null, parameters)!;
+                omega += change * dt;
+                elapsed += dt;
+            }
+
+            Assert.That(Mathf.Abs(omega), Is.LessThanOrEqualTo(2f * Mathf.PI), "Spin must reach the comparison threshold.");
+            return elapsed;
+        }
+    }
+
     [Test]
-    public void SphereFloorSpinKeepsOldRateAtAndAboveOneRps()
+    public void SphereFloorSpinKeepsFinishRateAndReducesHighSpeedRate()
     {
         MethodInfo accel = GetPhysicsMethod("EvaluateSphereFloorSpinAngularAcceleration");
         Assert.That(accel, Is.Not.Null, "Sphere twist needs a dedicated angular-acceleration helper.");
         foreach (float rps in new[] { 1f, 2f, 20f })
         {
+            float damping = rps == 1f
+                ? 0.1875f
+                : 0.075f;
             float omega = rps * 2f * Mathf.PI;
             Assert.That(
                 (float)accel!.Invoke(null, [omega, 0.02f])!,
-                Is.EqualTo(-0.1875f * omega).Within(0.0001f),
-                $"{rps} RPS keeps the measured 0.1875 twist rate");
+                Is.EqualTo(-damping * omega).Within(0.0001f),
+                $"{rps} RPS uses the sphere's floor-spin rate");
         }
     }
 
@@ -362,7 +399,7 @@ internal sealed class FerrofluidFloorFrictionTests
         Assert.That(
             (float)accel!.Invoke(null, [omega, 0.02f])!,
             Is.EqualTo(expected).Within(0.0001f),
-            "sub-RPS twist gains a constant finish brake without changing the high-speed rate");
+            "Sub-RPS spin retains its existing damping and constant finish brake.");
         float justBelow = (float)accel.Invoke(null, [2f * Mathf.PI * 0.999f, 0.02f])!;
         float atThreshold = (float)accel.Invoke(null, [2f * Mathf.PI, 0.02f])!;
         Assert.That(justBelow, Is.EqualTo(atThreshold).Within(0.01f), "the brake is continuous across the threshold");
@@ -429,17 +466,17 @@ internal sealed class FerrofluidFloorFrictionTests
     [Test]
     public void ContactConstantsMatchRequestedPhysics()
     {
-        Assert.That(GetPhysicsFloat("GravityMagnitude"), Is.EqualTo(11.27f).Within(0.0001f), "gravity must be 15 percent stronger");
-        Assert.That(GetPhysicsFloat("EnclosureRestitution"), Is.EqualTo(0.468f).Within(0.0001f), "walls must bounce like the floor");
+        Assert.That(GetPhysicsFloat("GravityMagnitude"), Is.EqualTo(12.397f).Within(0.0001f), "gravity includes the additional ten-percent increase");
+        Assert.That(GetPhysicsFloat("EnclosureRestitution"), Is.EqualTo(0.468f).Within(0.0001f), "cube base restitution stays unchanged; wall rebound has its own gain");
         Assert.That(GetPhysicsFloat("FloorRestitution"), Is.EqualTo(0.468f).Within(0.0001f), "restitution increased 30 percent from 0.36");
-        Assert.That(GetPhysicsFloat("DefaultCubeFaceLandingStrength"), Is.EqualTo(0.55f).Within(0.0001f));
+        Assert.That(GetPhysicsFloat("DefaultCubeFaceLandingStrength"), Is.EqualTo(0f).Within(0.0001f));
         Assert.That(GetPhysicsFloat("FloorFriction"), Is.EqualTo(0.15f).Within(0.0001f), "0.15 stays the normalization reference, not the live default");
-        Assert.That(GetPhysicsFloat("DefaultFloorFriction"), Is.EqualTo(0.6f).Within(0.0001f));
-        Assert.That(GetPhysicsFloat("DefaultCubeFloorFriction"), Is.EqualTo(0.2f).Within(0.0001f));
+        Assert.That(GetPhysicsFloat("DefaultFloorFriction"), Is.EqualTo(0.34f).Within(0.0001f));
+        Assert.That(GetPhysicsFloat("DefaultCubeFloorFriction"), Is.EqualTo(0.27f).Within(0.0001f));
         Assert.That(GetPhysicsFloat("DefaultCubeFloorStaticFriction"), Is.EqualTo(0.25f).Within(0.0001f));
         Assert.That(GetPhysicsFloat("MaximumCubeFloorFriction"), Is.EqualTo(2f).Within(0.0001f), "the face grip slider supports values up to 2");
-        Assert.That(GetPhysicsFloat("DefaultCubeImpactRotationalResistance"), Is.EqualTo(8f).Within(0.0001f));
-        Assert.That(GetPhysicsFloat("DefaultCubeImpactMaximumKickSpeed"), Is.EqualTo(6f).Within(0.0001f));
+        Assert.That(GetPhysicsFloat("DefaultCubeImpactRotationalResistance"), Is.EqualTo(16f).Within(0.0001f));
+        Assert.That(GetPhysicsFloat("DefaultCubeImpactMaximumKickSpeed"), Is.EqualTo(2f).Within(0.0001f));
     }
 
     private static float MaterialFriction(float desired)

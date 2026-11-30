@@ -287,6 +287,7 @@ namespace ChromaGLS.StereoTest
             _magnetStrength = 0.65f;
             _surfaceMaterial.SetVector("_MagneticFieldPosition", _magnetWorldPosition);
             _surfaceMaterial.SetFloat("_MagneticFieldStrength", _magnetStrength);
+            _surfaceMaterial.SetFloat("_BulgeFieldStrength", _magnetStrength);
             _surfaceMaterial.SetVector("_MagnetOpeningPosition", _magnetWorldPosition);
             _surfaceMaterial.SetVector("_MagnetOpeningNormal", Vector3.forward);
             _surfaceMaterial.SetVector("_MagnetOpeningDirection", Vector3.zero);

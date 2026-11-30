@@ -25,16 +25,16 @@ internal sealed class GlsColorSplineParityTests
     [TearDown]
     public void TearDown() => lifecycle.TearDown();
 
-    [TestCase("GrayRampMapJson-103")]
-    [TestCase("GrayRampMapJson-104")]
-    [TestCase("BrightnessMapJson-103")]
-    [TestCase("BrightnessMapJson-104")]
-    [TestCase("StrobeMapJson-103")]
-    [TestCase("StrobeMapJson-104")]
+    [TestCase("GrayRampMapJson-99")]
+    [TestCase("GrayRampMapJson-98")]
+    [TestCase("BrightnessMapJson-99")]
+    [TestCase("BrightnessMapJson-98")]
+    [TestCase("StrobeMapJson-99")]
+    [TestCase("StrobeMapJson-98")]
     [TestCase("true-hsv-wrap-hdr")]
-    [TestCase("true-hsv-wrap-hdr-104")]
-    [TestCase("held-103")]
-    [TestCase("held-104")]
+    [TestCase("true-hsv-wrap-hdr-98")]
+    [TestCase("held-99")]
+    [TestCase("held-98")]
     public void ColorCallbackMatchesCapturedChroMapperOutput(string name)
     {
         JObject reference = JObject.Parse(File.ReadAllText(Path.Combine(
@@ -170,9 +170,9 @@ internal sealed class GlsColorSplineParityTests
                     : track == "alpha"
                         ? new JArray(1, 1, 1, value)
                         : strobed ? new JArray(0.5f, 0, 0, 1) : new JArray(1, 1, 1, 1),
-                ["easing"] = index > 0 && (track == "brightness" || track == "strobeAlpha") ? 104 : 0,
-                ["colorEasing"] = index > 0 && (track == "normal" || track == "alpha") ? 104 : 0,
-                ["strobeColorEasing"] = index > 0 && track == "strobe" ? 104 : 0,
+                ["easing"] = index > 0 && (track == "brightness" || track == "strobeAlpha") ? 98 : 0,
+                ["colorEasing"] = index > 0 && (track == "normal" || track == "alpha") ? 98 : 0,
+                ["strobeColorEasing"] = index > 0 && track == "strobe" ? 98 : 0,
             };
             if (strobed)
             {

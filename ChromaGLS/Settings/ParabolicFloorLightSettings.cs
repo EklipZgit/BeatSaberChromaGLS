@@ -12,7 +12,7 @@ namespace ChromaGLS.Settings
 
         internal static readonly ParabolicFloorLightSettings FloorDefault = new(0.43f, 0f, 1f, 2.5f, 3.2f, 0f, 0f, 0f, 1f, 0.6f, 1.42f, 1.8f, 0.20f, 2f);
 
-        internal static readonly ParabolicFloorLightSettings RaisedParabolaDefault = new(0.4f, 2.4f, 0f, 0f, 3.2f, 0f, 0f, 0f, 1.05f, 0.96f, 1.25f, 1.3f, 0.04f, 4f);
+        internal static readonly ParabolicFloorLightSettings RaisedParabolaDefault = new(0.4f, 2f, 0f, 0f, 3.2f, 0f, 0f, 0f, 1.05f, 0.96f, 1.25f, 1.3f, 0.04f, 4f);
 
         [JsonProperty]
         internal readonly float Brightness;
@@ -218,6 +218,19 @@ namespace ChromaGLS.Settings
 
         internal static float EvaluateHeightSlider(float height)
             => Mathf.Pow(Mathf.Clamp(height, 0f, 7f) / 7f, 1f / 3f);
+
+        internal static float EvaluateFloorHeight(float slider)
+        {
+            float clamped = Mathf.Clamp01(slider);
+            return MenuLightDefinition.MinimumFloorHeight
+                + ((0.1f - MenuLightDefinition.MinimumFloorHeight) * clamped * clamped);
+        }
+
+        internal static float EvaluateFloorHeightSlider(float height)
+            => Mathf.Sqrt(
+                (Mathf.Clamp(height, MenuLightDefinition.MinimumFloorHeight, 0.1f)
+                    - MenuLightDefinition.MinimumFloorHeight)
+                / (0.1f - MenuLightDefinition.MinimumFloorHeight));
 
         internal static float EvaluateWidthScale(float slider)
         {

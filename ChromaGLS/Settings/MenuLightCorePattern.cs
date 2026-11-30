@@ -7,7 +7,12 @@ namespace ChromaGLS.Settings
     internal static class MenuLightCorePattern
     {
         private const string TextureResourceName = "ChromaGLS.Settings.menu-light-circles.png";
-        private const float TileSizeMeters = 1f;
+        private const float TileSizeMeters = 2f;
+
+        // A solid-white patch in the embedded pattern texture, in the same meter units as
+        // the planar floor UVs; pinning side faces to this constant keeps them unpatterned.
+        internal static readonly Vector2 UnpatternedUV = new(1.6103515625f, .9990234375f);
+
         private static Texture2D? _texture;
 
         internal static Texture2D GetTexture()
@@ -43,8 +48,10 @@ namespace ChromaGLS.Settings
         }
 
         // The pattern is fixed to the light: light-local positions drive the UVs, so the
-        // indexed source mesh is expanded to one sequential vertex per index and each
-        // triangle carries a UV on the projection plane of its dominant face axis.
+        // indexed source mesh is expanded to one sequential vertex per index. Ribbon
+        // geometry supplies a metric surface net (with explicit cuts at unjoined edges)
+        // whose UVs are normalized against its generated atlas; legacy and solid meshes
+        // fall back to each triangle's dominant-face projection.
         internal static Mesh CreateMesh(ParabolicFloorLightMeshData data, string name)
         {
             Mesh mesh = new() { name = name };
@@ -73,13 +80,29 @@ namespace ChromaGLS.Settings
                 colors[index] = data.Colors[aIndex];
                 colors[index + 1] = data.Colors[bIndex];
                 colors[index + 2] = data.Colors[cIndex];
-                Vector3 normal = Vector3.Cross(b - a, c - a);
-                float nx = Mathf.Abs(normal.x);
-                float ny = Mathf.Abs(normal.y);
-                float nz = Mathf.Abs(normal.z);
-                uv[index] = FaceUV(a, nx, ny, nz);
-                uv[index + 1] = FaceUV(b, nx, ny, nz);
-                uv[index + 2] = FaceUV(c, nx, ny, nz);
+                if (data.SurfaceLayout != null && data.SurfaceUV != null)
+                {
+                    uv[index] = data.SurfaceLayout.NormalizeUV(data.SurfaceUV[index]);
+                    uv[index + 1] = data.SurfaceLayout.NormalizeUV(data.SurfaceUV[index + 1]);
+                    uv[index + 2] = data.SurfaceLayout.NormalizeUV(data.SurfaceUV[index + 2]);
+                }
+                else if (data.PatternUV != null)
+                {
+                    uv[index] = data.PatternUV[aIndex] / TileSizeMeters;
+                    uv[index + 1] = data.PatternUV[bIndex] / TileSizeMeters;
+                    uv[index + 2] = data.PatternUV[cIndex] / TileSizeMeters;
+                }
+                else
+                {
+                    Vector3 normal = Vector3.Cross(b - a, c - a);
+                    float nx = Mathf.Abs(normal.x);
+                    float ny = Mathf.Abs(normal.y);
+                    float nz = Mathf.Abs(normal.z);
+                    uv[index] = FaceUV(a, nx, ny, nz);
+                    uv[index + 1] = FaceUV(b, nx, ny, nz);
+                    uv[index + 2] = FaceUV(c, nx, ny, nz);
+                }
+
                 triangles[index] = index;
                 triangles[index + 1] = index + 1;
                 triangles[index + 2] = index + 2;

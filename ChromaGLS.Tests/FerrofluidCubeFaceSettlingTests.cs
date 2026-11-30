@@ -125,18 +125,13 @@ internal sealed class FerrofluidCubeFaceSettlingTests
     }
 
     [Test]
-    public void LandingImpulseUsesCompiledDefaultStrength()
+    public void LandingAssistIsDisabledByDefault()
     {
-        FieldInfo constant = Assembly.Load("ChromaGLS").GetType("ChromaGLS.Settings.FerrofluidGrabPhysics", true)!
-            .GetField("DefaultCubeFaceLandingStrength", BindingFlags.Static | BindingFlags.NonPublic)!;
-        float defaultStrength = (float)constant.GetRawConstantValue()!;
-        Vector3 result = Land(Quaternion.Euler(0f, 0f, 3f), new Vector3(0f, 0f, -4f), 0.02f, defaultStrength);
-        Quaternion next = Quaternion.AngleAxis(result.magnitude * 0.02f * Mathf.Rad2Deg, result.normalized) * Quaternion.Euler(0f, 0f, 3f);
-        float expectedOvershoot = ((4f * 0.02f * Mathf.Rad2Deg) - 3f) * 0.45f;
-        Assert.That(
-            Quaternion.Angle(next, Quaternion.identity),
-            Is.EqualTo(expectedOvershoot).Within(0.02f),
-            "the compiled default strength must leave only 45% residual overshoot");
+        Type configType = Assembly.Load("ChromaGLS").GetType("ChromaGLS.Settings.Config", true)!;
+        object config = Activator.CreateInstance(configType, true)!;
+        float strength = (float)configType.GetProperty("FerrofluidCubeFaceLandingStrength")!.GetValue(config)!;
+        Vector3 omega = new(0f, 0f, -4f);
+        Assert.That(Land(Quaternion.Euler(0f, 0f, 3f), omega, 0.02f, strength), Is.EqualTo(omega));
     }
 
     [Test]

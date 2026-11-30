@@ -31,7 +31,8 @@ namespace ChromaGLS.Settings
             "_FadeAlpha", "_EmissionStrength", "_FerrofluidThinFilmStrength", "_ThinFilmAngleRate",
             "_Exposure", "_ThinFilmScale", "_ThinFilmOffset", "_SurfaceRoundness",
             "_SurfaceShapeMode", "_SpikeMoundCurvature", "_BackHeightFalloffExponent",
-            "_MagnetHeightAmplification", "_MagnetHeightDeadZoneRadius", "_MagnetHeightStrengthCap",
+            "_MagnetHeightAmplification", "_BulgeAmplification", "_BulgeFieldStrength", "_BulgeSecondaryFieldStrength",
+            "_MagnetHeightDeadZoneRadius", "_MagnetHeightStrengthCap",
             "_PrimitiveSpikeHeightRadius", "_PrimitiveSpikeTiltRadius",
         };
 
@@ -114,7 +115,12 @@ namespace ChromaGLS.Settings
             [Shader.PropertyToID("_PrimitiveLinearVelocityDelta")] = "_PrimitiveLinearVelocityDelta",
             [Shader.PropertyToID("_PrimitivePreviousAngularVelocity")] = "_PrimitivePreviousAngularVelocity",
             [Shader.PropertyToID("_PrimitiveAngularVelocity")] = "_PrimitiveAngularVelocity",
+            [Shader.PropertyToID("_PrimitiveLinearAcceleration")] = "_PrimitiveLinearAcceleration",
+            [Shader.PropertyToID("_PrimitiveAngularAcceleration")] = "_PrimitiveAngularAcceleration",
             [Shader.PropertyToID("_MagnetHeightAmplification")] = "_MagnetHeightAmplification",
+            [Shader.PropertyToID("_BulgeAmplification")] = "_BulgeAmplification",
+            [Shader.PropertyToID("_BulgeFieldStrength")] = "_BulgeFieldStrength",
+            [Shader.PropertyToID("_BulgeSecondaryFieldStrength")] = "_BulgeSecondaryFieldStrength",
             [Shader.PropertyToID("_ParticleTextureSize")] = "_ParticleTextureSize",
             [Shader.PropertyToID("_PrimitiveSpikeSize")] = "_PrimitiveSpikeSize",
             [Shader.PropertyToID("_PrimitiveSpikeSpacing")] = "_PrimitiveSpikeSpacing",
@@ -148,7 +154,7 @@ namespace ChromaGLS.Settings
         {
             ("_currentState", "_StateTex", "RGBA per particle: xy=chart position -1..1, zw=chart velocity units per second"),
             ("_restPositionTexture", "_RestPositionTex", "RGBA per particle: xy=home chart position -1..1, z=baked rest density, w=unused"),
-            ("_springCurrent", "_SpringStateTex", "RGBA per particle: x=dimensionless spring height scale (multiplies spikeDirection*selectedHeight*_FluidHeightScale*(1-globalSpikeFlatten) in DistortSurface; not additive height), y=height scale velocity per second"),
+            ("_springCurrent", "_SpringStateTex", "RGBA per particle: x=dimensionless combined render height scale (magnetic + inertial; multiplies spikeDirection*selectedHeight*_FluidHeightScale*(1-globalSpikeFlatten) in DistortSurface; not additive height), y=magnetic height velocity per second, z=inertial height offset, w=inertial height velocity per second"),
             ("_heightMap", "_HeightMapTex", "RGBA per texel: x=smooth spike height * _HeightFactor, y=nearest site particle id, z=density support alpha, w=sharpened spike height * _HeightFactor"),
             ("_densityPressure", "_DensityPressureTex", "RGBA per particle: x=density, y=pressure, zw=unused"),
             ("_force", "_ForceTex", "RGBA per particle: xy=chart-space force (primitive: surface tangent force through FerrofluidTangentToChart(surfaceForce/scale); torus: chart tangent force), zw=unused"),

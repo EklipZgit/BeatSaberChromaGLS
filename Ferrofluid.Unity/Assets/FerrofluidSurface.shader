@@ -32,6 +32,9 @@ Shader "ChromaGLS/FerrofluidSurface"
         [HideInInspector] _PrimitiveSpikeHeightRadius ("Primitive Spike Height Radius", Float) = 0.31
         [HideInInspector] _PrimitiveSpikeTiltRadius ("Primitive Spike Tilt Radius", Float) = 0.73
         [HideInInspector] _MagnetHeightAmplification ("Magnet Height Amplification", Float) = 1
+        [HideInInspector] _BulgeAmplification ("Bulge Amplification", Float) = 1
+        [HideInInspector] _BulgeFieldStrength ("Bulge Field Strength", Float) = 0
+        [HideInInspector] _BulgeSecondaryFieldStrength ("Bulge Secondary Field Strength", Float) = 0
         [HideInInspector] _RestPositionTex ("Rest Position", 2D) = "white" {}
         [HideInInspector] _DensityPressureTex ("Density Pressure", 2D) = "white" {}
         [HideInInspector] _SurfaceNormalTex ("Surface Normal Cache", 2D) = "black" {}
@@ -235,8 +238,19 @@ Shader "ChromaGLS/FerrofluidSurface"
         float _PrimitiveSpikeHeightRadius;
         float _PrimitiveSpikeTiltRadius;
         float _MagnetHeightAmplification;
+        // Spring-integrated amplification for the magnet support bulge; lags _MagnetHeightAmplification
+        // by the same integration used for spike height.
+        float _BulgeAmplification;
+        // Spring-integrated magnet strengths for the support bulge; lag the instantaneous
+        // field uniforms so the bulge rises and recedes with the spike spring.
+        float _BulgeFieldStrength;
+        float _BulgeSecondaryFieldStrength;
         // Rotate primitive UV folds away from the player-facing sides.
         float2 _PrimitiveYawCosSin;
+        // Body motion in the primitive local frame, uploaded per simulation microstep.
+        float3 _PrimitiveAngularVelocity;
+        float3 _PrimitiveLinearAcceleration;
+        float3 _PrimitiveAngularAcceleration;
 
         // Mesh positions are unused. The vertex shader builds the surface from UVs.
         struct FerrofluidSurfaceInput
@@ -792,8 +806,64 @@ Shader "ChromaGLS/FerrofluidSurface"
             FerrofluidSiteFrame(input.uv, _FerrofluidObjectToWorld, field);
             float frontFieldResponse;
             float target = FerrofluidMagneticHeightTarget(field, frontFieldResponse);
-            float2 state = tex2Dlod(_SpringStateTex, float4(input.uv, 0.0, 0.0)).xy;
+            float4 state = tex2Dlod(_SpringStateTex, float4(input.uv, 0.0, 0.0));
             float deltaTime = _DeltaTimeMilliseconds * 0.001;
+            if (_SurfaceShapeMode > 0.5)
+            {
+                // Spring channels: r is the combined render height, g the magnetic height
+                // velocity, and ba the separate inertial offset and velocity. The magnetic spring
+                // relaxes toward its own target, so force loading never retunes its equilibrium.
+                float magneticHeight = state.x - state.z;
+                float magneticVelocity = state.y + ((((target - magneticHeight) * _SpikeSpringStrength) - (state.y * _SpikeSpringDamping)) * deltaTime);
+                float magneticNext = magneticHeight + (magneticVelocity * deltaTime);
+                // Body motion adds an inertial normal load: the site's chart state gives the
+                // local point and its relative surface velocity, and the progressive material
+                // turns the load into an offset added on top of the magnetic height.
+                float4 primitiveState = tex2Dlod(_StateTex, float4(input.uv, 0.0, 0.0));
+                float3 localPosition;
+                float3 localNormal;
+                float3 jx;
+                float3 jy;
+                FerrofluidPrimitiveFrame(
+                    primitiveState.xy,
+                    _SurfaceShapeMode,
+                    _SurfaceRoundness,
+                    _PrimitiveYawCosSin,
+                    localPosition,
+                    localNormal,
+                    jx,
+                    jy);
+                float3 relativeVelocity = (jx * primitiveState.z) + (jy * primitiveState.w);
+                float normalLoad = FerrofluidPrimitiveNormalInertialAcceleration(
+                    localPosition,
+                    localNormal,
+                    relativeVelocity,
+                    _PrimitiveLinearAcceleration,
+                    _PrimitiveAngularVelocity,
+                    _PrimitiveAngularAcceleration,
+                    _SurfaceShapeMode,
+                    _SurfaceRoundness);
+                float2 inertial = FerrofluidPrimitiveInertialSpringStep(
+                    state.z,
+                    state.w,
+                    normalLoad,
+                    _FluidHeightScale * _HeightFactor,
+                    _SpikeSpringStrength,
+                    _SpikeSpringDamping,
+                    _DeltaTimeMilliseconds,
+                    _SurfaceShapeMode < 1.5);
+                // The fluid cannot invert through the body, so only the lower contact clamps the
+                // offset while extension stays bounded by progressive resistance alone.
+                float minOffset = 0.03 - magneticNext;
+                if (inertial.x < minOffset)
+                {
+                    inertial.x = minOffset;
+                    inertial.y = max(inertial.y, 0.0);
+                }
+
+                return float4(magneticNext + inertial.x, magneticVelocity, inertial.x, inertial.y);
+            }
+
             float velocity = state.y + ((((target - state.x) * _SpikeSpringStrength) - (state.y * _SpikeSpringDamping)) * deltaTime);
             float height = state.x + (velocity * deltaTime);
             return float4(height, velocity, 0.0, 0.0);
@@ -896,13 +966,13 @@ Shader "ChromaGLS/FerrofluidSurface"
         float FerrofluidSupportBulge(float3 worldBasePosition, float3 worldSurfaceNormal)
         {
             float bulgeHeight = 0.0;
-            if (_MagneticFieldStrength > 0.0)
+            if (_BulgeFieldStrength > 0.0)
             {
-                bulgeHeight = FerrofluidMagnetBulge(worldBasePosition, worldSurfaceNormal, _MagneticFieldPosition, _MagneticFieldStrength, _MagnetHeightAmplification);
+                bulgeHeight = FerrofluidMagnetBulge(worldBasePosition, worldSurfaceNormal, _MagneticFieldPosition, _BulgeFieldStrength, _BulgeAmplification);
             }
-            if (_SecondaryMagneticFieldStrength > 0.0)
+            if (_BulgeSecondaryFieldStrength > 0.0)
             {
-                bulgeHeight += FerrofluidMagnetBulge(worldBasePosition, worldSurfaceNormal, _SecondaryMagneticFieldPosition, _SecondaryMagneticFieldStrength, 1.0);
+                bulgeHeight += FerrofluidMagnetBulge(worldBasePosition, worldSurfaceNormal, _SecondaryMagneticFieldPosition, _BulgeSecondaryFieldStrength, 1.0);
             }
             return bulgeHeight;
         }

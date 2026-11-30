@@ -137,7 +137,7 @@ internal sealed class GlsEasingTests
     [Test]
     public void ExistingAndUnknownEasingsKeepNativeConversion()
     {
-        int[] ids = [-1, 0, 1, 2, 3, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 100, 101, 102, -2, 31, 99, 103, int.MaxValue];
+        int[] ids = [-1, 0, 1, 2, 3, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 100, 101, 102, -2, 31, 97, 103, 104, int.MaxValue];
         // LegacyRecognizedFallbacksRemainCompatible intentionally remaps 19-30 and 100-102 on 1.29.1,
         // whose native converter only recognizes None/Linear/Quad; parity there is asserted for the other IDs.
         bool legacyShim = convert.ReturnType.Assembly.GetName().Name == "HMLib";

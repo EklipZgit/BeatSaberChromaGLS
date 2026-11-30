@@ -120,8 +120,10 @@ namespace ChromaGLS.FerrofluidBundle
             Graphics.Blit(heightSeed, heightMap);
             Object.DestroyImmediate(heightSeed);
             material.SetFloat("_MagneticFieldStrength", 0.9f);
+            material.SetFloat("_BulgeFieldStrength", 0.9f);
             material.SetVector("_MagneticFieldPosition", new Vector3(0.18f, 0.7f, 0.12f));
             material.SetFloat("_MagnetHeightAmplification", 1.6f);
+            material.SetFloat("_BulgeAmplification", 1.6f);
             runtime.Invoke("RenderPrimitiveDeformation");
 
             // Seed varied site directions directly so the cached-deformation mask path sees

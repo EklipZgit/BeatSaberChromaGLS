@@ -1382,6 +1382,7 @@ namespace ChromaGLS.FerrofluidBundle
                 // The rigid shell stays put per shape: the magnet bulge moves it, spike heights
                 // lift it, and zero-height roots keep it fixed — inertia only slides sites now.
                 material.SetFloat("_MagnetHeightAmplification", 1f);
+                material.SetFloat("_BulgeAmplification", 1f);
                 material.SetFloat("_HeightFactor", 0.38f);
                 material.SetMatrix("_LocalToCurvedCanvas", Matrix4x4.identity);
                 material.SetMatrix("_CurvedCanvasToLocal", Matrix4x4.identity);
@@ -1439,6 +1440,7 @@ namespace ChromaGLS.FerrofluidBundle
         private static float MeasureDisplacedY(Material material, float grabScale, List<UnityEngine.Object> resources)
         {
             material.SetFloat("_MagnetHeightAmplification", grabScale);
+            material.SetFloat("_BulgeAmplification", grabScale);
             RenderTexture target = new(32, 32, 0, RenderTextureFormat.ARGBFloat)
             {
                 antiAliasing = 1,

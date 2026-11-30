@@ -46,6 +46,7 @@ namespace ChromaGLS.Settings
                 SpikesEnabled = config.FerrofluidSpikesEnabled ? 1f : 0f,
                 SpringStrength = Mathf.Clamp(config.FerrofluidSpikeSpringStrength, 1f, 800f),
                 SpringDamping = Mathf.Clamp(config.FerrofluidSpikeSpringDamping, 0f, 80f),
+                QuadraticExtension = shape == FerrofluidSurfaceShape.RoundedCube,
             };
         }
 
@@ -124,6 +125,136 @@ namespace ChromaGLS.Settings
                 * Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((fieldFacing + 0.2f) / 0.65f));
             Vector3 spikeDirection = Vector3.Lerp(surfaceNormal, outwardSplayedDirection, fieldAxisWeight).normalized;
             return new Vector4(spikeDirection.x, spikeDirection.y, spikeDirection.z, heightTarget);
+        }
+
+        // CPU mirror of the surface shader's FerrofluidPrimitiveNormalInertialAcceleration: the
+        // outward constraint load from body linear, angular, centrifugal, and Coriolis
+        // acceleration, accounting for the normal acceleration required by relative surface flow.
+        internal static float EvaluateNormalInertialAcceleration(
+            DeformationSettings settings,
+            FerrofluidSurfaceShape shape,
+            Vector3 position,
+            Vector3 relativeVelocity,
+            Vector3 linearAcceleration,
+            Vector3 angularVelocity,
+            Vector3 angularAcceleration)
+        {
+            Vector3 normal = shape == FerrofluidSurfaceShape.Sphere
+                ? position.normalized
+                : FerrofluidEnvironmentObjects.EvaluateSurfaceNormalFromDirection(shape, position.normalized, settings.Roundness);
+            Vector3 acceleration = -linearAcceleration
+                - Vector3.Cross(angularAcceleration, position)
+                - Vector3.Cross(angularVelocity, Vector3.Cross(angularVelocity, position))
+                - (2f * Vector3.Cross(angularVelocity, relativeVelocity));
+
+            float exponent = shape == FerrofluidSurfaceShape.Sphere ? 2f : Mathf.Lerp(8f, 2f, Mathf.Clamp01(settings.Roundness));
+            float curvature;
+            if (exponent <= 2f)
+            {
+                curvature = Vector3.Dot(relativeVelocity, relativeVelocity) / position.magnitude;
+            }
+            else
+            {
+                Vector3 powered = new(
+                    Mathf.Pow(Mathf.Abs(position.x), exponent - 2f),
+                    Mathf.Pow(Mathf.Abs(position.y), exponent - 2f),
+                    Mathf.Pow(Mathf.Abs(position.z), exponent - 2f));
+                Vector3 gradient = new(
+                    Mathf.Pow(Mathf.Abs(position.x), exponent - 1f),
+                    Mathf.Pow(Mathf.Abs(position.y), exponent - 1f),
+                    Mathf.Pow(Mathf.Abs(position.z), exponent - 1f));
+                curvature = (exponent - 1f)
+                    * Vector3.Dot(powered, Vector3.Scale(relativeVelocity, relativeVelocity))
+                    / gradient.magnitude;
+            }
+
+            return Vector3.Dot(acceleration, normal) + curvature;
+        }
+
+        // CPU mirror of the surface shader's inertial material: compression follows the soft
+        // 2k*x linear spring while extension keeps a stiff 20k*x plus a progressive nonlinear
+        // term (cube 200k*x^2 for visible spin-height gradient, sphere 400k*x^3 calibration),
+        // and only the body floor limits it. The static offset solves that = 0.5*load/h.
+        internal static float EvaluateInertialHeightTarget(
+            DeformationSettings settings,
+            float magneticTarget,
+            float normalAcceleration)
+        {
+            float localHeightPerSpringUnit = settings.FluidHeightScale * FerrofluidGpuSimulation.HeightFactorValue;
+            float offset = SolveInertialOffset(
+                (normalAcceleration <= 0f ? 2f : 20f) * settings.SpringStrength,
+                (settings.QuadraticExtension ? 200f : 400f) * settings.SpringStrength,
+                0.5f * normalAcceleration / localHeightPerSpringUnit,
+                settings.QuadraticExtension);
+            return Mathf.Max(0.03f, magneticTarget + offset);
+        }
+
+        // CPU mirror of the surface shader's combined spring step: x carries the combined render
+        // height, y the magnetic velocity, and zw the separate inertial offset and velocity. The
+        // magnetic spring integrates toward its own target while the inertial channel adds the
+        // progressive material response on top.
+        internal static Vector4 StepPrimitiveSpring(
+            DeformationSettings settings,
+            Vector4 state,
+            float magneticTarget,
+            float normalAcceleration,
+            float deltaTimeMilliseconds)
+        {
+            Vector2 magnetic = StepSpring(
+                new Vector2(state.x - state.z, state.y),
+                magneticTarget,
+                settings.SpringStrength,
+                settings.SpringDamping,
+                deltaTimeMilliseconds);
+            float deltaTime = deltaTimeMilliseconds * 0.001f;
+            float external = 0.5f * normalAcceleration / (settings.FluidHeightScale * FerrofluidGpuSimulation.HeightFactorValue);
+            float positive = Mathf.Max(state.z, 0f);
+            float oldLinear = (state.z < 0f ? 2f : 20f) * settings.SpringStrength;
+            float restoring = (oldLinear * state.z)
+                + ((settings.QuadraticExtension ? 200f : 400f) * settings.SpringStrength
+                    * positive * positive * (settings.QuadraticExtension ? 1f : positive));
+            float slope = oldLinear + (settings.QuadraticExtension
+                ? 400f * settings.SpringStrength * positive
+                : 1200f * settings.SpringStrength * positive * positive);
+            float damping = settings.SpringDamping;
+            if (state.z * (external - restoring) < 0f && (state.z < 0f || external >= 0f))
+                damping *= 1f + (0.05f * slope);
+            float constant = ((1f + (damping * deltaTime)) * state.z)
+                + (state.w * deltaTime)
+                + (external * deltaTime * deltaTime);
+            float linear = 1f + (damping * deltaTime) + ((constant <= 0f ? 2f : 20f) * settings.SpringStrength * deltaTime * deltaTime);
+            float nonlinear = (settings.QuadraticExtension ? 200f : 400f) * settings.SpringStrength * deltaTime * deltaTime;
+            float offset = SolveInertialOffset(linear, nonlinear, constant, settings.QuadraticExtension);
+            float inertialVelocity = (offset - state.z) / deltaTime;
+
+            // The fluid cannot invert through the body, so only the lower contact clamps the offset.
+            float minOffset = 0.03f - magnetic.x;
+            if (offset < minOffset)
+            {
+                offset = minOffset;
+                inertialVelocity = Mathf.Max(inertialVelocity, 0f);
+            }
+
+            return new Vector4(magnetic.x + offset, magnetic.y, offset, inertialVelocity);
+        }
+
+        // Solve linear*x + nonlinear*x^p = constant: linear division for nonpositive constant,
+        // the closed quadratic root for the cube's 200k*x^2 extension law, otherwise Newton
+        // from the smaller monotone cubic bound for the sphere's 400k*x^3 calibration.
+        private static float SolveInertialOffset(float linear, float nonlinear, float constant, bool quadraticExtension)
+        {
+            if (constant <= 0f)
+                return constant / linear;
+            if (quadraticExtension)
+                return (2f * constant) / (linear + Mathf.Sqrt((linear * linear) + (4f * nonlinear * constant)));
+            float next = Mathf.Min(constant / linear, Mathf.Pow(constant / nonlinear, 1f / 3f));
+            for (int iteration = 0; iteration < 4; iteration++)
+            {
+                next -= ((linear * next) + (nonlinear * next * next * next) - constant)
+                    / (linear + (3f * nonlinear * next * next));
+            }
+
+            return next;
         }
 
         internal static float EvaluateSpikeMoundResponse(float response, float curvature)
@@ -650,6 +781,7 @@ namespace ChromaGLS.Settings
             internal float SpikesEnabled;
             internal float SpringStrength;
             internal float SpringDamping;
+            internal bool QuadraticExtension;
         }
     }
 }

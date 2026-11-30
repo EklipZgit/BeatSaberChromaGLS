@@ -829,7 +829,7 @@ internal sealed class FerrofluidToggleTests
             ("FerrofluidPrimitiveGlobalFlatten", "ferrofluid-primitive-global-flatten", 0.37f),
             ("FerrofluidSphereBulgeScale", "ferrofluid-sphere-bulge-scale", 0.6f),
             ("FerrofluidCubeSpikeDensity", "ferrofluid-cube-spike-density", 1.2f),
-            ("FerrofluidSphereSpikeDensity", "ferrofluid-sphere-spike-density", 0.95f),
+            ("FerrofluidSphereSpikeDensity", "ferrofluid-sphere-spike-density", 0.8f),
             ("FerrofluidCubeRoundness", "ferrofluid-cube-roundness", 0.48f),
             ("FerrofluidSphereChartYaw", "ferrofluid-sphere-chart-yaw", 0f),
         })

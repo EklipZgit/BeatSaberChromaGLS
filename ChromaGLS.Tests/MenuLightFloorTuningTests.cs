@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Globalization;
 using System.Reflection;
 using NUnit.Framework;
 using UnityEngine;
@@ -21,7 +22,7 @@ public class MenuLightFloorTuningTests
         Assert.That(Call(store, "IsDefaultFloor", floor), Is.True);
         object movable = Call(store, "CreateDefault", Kind("Parabola"));
         Assert.That(Field(Get(movable, "Appearance"), "Brightness"), Is.EqualTo(.4f));
-        Assert.That(Field(Get(movable, "Appearance"), "Red"), Is.EqualTo(2.4f));
+        Assert.That(Field(Get(movable, "Appearance"), "Red"), Is.EqualTo(2f));
     }
 
     [TestCase("ParabolaRed", "Red")]
@@ -59,10 +60,10 @@ public class MenuLightFloorTuningTests
         string id = (string)Get(original, "Id");
         object ui = New("ParabolicFloorLightSettingsUI", config, light);
         Call(ui, "BeginEditor", id, (Action)(() => { }));
-        Set(ui, "FloorHeightValue", .125f);
+        Set(ui, "FloorHeightValue", .5f);
         object working = Get(Field(ui, "_session"), "Working");
-        Assert.That(Get(working, "Height"), Is.EqualTo(.125f));
-        Assert.That(Get(working, "Depth"), Is.EqualTo(.125f));
+        Assert.That(Get(working, "Height"), Is.EqualTo(.025375f));
+        Assert.That(Get(working, "Depth"), Is.EqualTo(.025375f));
         Assert.That(Get(original, "Height"), Is.EqualTo(.02f));
         Call(ui, "HandleCancel");
         Assert.That(Get(Lights(store)[0]!, "Height"), Is.EqualTo(.02f));
@@ -70,8 +71,41 @@ public class MenuLightFloorTuningTests
         Set(ui, "FloorHeightValue", .25f);
         Call(ui, "HandleSave");
         object reloaded = Lights(New("MenuLightStore", config))[0]!;
-        Assert.That(Get(reloaded, "Height"), Is.EqualTo(.25f));
-        Assert.That(Get(reloaded, "Depth"), Is.EqualTo(.25f));
+        Assert.That(Get(reloaded, "Height"), Is.EqualTo(.00671875f));
+        Assert.That(Get(reloaded, "Depth"), Is.EqualTo(.00671875f));
+    }
+
+    [Test]
+    public void FloorHeightSliderSupportsMinimumAndPreservesSavedHeightsAboveTheCap()
+    {
+        object config = Config();
+        object light = New("ParabolicFloorLight", config);
+        object store = Get(light, "Store");
+        Call(store, "RestoreDefaultFloor", (object?)null);
+        string id = (string)Get(Lights(store)[0]!, "Id");
+        object ui = New("ParabolicFloorLightSettingsUI", config, light);
+        Call(ui, "BeginEditor", id, (Action)(() => { }));
+        Set(ui, "FloorHeightValue", 0f);
+        object working = Get(Field(ui, "_session"), "Working");
+        Assert.That(Get(working, "Height"), Is.EqualTo(.0005f).Within(1e-6f), "slider zero must land on the half-millimetre minimum, not true zero");
+        Assert.That(Get(working, "Depth"), Is.EqualTo(.0005f).Within(1e-6f));
+        Assert.That(
+            float.Parse((string)Call(ui, "FormatFloorHeight", 0f), CultureInfo.InvariantCulture),
+            Is.EqualTo(.0005f).Within(1e-6f),
+            "the floor slider must display the half-millimetre minimum");
+        Call(ui, "HandleSave");
+        object reloaded = Lights(New("MenuLightStore", config))[0]!;
+        Assert.That(Get(reloaded, "Height"), Is.EqualTo(.0005f).Within(1e-6f));
+        Assert.That(Get(reloaded, "Depth"), Is.EqualTo(.0005f).Within(1e-6f));
+
+        Set(reloaded, "Height", .25f);
+        Set(reloaded, "Depth", .25f);
+        Call(store, "Upsert", reloaded);
+        Call(ui, "BeginEditor", id, (Action)(() => { }));
+        Assert.That((float)Get(ui, "FloorHeightValue"), Is.EqualTo(1f).Within(1e-5f), "a saved 0.25m floor height must clamp to the slider top");
+        Call(ui, "HandleCancel");
+        Assert.That(Get(Lights(store)[0]!, "Height"), Is.EqualTo(.25f), "opening and canceling must not shrink a saved height above the cap");
+        Assert.That(Get(Lights(store)[0]!, "Depth"), Is.EqualTo(.25f));
     }
 
     [Test]
@@ -185,7 +219,7 @@ public class MenuLightFloorTuningTests
         Assert.That((float)Get(parabola, "FadeStart"), Is.EqualTo(.15f).Within(1e-5f));
         object appearance = Get(parabola, "Appearance");
         Assert.That((float)Field(appearance, "Brightness"), Is.EqualTo(.4f).Within(1e-5f));
-        Assert.That((float)Field(appearance, "Red"), Is.EqualTo(2.4f).Within(1e-5f));
+        Assert.That((float)Field(appearance, "Red"), Is.EqualTo(2f).Within(1e-5f));
         Assert.That((float)Field(appearance, "Green"), Is.EqualTo(0f).Within(1e-5f));
         Assert.That((float)Field(appearance, "Blue"), Is.EqualTo(0f).Within(1e-5f));
         Assert.That((float)Field(appearance, "LightWidthScale"), Is.EqualTo(1.05f).Within(1e-5f));

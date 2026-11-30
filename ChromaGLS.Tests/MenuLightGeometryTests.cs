@@ -44,7 +44,23 @@ internal sealed class MenuLightGeometryTests
         Assert.That(Field<Vector3>(meshes, "Position").y, Is.EqualTo(0.02f).Within(0.00001f));
         Assert.That(Vertices(meshes, "Glow"), Is.Not.Empty);
         foreach (Vector3 vertex in Vertices(meshes, "Glow"))
-            Assert.That(vertex.y, Is.EqualTo(-0.019f).Within(0.00001f));
+            Assert.That(vertex.y, Is.EqualTo(-0.0195f).Within(0.00001f));
+    }
+
+    [Test]
+    public void FloorZeroHeightClampsToHalfMillimetreTopAndKeepsBottomGrounded()
+    {
+        object light = NewLight("Floor");
+        Set(light, "Height", 0f);
+        Set(light, "Depth", 0f);
+        object meshes = Create(light);
+        Assert.That(Field<Vector3>(meshes, "Position").y, Is.EqualTo(.0005f).Within(0.00001f), "a zero floor height must clamp to the half-millimetre minimum");
+        Vector3[] vertices = Vertices(meshes, "Core");
+        Assert.That(vertices, Is.Not.Empty);
+        Assert.That(vertices.Max(vertex => vertex.y), Is.EqualTo(0f).Within(0.00001f), "the ribbon top sits at the local origin");
+        Assert.That(vertices.Min(vertex => vertex.y), Is.EqualTo(-.0005f).Within(0.00001f), "the clamped depth keeps the ribbon bottom floor-flush");
+        foreach (Vector3 vertex in Vertices(meshes, "Glow"))
+            Assert.That(Field<Vector3>(meshes, "Position").y + vertex.y, Is.EqualTo(.0005f).Within(0.00001f), "the floor glow must hover a half millimetre above the floor");
     }
 
     [TestCase("Parabola", 0f)]
@@ -53,7 +69,7 @@ internal sealed class MenuLightGeometryTests
     [TestCase("Cube", 1f)]
     [TestCase("Sphere", 1f)]
     [TestCase("Floor", 0f)]
-    public void OnlyFloorGlowHoversOneMillimetreAboveTheFloor(string type, float coreTopExtra)
+    public void OnlyFloorGlowHoversHalfMillimetreAboveTheFloor(string type, float coreTopExtra)
     {
         const float floor = 0.4f;
         object light = NewLight(type);
@@ -77,17 +93,44 @@ internal sealed class MenuLightGeometryTests
         Assert.That(Vertices(meshes, "Glow").Length, type == "Floor" ? Is.GreaterThan(0) : Is.EqualTo(0));
         Vector3 ToWorld(Vector3 local) => position + (rotation * local);
         foreach (Vector3 vertex in Vertices(meshes, "Glow"))
-            Assert.That(ToWorld(vertex).y, Is.EqualTo(floor + 0.001f).Within(0.00001f), type + " glow must hug the floor so its edges cannot overlap the lit strip at grazing angles");
+            Assert.That(ToWorld(vertex).y, Is.EqualTo(floor + 0.0005f).Within(0.00001f), type + " glow must hug the floor so its edges cannot overlap the lit strip at grazing angles");
         Vector3[] reflection = Vertices(meshes, "ReflectionCore");
         foreach (int index in Triangles(meshes, "ReflectionCore"))
             Assert.That(ToWorld(reflection[index]).y, Is.EqualTo(floor + height).Within(0.00001f), type + " reflection must keep sampling the reference surface");
         Vector3[] core = Vertices(meshes, "Core");
         Assert.That(core.Max(vertex => ToWorld(vertex).y), Is.EqualTo(floor + height + coreTopExtra).Within(0.00001f));
-        Assert.That(core.Min(vertex => ToWorld(vertex).y), Is.EqualTo(floor + height - .02f).Within(0.00001f), type + " core underside depth must not change");
+        float expectedBottom = type == "Sphere" ? floor + height : floor + height - .02f;
+        Assert.That(core.Min(vertex => ToWorld(vertex).y), Is.EqualTo(expectedBottom).Within(0.00001f), type + " core underside depth must not change");
     }
 
     [Test]
-    public void LegacyGlowHoversOneMillimetreAboveTheFloor()
+    public void SphereIgnoresUndersideDepthAndStaysRound()
+    {
+        object shallow = NewLight("Sphere");
+        Set(shallow, "Size", 2f);
+        Set(shallow, "Height", 1f);
+        Set(shallow, "Depth", 0.001f);
+        object shallowMeshes = Create(shallow);
+        object deep = NewLight("Sphere");
+        Set(deep, "Size", 2f);
+        Set(deep, "Height", 1f);
+        Set(deep, "Depth", 2f);
+        object deepMeshes = Create(deep);
+        Assert.That(Vertices(deepMeshes, "Core"), Is.EqualTo(Vertices(shallowMeshes, "Core")), "saved Depth must not stretch a sphere underside");
+        Assert.That(Triangles(deepMeshes, "Core"), Is.EqualTo(Triangles(shallowMeshes, "Core")));
+        Assert.That(Vertices(deepMeshes, "ReflectionCore"), Is.EqualTo(Vertices(shallowMeshes, "ReflectionCore")));
+        Assert.That(Field<Vector3>(deepMeshes, "Position"), Is.EqualTo(Field<Vector3>(shallowMeshes, "Position")));
+        Assert.That(Field<Quaternion>(deepMeshes, "Rotation"), Is.EqualTo(Field<Quaternion>(shallowMeshes, "Rotation")));
+        Vector3 center = new(0f, 1f, 0f);
+        Vector3[] vertices = Vertices(shallowMeshes, "Core");
+        foreach (Vector3 vertex in vertices)
+            Assert.That(Vector3.Distance(vertex, center), Is.EqualTo(1f).Within(0.00001f), "a sphere light is a round sphere with no underside depth");
+        Assert.That(vertices.Min(vertex => vertex.y), Is.EqualTo(0f).Within(0.00001f));
+        Assert.That(vertices.Max(vertex => vertex.y), Is.EqualTo(2f).Within(0.00001f));
+    }
+
+    [Test]
+    public void LegacyGlowHoversHalfMillimetreAboveTheFloor()
     {
         const float floor = 0.4f;
         object enclosure = NewEnclosure(new Vector3(0f, 0f, -0.5f), floor);
@@ -101,7 +144,7 @@ internal sealed class MenuLightGeometryTests
         object settings = PluginType("ParabolicFloorLightSettings").GetField("Default", Members)!.GetValue(null)!;
         object glow = geometry.GetMethod("CreateGlow", Members)!.Invoke(null, new[] { enclosure, core, settings })!;
         foreach (Vector3 vertex in Field<Vector3[]>(glow, "Vertices"))
-            Assert.That(vertex.y, Is.EqualTo(floor + 0.001f).Within(0.00001f), "the legacy floor glow must hover 1mm above the floor");
+            Assert.That(vertex.y, Is.EqualTo(floor + 0.0005f).Within(0.00001f), "the legacy floor glow must hover a half millimetre above the floor");
     }
 
     [Test]

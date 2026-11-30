@@ -20,6 +20,10 @@ namespace ChromaGLS.Settings
         private FerrofluidCameraCollision? _cameraCollision;
         private bool _cameraCollisionConfigured;
         private FerrofluidMenuNoteContacts? _noteContacts;
+        private readonly FerrofluidMenuLightContacts _menuLightContacts;
+#if !V1_29_1
+        private FerrofluidEnclosureContacts? _enclosureContacts;
+#endif
 
         internal FerrofluidPhysicsWorld()
         {
@@ -27,6 +31,7 @@ namespace ChromaGLS.Settings
                 "ChromaGLS Ferrofluid Physics",
                 new CreateSceneParameters(LocalPhysicsMode.Physics3D));
             _physicsScene = _scene.GetPhysicsScene();
+            _menuLightContacts = new FerrofluidMenuLightContacts(this);
         }
 
         // Null whenever no ferrofluid bodies are simulated so the UI raycast patch stays inert.
@@ -37,6 +42,14 @@ namespace ChromaGLS.Settings
         // Only roots created for this world may move; visual and raycast roots never do.
         internal void MoveRootToScene(GameObject root)
             => SceneManager.MoveGameObjectToScene(root, _scene);
+
+#if !V1_29_1
+        internal int ConfigureEnclosure(FerrofluidGrabEnclosure enclosure)
+        {
+            _enclosureContacts ??= new FerrofluidEnclosureContacts(this, enclosure);
+            return _enclosureContacts.ColliderInstanceId;
+        }
+#endif
 
         internal void Register(FerrofluidGrabbable body)
         {
@@ -99,17 +112,39 @@ namespace ChromaGLS.Settings
             float subDt = deltaTime / stepCount;
             float subUnscaledDt = unscaledDeltaTime / stepCount;
             float stepStart = sampleTime - unscaledDeltaTime;
-            for (int i = 0; i < stepCount; i++)
+#if !PRE_V1_40_8
+            // Beat Saber disables collision callbacks globally. Enable them for our local scene,
+            // then restore the game's setting before any other scene can simulate.
+            bool invokeCollisionCallbacks = Physics.invokeCollisionCallbacks;
+            if (!invokeCollisionCallbacks)
+                Physics.invokeCollisionCallbacks = true;
+            try
             {
-                if (_cameraCollisionConfigured)
-                    _cameraCollision!.AdvanceSubstepPosition((i + 1f) / stepCount);
-                float subSampleTime = stepStart + (subUnscaledDt * (i + 1));
-                for (int b = 0; b < _bodyCount; b++)
-                    _bodies[b]!.AdvancePhysics(subDt, subSampleTime);
-                _physicsScene.Simulate(subDt);
-                for (int b = 0; b < _bodyCount; b++)
-                    _bodies[b]!.CaptureCurrentPhysicsPose();
+#endif
+#pragma warning disable SA1137 // Elements should have the same indentation
+                for (int i = 0; i < stepCount; i++)
+                {
+                    if (_cameraCollisionConfigured)
+                        _cameraCollision!.AdvanceSubstepPosition((i + 1f) / stepCount);
+                    float subSampleTime = stepStart + (subUnscaledDt * (i + 1));
+                    for (int b = 0; b < _bodyCount; b++)
+                        _bodies[b]!.AdvancePhysics(subDt, subSampleTime);
+                    _physicsScene.Simulate(subDt);
+                    for (int b = 0; b < _bodyCount; b++)
+                    {
+                        _bodies[b]!.CompletePhysicsContacts();
+                        _bodies[b]!.CaptureCurrentPhysicsPose();
+                    }
+                }
+#pragma warning restore SA1137
+#if !PRE_V1_40_8
             }
+            finally
+            {
+                if (!invokeCollisionCallbacks)
+                    Physics.invokeCollisionCallbacks = false;
+            }
+#endif
         }
 
         internal void Render(float alpha)
@@ -165,6 +200,11 @@ namespace ChromaGLS.Settings
             _cameraCollision = null;
             _cameraCollisionConfigured = false;
             _noteContacts = null;
+#if !V1_29_1
+            _enclosureContacts?.Dispose();
+            _enclosureContacts = null;
+#endif
+            _menuLightContacts.Dispose();
             if (_scene.IsValid() && _scene.isLoaded)
             {
                 foreach (GameObject root in _scene.GetRootGameObjects())

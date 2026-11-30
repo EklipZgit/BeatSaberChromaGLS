@@ -128,6 +128,7 @@
     <EmbeddedResource Include="Updates\update-banner.bsml"/>
     <EmbeddedResource Include="Settings\ferrofluid-windows.bundle"/>
     <EmbeddedResource Include="Settings\menu-light-circles.png"/>
+    <EmbeddedResource Include="Settings\menu-light-circles.json"/>
     <EmbeddedResource Include="Settings\ferrofluid-reflections-pack.json"/>
   </ItemGroup>
 
