@@ -44,7 +44,7 @@ So we might try something like `brightness = 0.2, color = 5,0,0` - producing:
 Sick. WAY more red now.
 
 ### Can we do better? 
-Well, if our goal is to keep bloom as low as possible with the light level surface as high as possible, then yes, yes we can *(at least on this map, certain light materials may produce whiteness earlier or later - for some maps this could be the limit where the below starts to whiten your light already).*
+Well, if our goal is to keep bloom as low as possible with the light level surface as high as possible, then yes, yes we can *(at least on this map, certain light materials may produce whiteness earlier or later - for some maps this could be the limit where the below starts to whiten your light already, so you may need to divide brightness by 2 etc to get the same effect as below).*
 
 If we reduce color further while keeping brightness below the point where it starts to turn white for this light:
 
@@ -115,3 +115,7 @@ Even with the above, it isn't super obvious how to change just one aspect of you
     - Multiply color by 2, divide either brightness or alpha by 2.
 - Decrease bloom color amount while leaving light surface the same:
     - Divide color by 2, multiply brightness or alpha by 2.
+- Make the light surface brighter (whiter) without increasing the colored fog bloom:
+    - Multiply brightness or alpha by 2, divide each color value by 2.
+- Dim the light surface while leaving behind strong fog bloom (useful for like, lighting up the sky without an obvious laser source for example):
+    - Use an extremely low brightness / alpha and extremely high color values.

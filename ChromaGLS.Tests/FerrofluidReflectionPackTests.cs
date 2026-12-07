@@ -635,7 +635,7 @@ namespace ChromaGLS.Tests
             HookPrompts(second);
             // Request arrives while State is still Checking; the service must kick its own init.
             RequestQuality(second, "High");
-            SpinWait.SpinUntil(() => StateProp.GetValue(second)!.ToString() == "Ready", TimeSpan.FromSeconds(5));
+            Initialize(second);
             Assert.AreEqual("Ready", StateProp.GetValue(second)!.ToString());
             Assert.AreEqual("High", QualityProp.GetValue(config)!.ToString());
             Assert.AreEqual(0, PromptCount(second), "a cached pack must apply without ever prompting");

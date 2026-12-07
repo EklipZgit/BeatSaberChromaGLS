@@ -809,8 +809,8 @@ namespace ChromaGLS.FerrofluidBundle
             internal LandingFluidFixture(Assembly plugin, Quaternion initial, Quaternion target, bool spikes)
             {
                 object config = FerrofluidValidationRuntime.CreateConfig();
-                _fluid = new FerrofluidValidationRuntime("RoundedCube", config);
-                _stationary = new FerrofluidValidationRuntime("RoundedCube", config);
+                _fluid = new FerrofluidValidationRuntime("RoundedCube", config, spikesAllowed: spikes);
+                _stationary = new FerrofluidValidationRuntime("RoundedCube", config, spikesAllowed: spikes);
                 Material simulationMaterial = (Material)_fluid.Get("_simulationMaterial");
                 Debug.Log($"[FerrofluidFloorContactValidation] default fluid elasticity={simulationMaterial.GetFloat("_Elasticity"):F4} damping={simulationMaterial.GetFloat("_Damping"):F4} homeElasticity={simulationMaterial.GetFloat("_PrimitiveHomeElasticityGain"):F4} homeDamping={simulationMaterial.GetFloat("_PrimitiveHomeDampingGain"):F4}");
                 Transform root = ((Component)_fluid.Get("_renderer")).transform;
@@ -834,8 +834,6 @@ namespace ChromaGLS.FerrofluidBundle
                 Physics.SyncTransforms();
                 foreach (FerrofluidValidationRuntime simulation in new[] { _fluid, _stationary })
                 {
-                    if (!spikes)
-                        simulation.Invoke("DisableSpikes", config);
                     simulation.Invoke("ApplyWorldScaleParameters", sourceWorldScale);
                     for (int tick = 0; tick < 30; tick++)
                     {
@@ -843,7 +841,8 @@ namespace ChromaGLS.FerrofluidBundle
                         simulation.Invoke("AdvancePrimitiveSimulation", 0.02f);
                     }
 
-                    simulation.Invoke("RenderPrimitiveDeformation");
+                    if (spikes)
+                        simulation.Invoke("RenderPrimitiveDeformation");
                 }
 
                 _homes = _fluid.ReadHomes();

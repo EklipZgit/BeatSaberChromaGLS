@@ -103,6 +103,30 @@ namespace ChromaGLS.FerrofluidBundle
             Run();
         }
 
+        public static void RunEdgeSettling()
+        {
+            Environment.SetEnvironmentVariable("FERROFLUID_STEP_EDGE_SETTLING", "1");
+            Run();
+        }
+
+        public static void RunQuietPoses()
+        {
+            Environment.SetEnvironmentVariable("FERROFLUID_STEP_QUIET_POSES", "1");
+            Run();
+        }
+
+        public static void RunShortLightRoll()
+        {
+            Environment.SetEnvironmentVariable("FERROFLUID_STEP_SHORT_LIGHT_ROLL", "1");
+            Run();
+        }
+
+        public static void RunSleepingImpact()
+        {
+            Environment.SetEnvironmentVariable("FERROFLUID_STEP_SLEEPING_IMPACT", "1");
+            Run();
+        }
+
         private static IEnumerator RunRuntime()
         {
             Failures.Clear();
@@ -188,7 +212,23 @@ namespace ChromaGLS.FerrofluidBundle
                 Ctx.MoveRoot.Invoke(world, new object[] { floor });
                 Ctx.FloorCollider = floorCollider;
 
-                if (Environment.GetEnvironmentVariable("FERROFLUID_STEP_CONTROLS") == "1")
+                if (Environment.GetEnvironmentVariable("FERROFLUID_STEP_SHORT_LIGHT_ROLL") == "1")
+                {
+                    RunShortLightRoll(world, floor, floorCollider, manager);
+                }
+                else if (Environment.GetEnvironmentVariable("FERROFLUID_STEP_SLEEPING_IMPACT") == "1")
+                {
+                    RunSleepingImpact(world);
+                }
+                else if (Environment.GetEnvironmentVariable("FERROFLUID_STEP_QUIET_POSES") == "1")
+                {
+                    RunQuietPoseCases(world);
+                }
+                else if (Environment.GetEnvironmentVariable("FERROFLUID_STEP_EDGE_SETTLING") == "1")
+                {
+                    RunEdgeSettling(world, floor, floorCollider, manager);
+                }
+                else if (Environment.GetEnvironmentVariable("FERROFLUID_STEP_CONTROLS") == "1")
                 {
                     // Bounded matched controls on the representative case (reported separately).
                     IEnumerator spec = MatchedBaseline(world, .05f, 10f, .02f, speculative: true);
@@ -616,13 +656,288 @@ namespace ChromaGLS.FerrofluidBundle
             return source;
         }
 
-        private static Component MakeBody(object world, Vector3 position, float? rotationalResistance, bool? floorAssistance, bool sphere = false)
+        private static void RunQuietPoseCases(object world)
+        {
+            foreach (float dt in new[] { .02f, 1f / 90f })
+            {
+                Time.fixedDeltaTime = dt;
+                float time = 0f;
+                Component held = MakeBody(world, Vector3.up * 2f, null, null, size: .55f);
+                Rigidbody heldBody = (Rigidbody)Ctx.BodyField.GetValue(held)!;
+                GameObject hand = new("stationary hand");
+                Resources.Add(hand);
+                Vector3 pivot = heldBody.position + (Vector3.up * .24f);
+                hand.transform.position = pivot;
+                Ctx.Grabbable.GetMethod("Acquire", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(held, new object[] { hand.transform, pivot });
+                Vector3 localPivot = held.transform.InverseTransformPoint(pivot);
+                float maxError = 0f;
+                for (int i = 0; i < 45; i++)
+                {
+                    StepWorld(world, dt, ref time);
+                    Ctx.WorldType.GetMethod("Render", BindingFlags.Instance | BindingFlags.NonPublic)!
+                        .Invoke(world, new object[] { .5f });
+                    maxError = Mathf.Max(maxError, Vector3.Distance(held.transform.TransformPoint(localPivot), pivot));
+                }
+
+                Assert(maxError < .0001f, $"stationary grab pivot at dt={dt:R} must not sag; error={maxError:R}");
+                DestroyBody(held);
+                AssertHeldSwingInterpolation(world, dt, ref time);
+                AssertFlickInducesSwing(world, dt);
+                foreach (bool sphere in new[] { true, false })
+                {
+                    Component resting = MakeBody(world, new Vector3(.2f, .4f, .4f), null, null, sphere, size: .55f);
+                    Rigidbody body = (Rigidbody)Ctx.BodyField.GetValue(resting)!;
+                    Physics.SyncTransforms();
+                    for (int i = 0; i < Mathf.CeilToInt(4f / dt); i++)
+                        StepWorld(world, dt, ref time);
+
+                    Assert(body.IsSleeping(), $"quiet {(sphere ? "sphere" : "cube")} must sleep on floor at dt={dt:R}");
+                    Vector3 restPosition = body.position;
+                    Quaternion restRotation = body.rotation;
+                    for (int i = 0; i < 20; i++)
+                        StepWorld(world, dt, ref time);
+
+                    Assert(body.position.Equals(restPosition) && body.rotation.Equals(restRotation), "sleeping floor pose must be bit-stable");
+                    AssertStationarySideGrab(world, dt, ref time, resting, body);
+                    for (int i = 0; i < Mathf.CeilToInt(4f / dt); i++)
+                        StepWorld(world, dt, ref time);
+                    Assert(body.IsSleeping(), "the body must return to sleep after releasing a stationary grip");
+                    Ctx.Grabbable.GetMethod("SetControllerInput", BindingFlags.Instance | BindingFlags.NonPublic)!
+                        .Invoke(resting, new object[] { new Vector2(0f, 1f), Vector2.zero, Quaternion.identity, Vector3.right });
+                    StepWorld(world, dt, ref time);
+                    Assert(!body.IsSleeping(), "controller push must wake resting body");
+                    DestroyBody(resting);
+                }
+            }
+        }
+
+        private static void AssertHeldSwingInterpolation(object world, float dt, ref float time)
+        {
+            Component held = MakeBody(world, Vector3.up * 2f, null, null, size: .55f);
+            Rigidbody body = (Rigidbody)Ctx.BodyField.GetValue(held)!;
+            GameObject hand = new("swinging corner grip");
+            Resources.Add(hand);
+            Vector3 worldOffset = new(.20f, .21f, -.20f);
+            Vector3 pivot = body.position + worldOffset;
+            hand.transform.position = pivot;
+            Vector3 localPivot = held.transform.InverseTransformPoint(pivot);
+            Ctx.Grabbable.GetMethod("Acquire", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(held, new object[] { hand.transform, pivot });
+            body.angularVelocity = Vector3.up * 8f;
+            StepWorld(world, dt, ref time);
+            Vector3 before = body.position + (body.rotation * worldOffset);
+            StepWorld(world, dt, ref time);
+            Vector3 after = body.position + (body.rotation * worldOffset);
+            Ctx.WorldType.GetMethod("Render", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(world, new object[] { .5f });
+            float error = Vector3.Distance(held.transform.TransformPoint(localPivot), (before + after) * .5f);
+            Assert(error < .0001f, $"rotating cube must render around its held point at dt={dt:R}; error={error:R}");
+            DestroyBody(held);
+        }
+
+        private static void AssertFlickInducesSwing(object world, float dt)
+        {
+            Component held = MakeBody(world, Vector3.up * 2f, null, null, size: .55f);
+            Rigidbody body = (Rigidbody)Ctx.BodyField.GetValue(held)!;
+            GameObject hand = new("flicked grip");
+            Resources.Add(hand);
+            Vector3 pivot = body.position + (Vector3.up * .24f);
+            hand.transform.position = pivot;
+            Ctx.Grabbable.GetMethod("Acquire", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(held, new object[] { hand.transform, pivot });
+            float time = Time.unscaledTime;
+            StepWorld(world, dt, ref time);
+            hand.transform.position += Vector3.right * .05f;
+            Ctx.Grabbable.GetMethod("SampleGrabTarget", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(held, new object[] { dt, time + dt });
+            StepWorld(world, dt, ref time);
+            Assert(body.angularVelocity.z < -.05f, $"a rightward flick must swing the cube behind its grip at dt={dt:R}; omegaZ={body.angularVelocity.z:R}");
+            DestroyBody(held);
+        }
+
+        private static void AssertStationarySideGrab(object world, float dt, ref float time, Component component, Rigidbody body)
+        {
+            Vector3 restPosition = body.position;
+            Quaternion restRotation = body.rotation;
+            GameObject hand = new("stationary side grip");
+            Resources.Add(hand);
+            Vector3 pivot = restPosition + (restRotation * (Vector3.right * .24f));
+            hand.transform.position = pivot;
+            Ctx.Grabbable.GetMethod("Acquire", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(component, new object[] { hand.transform, pivot });
+            float maxDrift = 0f;
+            float maxTurn = 0f;
+            for (int i = 0; i < Mathf.CeilToInt(3f / dt); i++)
+            {
+                StepWorld(world, dt, ref time);
+                maxDrift = Mathf.Max(maxDrift, Vector3.Distance(body.position, restPosition));
+                maxTurn = Mathf.Max(maxTurn, Quaternion.Angle(body.rotation, restRotation));
+            }
+            Assert(maxDrift < .001f && maxTurn < .5f,
+                $"a stationary side grab must not move a supported {component.name} at {dt:R}; drift={maxDrift:R}, turn={maxTurn:R}");
+            Ctx.Grabbable.GetMethod("Release", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(component, null);
+        }
+
+        private static void ConfigureCapturedEnclosure(GameObject floor, MeshCollider floorCollider, Type manager)
+        {
+            const float radius = 4.26924658f;
+            const float rearExtension = .811506748f;
+            Vector3 center = new(0f, 1.2750001f, .0807534456f);
+            Ctx.Enclosure = Activator.CreateInstance(
+                Ctx.Enclosure.GetType(),
+                BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public,
+                null,
+                new object[] { center, radius, new Vector3(0f, center.y, -5f), Vector3.forward, 0f, rearExtension },
+                null)!;
+            Mesh mesh = (Mesh)manager.GetMethod("CreateFloorContactMesh", BindingFlags.Static | BindingFlags.NonPublic)!
+                .Invoke(null, new object[] { new Vector3((radius + 1f) * 2f, 1f, ((radius + 1f) * 2f) + rearExtension) })!;
+            Resources.Add(mesh);
+            floorCollider.sharedMesh = mesh;
+            floor.transform.position = new Vector3(0f, -.5f, center.z - (rearExtension * .5f));
+        }
+
+        private static void RunShortLightRoll(object world, GameObject floor, MeshCollider floorCollider, Type manager)
+        {
+            ConfigureCapturedEnclosure(floor, floorCollider, manager);
+            NewLightSource(.0005f, endLength: 0f);
+            AssertShortLightRoll(world, -1, 6f);
+            AssertShortLightRoll(world, 1, 10f);
+        }
+
+        private static void AssertShortLightRoll(object world, int direction, float speed)
+        {
+            const float sphereRadius = .275f;
+            const float pathRadius = 4.26924658f - sphereRadius - .002f;
+            const float dt = 1f / 90f;
+            Vector3 center = new(0f, 0f, .0807534456f);
+            Component component = MakeBody(world, Vector3.up * 2f, null, false, sphere: true, size: .55f);
+            Rigidbody body = (Rigidbody)Ctx.BodyField.GetValue(component)!;
+            Physics.SyncTransforms();
+            Scene scene = (Scene)Ctx.WorldType.GetProperty("Scene", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(world)!;
+            float crossingAngle = float.NaN;
+            for (int i = 0; i <= 2048; i++)
+            {
+                float candidate = i * Mathf.PI * .5f / 2048;
+                Vector3 origin = center + (new Vector3(Mathf.Sin(candidate), 0f, Mathf.Cos(candidate)) * pathRadius) + Vector3.up;
+                if (scene.GetPhysicsScene().Raycast(origin, Vector3.down, out RaycastHit hit, 2f, 1 << EnclosureLayer)
+                    && hit.collider.name == "ChromaGLS Menu Light Contact")
+                {
+                    crossingAngle = candidate;
+                    break;
+                }
+            }
+
+            if (float.IsNaN(crossingAngle))
+                throw new InvalidOperationException("Floor light must cross the wall roll path.");
+
+            float startAngle = crossingAngle - (direction * .15f);
+            Vector3 radial = new(Mathf.Sin(startAngle), 0f, Mathf.Cos(startAngle));
+            Vector3 tangent = direction * new Vector3(radial.z, 0f, -radial.x);
+            Vector3 start = center + (radial * pathRadius) + (Vector3.up * sphereRadius);
+            body.position = start;
+            body.linearVelocity = tangent * speed;
+            body.angularVelocity = Vector3.Cross(Vector3.up, body.linearVelocity) / sphereRadius;
+            Physics.SyncTransforms();
+            Time.fixedDeltaTime = dt;
+            float time = 0f;
+            float maxElevation = 0f;
+            for (int i = 0; i < 22; i++)
+            {
+                StepWorld(world, dt, ref time);
+                Vector3 velocity = body.linearVelocity;
+                float horizontalSpeed = new Vector2(velocity.x, velocity.z).magnitude;
+                maxElevation = Mathf.Max(maxElevation, Mathf.Atan2(velocity.y, horizontalSpeed) * Mathf.Rad2Deg);
+            }
+
+            Assert(maxElevation < 10f, $"0.5 mm floor light must not launch the rolling sphere (direction={direction} speed={speed}); elevation={maxElevation:R} deg");
+            Assert(Vector3.Dot(body.position - start, tangent) > .7f, $"rolling sphere must continue past the light (direction={direction} speed={speed})");
+            DestroyBody(component);
+        }
+
+        private static void RunSleepingImpact(object world)
+        {
+            foreach (float dt in new[] { .02f, 1f / 90f })
+            {
+                Time.fixedDeltaTime = dt;
+                float time = 0f;
+                Component cube = MakeBody(world, new Vector3(0f, .4f, .4f), null, null, size: .55f);
+                Component sphere = MakeBody(world, new Vector3(-.65f, .275f, .4f), null, null, sphere: true, size: .55f);
+                Rigidbody target = (Rigidbody)Ctx.BodyField.GetValue(cube)!;
+                Rigidbody incoming = (Rigidbody)Ctx.BodyField.GetValue(sphere)!;
+                for (int i = 0; i < Mathf.CeilToInt(2f / dt); i++)
+                    StepWorld(world, dt, ref time);
+
+                Assert(target.IsSleeping(), $"target cube must sleep before impact at dt={dt:R}");
+                Vector3 initial = target.position;
+                incoming.position = new Vector3(initial.x - .65f, .275f, initial.z);
+                incoming.linearVelocity = Vector3.right * .3f;
+                incoming.angularVelocity = Vector3.back * (.3f / .275f);
+                Physics.SyncTransforms();
+                Collider cubeCollider = target.GetComponentInChildren<MeshCollider>();
+                Collider sphereCollider = incoming.GetComponentInChildren<SphereCollider>();
+                bool woke = false;
+                float maxDepth = 0f;
+                for (int i = 0; i < Mathf.CeilToInt(1.4f / dt); i++)
+                {
+                    StepWorld(world, dt, ref time);
+                    woke |= !target.IsSleeping();
+                    if (Physics.ComputePenetration(
+                            sphereCollider, incoming.position, incoming.rotation,
+                            cubeCollider, target.position, target.rotation,
+                            out _, out float depth))
+                    {
+                        maxDepth = Mathf.Max(maxDepth, depth);
+                    }
+                }
+
+                Assert(woke, $"slow sphere contact must wake the cube at dt={dt:R}");
+                Assert(maxDepth < .005f, $"slow sphere must not penetrate a sleeping cube at dt={dt:R}; penetration={maxDepth:R}");
+                DestroyBody(sphere);
+                DestroyBody(cube);
+            }
+        }
+
+        private static void RunEdgeSettling(object world, GameObject floor, MeshCollider floorCollider, Type manager)
+        {
+            ConfigureCapturedEnclosure(floor, floorCollider, manager);
+            NewLightSource(.02f, endLength: 0f);
+            Vector3 start = new(-1.1498605f, .247090638f, -.356608421f);
+            Component component = MakeBody(world, start, null, null, size: .55f);
+            Rigidbody body = (Rigidbody)Ctx.BodyField.GetValue(component)!;
+            body.position = start;
+            body.rotation = new Quaternion(.566234946f, -.5473055f, .453689963f, -.417133272f);
+            body.linearVelocity = new Vector3(.0629095063f, -.0395250022f, .0392940156f);
+            body.angularVelocity = new Vector3(.162999779f, -.009367382f, -.257029146f);
+            Physics.SyncTransforms();
+            const float dt = .02f;
+            Time.fixedDeltaTime = dt;
+            float time = 0f;
+            float maxSpeed = 0f;
+            float maxSpin = 0f;
+            for (int i = 0; i < 300; i++)
+            {
+                StepWorld(world, dt, ref time);
+                if (i < 199)
+                    continue;
+
+                maxSpeed = Mathf.Max(maxSpeed, body.linearVelocity.magnitude);
+                maxSpin = Mathf.Max(maxSpin, body.angularVelocity.magnitude);
+            }
+
+            Assert(maxSpeed < .001f && maxSpin < .01f,
+                $"cube must settle at the floor-light edge; observed {maxSpeed:F6} m/s and {maxSpin:F6} rad/s");
+            Assert(Vector3.Distance(body.position, start) < .03f, "cube must stay at the light edge, not fall off to settle");
+            DestroyBody(component);
+        }
+
+        private static Component MakeBody(object world, Vector3 position, float? rotationalResistance, bool? floorAssistance, bool sphere = false, float size = .5f)
         {
             GameObject root = new(sphere ? "step impact sphere" : "step impact cube");
             Resources.Add(root);
             root.transform.position = position;
             root.transform.rotation = Quaternion.identity;
-            root.transform.localScale = Vector3.one * .5f;
+            root.transform.localScale = Vector3.one * size;
             Component component = root.AddComponent(Ctx.Grabbable);
             Ctx.ConfigurePhysicsWorld.Invoke(component, new[] { world });
             Ctx.Initialize.Invoke(component, new object[] { Ctx.Enclosure, sphere, Ctx.BodyMaterial, Ctx.Ownership });
@@ -654,7 +969,7 @@ namespace ChromaGLS.FerrofluidBundle
                 UnityEngine.Object.DestroyImmediate(physicsRoot);
         }
 
-        private static object NewLightSource(float height)
+        private static object NewLightSource(float height, float endLength = 2f)
         {
             object config = Activator.CreateInstance(Ctx.Config, nonPublic: true)!;
             object store = Activator.CreateInstance(
@@ -667,7 +982,7 @@ namespace ChromaGLS.FerrofluidBundle
                 .GetMethod("CreateDefault", BindingFlags.Instance | BindingFlags.NonPublic)!
                 .Invoke(store, new object[] { Enum.Parse(Plugin.GetType("ChromaGLS.Settings.MenuLightType", true)!, "Floor") })!;
             def.GetType().GetProperty("Height")!.SetValue(def, height);
-            def.GetType().GetProperty("EndLength")!.SetValue(def, 2f);
+            def.GetType().GetProperty("EndLength")!.SetValue(def, endLength);
             object[] arguments = { Ctx.Enclosure, Vector3.zero, Vector3.forward, def, null };
             bool created = (bool)Plugin.GetType("ChromaGLS.Settings.MenuLightGeometry", true)!
                 .GetMethod("TryCreate", BindingFlags.Static | BindingFlags.NonPublic)!

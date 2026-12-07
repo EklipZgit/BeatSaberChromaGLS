@@ -306,6 +306,10 @@ namespace ChromaGLS.Settings
         [UsedImplicitly]
         [UIAction("ferro-open")]
         private void OpenFerroTweaks() => _ferroUI.Open(_ferrofluidPreviewAnchor);
+
+        [UsedImplicitly]
+        [UIAction("performance-open")]
+        private void OpenPerformanceTweaks() => _ferroUI.OpenPerformance(_ferrofluidPreviewAnchor);
 #endif
 
     }

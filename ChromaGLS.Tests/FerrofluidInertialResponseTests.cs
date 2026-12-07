@@ -139,7 +139,9 @@ internal sealed class FerrofluidInertialResponseTests
     public void GravityBiasVanishesInFreefallAndImpactLoadsOppositeFaces()
     {
         object settings = CreateSettings(0.48f);
-        Vector3 gravity = Vector3.down * (9.8f * 1.15f);
+        Type physics = Assembly.Load("ChromaGLS").GetType("ChromaGLS.Settings.FerrofluidGrabPhysics", true)!;
+        float gravityMagnitude = (float)physics.GetField("GravityMagnitude", BindingFlags.Static | BindingFlags.NonPublic)!.GetRawConstantValue()!;
+        Vector3 gravity = Vector3.down * gravityMagnitude;
         Vector3 top = Vector3.up * 0.5f;
         Vector3 bottom = -top;
         float Load(Vector3 point, Vector3 bodyAcceleration) => InertialLoad(

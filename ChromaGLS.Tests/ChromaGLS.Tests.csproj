@@ -23,6 +23,10 @@
     <DefineConstants>$(DefineConstants);PRE_V1_40_8</DefineConstants>
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$(FerrofluidTweaks)' == 'true'">
+    <DefineConstants>$(DefineConstants);FERROFLUID_TWEAKS</DefineConstants>
+  </PropertyGroup>
+
   <ItemGroup>
     <Content Include="Fixtures\**\*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

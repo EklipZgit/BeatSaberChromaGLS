@@ -216,7 +216,7 @@ public class ReflectionQualityTests
     private static PropertyInfo FindBinding(Type type, string value)
     {
         PropertyInfo? result = type.GetProperties(Instance).SingleOrDefault(property => property.GetCustomAttributes(true)
-            .Any(attribute => attribute.GetType().Name == "UIValue" && (string?)attribute.GetType().GetProperty("Id")!.GetValue(attribute) == value));
+            .Any(attribute => attribute.GetType().Name == "UIValue" && (string?)(attribute.GetType().GetProperty("Id")?.GetValue(attribute) ?? attribute.GetType().GetField("id")?.GetValue(attribute)) == value));
         Assert.That(result, Is.Not.Null, "The dropdown must bind the compiled UI property " + value + ".");
         return result!;
     }

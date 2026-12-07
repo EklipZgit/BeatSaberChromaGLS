@@ -10,6 +10,7 @@ namespace ChromaGLS.Settings
         private readonly Config _config;
         private readonly Action<Config> _apply;
         private readonly Config _opening = new();
+        private Action<Config, Config> _copy = FerrofluidTweakSettings.Copy;
 
         internal FerrofluidTweakEditSession(Config config, Action<Config> apply)
         {
@@ -19,9 +20,16 @@ namespace ChromaGLS.Settings
 
         internal bool IsEditing { get; private set; }
 
-        internal void Open()
+        internal void Open() => OpenWith(FerrofluidTweakSettings.Copy);
+
+        internal void OpenTuning() => OpenWith(FerrofluidTweakSettings.CopyTuning);
+
+        internal void OpenPerformance() => OpenWith(FerrofluidTweakSettings.CopyPerformance);
+
+        private void OpenWith(Action<Config, Config> copy)
         {
-            FerrofluidTweakSettings.Copy(_config, _opening);
+            _copy = copy;
+            _copy(_config, _opening);
             IsEditing = true;
         }
 
@@ -39,7 +47,7 @@ namespace ChromaGLS.Settings
             if (!IsEditing)
                 return;
 
-            FerrofluidTweakSettings.Copy(new Config(), _config);
+            _copy(new Config(), _config);
             _apply(_config);
         }
 
@@ -53,7 +61,7 @@ namespace ChromaGLS.Settings
             if (!IsEditing)
                 return;
 
-            FerrofluidTweakSettings.Copy(_opening, _config);
+            _copy(_opening, _config);
             _apply(_config);
             IsEditing = false;
         }

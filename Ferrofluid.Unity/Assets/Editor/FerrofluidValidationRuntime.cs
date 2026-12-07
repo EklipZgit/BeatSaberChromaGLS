@@ -45,7 +45,7 @@ namespace ChromaGLS.FerrofluidBundle
             loggerProperty.SetValue(null, Activator.CreateInstance(logger.CreateType()!));
         }
 
-        internal FerrofluidValidationRuntime(string shapeName, object config)
+        internal FerrofluidValidationRuntime(string shapeName, object config, bool spikesAllowed = true)
         {
             _gameObject = new GameObject("Ferrofluid validation", typeof(MeshFilter), typeof(MeshRenderer));
             _type = Plugin.GetType("ChromaGLS.Settings.FerrofluidGpuSimulation", true)!;
@@ -62,18 +62,33 @@ namespace ChromaGLS.FerrofluidBundle
                     Texture2D.whiteTexture,
                     Texture2D.whiteTexture,
                 });
-            Simulation = _type.GetConstructor(
-                Instance,
-                null,
-                new[] { typeof(MeshFilter), typeof(MeshRenderer), resourceType, config.GetType(), shapeType },
-                null)!.Invoke(new[]
-                {
-                    (object)_gameObject.GetComponent<MeshFilter>(),
-                    _gameObject.GetComponent<MeshRenderer>(),
-                    resources,
-                    config,
-                    Enum.Parse(shapeType, shapeName),
-                });
+            object shape = Enum.Parse(shapeType, shapeName);
+            Simulation = spikesAllowed
+                ? _type.GetConstructor(
+                    Instance,
+                    null,
+                    new[] { typeof(MeshFilter), typeof(MeshRenderer), resourceType, config.GetType(), shapeType },
+                    null)!.Invoke(new object[]
+                    {
+                        _gameObject.GetComponent<MeshFilter>(),
+                        _gameObject.GetComponent<MeshRenderer>(),
+                        resources,
+                        config,
+                        shape,
+                    })
+                : _type.GetConstructor(
+                    Instance,
+                    null,
+                    new[] { typeof(MeshFilter), typeof(MeshRenderer), resourceType, config.GetType(), shapeType, typeof(bool) },
+                    null)!.Invoke(new object[]
+                    {
+                        _gameObject.GetComponent<MeshFilter>(),
+                        _gameObject.GetComponent<MeshRenderer>(),
+                        resources,
+                        config,
+                        shape,
+                        spikesAllowed,
+                    });
             CaptureResources();
         }
 

@@ -1,14 +1,14 @@
 # Building and Contributing
 
-[Project overview](README.md) | [Using ChromaGLS](UsingChromaGLS.md)
+[Project overview](README.md) | [Installing ChromaGLS](InstallingChromaGLS.md) | [Using ChromaGLS](UsingChromaGLS.md)
 
-This document covers development setup, builds, tests, and implementation details. Players and mappers should start with [Using ChromaGLS](UsingChromaGLS.md).
+This document covers development setup, builds, tests, and implementation details.
 
 ## Prerequisites
 
 - PowerShell 7 or newer (`pwsh`).
 - .NET SDK with support for the project's `net48` target. GitHub Actions uses .NET SDK 8.
-- A modded Beat Saber installation for each version you want to build, including the [runtime dependencies](UsingChromaGLS.md#installation).
+- A modded Beat Saber installation for each version you want to build, including the [runtime dependencies](InstallingChromaGLS.md#installation).
 - Unity matching [Ferrofluid.Unity/ProjectSettings/ProjectVersion.txt](Ferrofluid.Unity/ProjectSettings/ProjectVersion.txt), with Windows build support, for the initial local shader-bundle build.
 - Access to the Aeroluna GitHub Packages NuGet feed.
 

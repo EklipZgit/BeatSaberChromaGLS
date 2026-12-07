@@ -40,7 +40,7 @@ internal sealed class TestHostExitTests
             WorkingDirectory = runDirectory,
         };
         string args = Quote(assembly)
-            + " --test=" + typeof(ParabolicFloorLightSettingsTests).FullName + "." + nameof(ParabolicFloorLightSettingsTests.GeneratedStorePersistsAllFourteenThroughJsonRoundTrip)
+            + " --test=" + typeof(TestHostExitTests).FullName + "." + nameof(StartsForegroundLogger)
             + " --workers=0 --result=" + Quote(xmlPath) + " --work=" + Quote(runDirectory);
         start.Arguments = args;
 
@@ -87,6 +87,16 @@ internal sealed class TestHostExitTests
         Assert.That(summary, Is.Not.Null);
         Assert.That(summary!.Attributes!["passed"]!.Value, Is.EqualTo("1"));
         Assert.That(summary.Attributes["failed"]!.Value, Is.EqualTo("0"));
+    }
+
+    [Test]
+    [Explicit("Run in the child host so its exit tests logger shutdown.")]
+    public void StartsForegroundLogger()
+    {
+        _ = new IPA.Logging.StandardLogger("ChromaGLS test host exit");
+        Assert.That(IPA.Logging.StandardLogger.logThread, Is.Not.Null);
+        Assert.That(IPA.Logging.StandardLogger.logThread!.IsAlive, Is.True);
+        Assert.That(IPA.Logging.StandardLogger.logThread.IsBackground, Is.False);
     }
 
     private static string Quote(string value) => $"\"{value}\"";

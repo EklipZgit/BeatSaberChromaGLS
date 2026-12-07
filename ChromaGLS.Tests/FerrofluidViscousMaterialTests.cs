@@ -82,10 +82,12 @@ internal sealed class FerrofluidViscousMaterialTests
         Type simulation = DeformationType.Assembly.GetType("ChromaGLS.Settings.FerrofluidGpuSimulation", true)!;
         MethodInfo method = simulation.GetMethod("EvaluatePrimitiveFluidAcceleration", BindingFlags.Static | BindingFlags.NonPublic)!;
         Vector3 Evaluate(Vector3 acceleration) => (Vector3)method.Invoke(null, [acceleration])!;
+        Type physics = Assembly.Load("ChromaGLS").GetType("ChromaGLS.Settings.FerrofluidGrabPhysics", true)!;
+        float gravityMagnitude = (float)physics.GetField("GravityMagnitude", BindingFlags.Static | BindingFlags.NonPublic)!.GetRawConstantValue()!;
 
         Vector3 rest = Evaluate(Vector3.zero);
-        Assert.That(rest.y, Is.EqualTo((9.8f * 1.15f) * 0.025f).Within(0.00001f));
-        Assert.That(Evaluate(Vector3.down * (9.8f * 1.15f)).magnitude, Is.LessThan(0.00001f));
+        Assert.That(rest.y, Is.EqualTo(gravityMagnitude * 0.025f).Within(0.00001f));
+        Assert.That(Evaluate(Vector3.down * gravityMagnitude).magnitude, Is.LessThan(0.00001f));
 
         Vector3 impact = Evaluate(new Vector3(12f, 1000f, -7f));
         Assert.That(impact.x, Is.EqualTo(12f));

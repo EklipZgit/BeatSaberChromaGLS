@@ -3,9 +3,16 @@ namespace ChromaGLS.Settings
     // Shared explicit copy for every session-only [Ignore] tweak property. Save/cancel/reset
     // all route through this so the modal cannot drift from the shipped property set; the
     // persisted toggles (Enabled/Cube/Sphere/Border/floor light) are deliberately excluded.
+    // The tuning and performance modals snapshot disjoint subsets so one cannot reset the other.
     internal static class FerrofluidTweakSettings
     {
         internal static void Copy(Config source, Config destination)
+        {
+            CopyTuning(source, destination);
+            CopyPerformance(source, destination);
+        }
+
+        internal static void CopyTuning(Config source, Config destination)
         {
             destination.FerrofluidSpikesEnabled = source.FerrofluidSpikesEnabled;
             destination.FerrofluidBodyEnabled = source.FerrofluidBodyEnabled;
@@ -27,13 +34,11 @@ namespace ChromaGLS.Settings
             destination.FerrofluidSpikeBaseSize = source.FerrofluidSpikeBaseSize;
             destination.FerrofluidSpikeHeightScale = source.FerrofluidSpikeHeightScale;
             destination.FerrofluidSpikeMoundCurvature = source.FerrofluidSpikeMoundCurvature;
-            destination.FerrofluidSpikeDensity = source.FerrofluidSpikeDensity;
             destination.FerrofluidSpikeBaseCutoff = source.FerrofluidSpikeBaseCutoff;
             destination.ParticleMass = source.ParticleMass;
             destination.RestDensity = source.RestDensity;
             destination.GasConstant = source.GasConstant;
             destination.Viscosity = source.Viscosity;
-            destination.SimulationSteps = source.SimulationSteps;
             destination.MagnetRadius = source.MagnetRadius;
             destination.MagnetMaximumSlide = source.MagnetMaximumSlide;
             destination.MagnetSlideFraction = source.MagnetSlideFraction;
@@ -66,8 +71,6 @@ namespace ChromaGLS.Settings
             destination.FerrofluidPrimitiveFlattenExponent = source.FerrofluidPrimitiveFlattenExponent;
             destination.FerrofluidPrimitiveGlobalFlatten = source.FerrofluidPrimitiveGlobalFlatten;
             destination.FerrofluidSphereBulgeScale = source.FerrofluidSphereBulgeScale;
-            destination.FerrofluidCubeSpikeDensity = source.FerrofluidCubeSpikeDensity;
-            destination.FerrofluidSphereSpikeDensity = source.FerrofluidSphereSpikeDensity;
             destination.FerrofluidCubeRoundness = source.FerrofluidCubeRoundness;
             destination.FerrofluidFloorAssistanceEnabled = source.FerrofluidFloorAssistanceEnabled;
             destination.FerrofluidCubeFloorFriction = source.FerrofluidCubeFloorFriction;
@@ -86,6 +89,18 @@ namespace ChromaGLS.Settings
             destination.FerrofluidHomeSoftRange = source.FerrofluidHomeSoftRange;
             destination.FerrofluidHomeTravelLimit = source.FerrofluidHomeTravelLimit;
             destination.FerrofluidHomeDampingGain = source.FerrofluidHomeDampingGain;
+        }
+
+        internal static void CopyPerformance(Config source, Config destination)
+        {
+            destination.SimulationSteps = source.SimulationSteps;
+            destination.FerrofluidSpikeDensity = source.FerrofluidSpikeDensity;
+            destination.FerrofluidCubeSpikeDensity = source.FerrofluidCubeSpikeDensity;
+            destination.FerrofluidSphereSpikeDensity = source.FerrofluidSphereSpikeDensity;
+            destination.FluidMeshResolution = source.FluidMeshResolution;
+            destination.FluidHeightMapSize = source.FluidHeightMapSize;
+            destination.FerroMeshResolution = source.FerroMeshResolution;
+            destination.FerroHeightMapSize = source.FerroHeightMapSize;
         }
     }
 }

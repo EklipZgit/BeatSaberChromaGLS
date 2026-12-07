@@ -94,14 +94,14 @@ namespace ChromaGLS.Settings
         internal const float MaximumGrabAcceleration = 200f;
         internal const float HandGrabDistance = 0.08f;
         internal const float EnclosureRestitution = FloorRestitution;
-        internal const float DefaultCubeFaceDampingStrength = 1.2f;
+        internal const float DefaultCubeFaceDampingStrength = 0f;
         internal const float DefaultCubeFaceDampingExponent = 2f;
         internal const float DefaultCubeFaceDampingStartAngle = 10f;
         internal const float FloorFriction = 0.15f;
         internal const float MaximumCubeFloorFriction = 2f;
         internal const float DefaultFloorFriction = 0.34f;
-        internal const float DefaultCubeFloorFriction = 0.27f;
-        internal const float DefaultCubeFloorStaticFriction = 0.25f;
+        internal const float DefaultCubeFloorFriction = .14f;
+        internal const float DefaultCubeFloorStaticFriction = .14f;
         internal const float DefaultCubeCornerFriction = 0.02115f;
         internal const float CubeCornerFrictionGain = 1.5f;
         internal const float DefaultCubeFaceLandingStrength = 0f;
@@ -114,16 +114,12 @@ namespace ChromaGLS.Settings
         // bounce the incoming speed already justifies.
         internal const float DefaultCubeImpactMaximumKickSpeed = 2f;
 
-        // Collision-only angular response divisor; the real inertia tensor and free spin never change.
-        // Older engines only support the diagonal-corner bias, so their default keeps the legacy 2x.
-#if PRE_V1_40_8
-        internal const float DefaultCubeImpactRotationalResistance = 2f;
-#else
-        internal const float DefaultCubeImpactRotationalResistance = 16f;
-#endif
+        // Default to the real inertia; a collision-only spin bias remains available in tweaks.
+        internal const float DefaultCubeImpactRotationalResistance = 1f;
         internal const int EnclosureLayer = 3;
 
         internal const float FloorRestitution = 0.468f;
+        internal const float PrecisionContactOffset = .0001f;
         internal const float ControllerMaximumAcceleration = 12f;
         internal const float MaximumAngularSpeed = 30f * 2f * Mathf.PI;
 
@@ -135,7 +131,7 @@ namespace ChromaGLS.Settings
         private const float FluidSpringMaximumStep = 0.008f;
         private const float RearPlaneDistance = 5f;
         internal const float MenuEnclosureRadiusScale = 1.01648736f;
-        internal const float SphereWallFriction = 0.6f;
+        internal const float WallFriction = .05f;
         private const float MinimumEnclosureRadius = 0.5f;
 
         private const float SphereFloorSpinDamping = 0.075f;
@@ -149,6 +145,7 @@ namespace ChromaGLS.Settings
             1.05f * 1.05f * 0.9f * 0.9f * 0.9f * (1f - ((1f - (FloorRestitution * FloorRestitution)) / 3f)));
 
         private static readonly float SphereContactVelocityScale = Mathf.Sqrt(1.05f * 1.05f * 0.9f * 0.9f);
+        private static readonly float SphereMinimumReboundSpeed = Mathf.Sqrt(2f * GravityMagnitude * .001f);
 
         internal static float EvaluateSphereContactRestitution(float pairedRestitution)
             => Mathf.Max(SphereRestitution, pairedRestitution * SphereContactVelocityScale);
@@ -403,6 +400,15 @@ namespace ChromaGLS.Settings
             return CubeCornerFrictionGain * (floor > bodyFriction ? bodyFriction / floor : 1f);
         }
 
+        internal static float EvaluateCubeShellInertia(Vector3 solidTensor)
+        {
+            // Removing a similar core removes mass as size^3 and inertia as size^5.
+            const float cavityScale = .9f;
+            const float cavityVolume = cavityScale * cavityScale * cavityScale;
+            const float inertiaScale = (1f - (cavityVolume * cavityScale * cavityScale)) / (1f - cavityVolume);
+            return ((solidTensor.x + solidTensor.y + solidTensor.z) / 3f) * inertiaScale;
+        }
+
         // Manual snaps may only cover contact slop plus one step of downward travel so a
         // shrinking support radius cannot drag the center down centimeters in a single step.
         internal static bool ShouldSnapFloorContact(
@@ -423,22 +429,41 @@ namespace ChromaGLS.Settings
             return gap <= 0.002f + stepTravel;
         }
 
-        // Unity's global bounce cutoff can erase visibly energetic sphere rebounds. The
-        // cached incoming velocity precedes the pending gravity applied by the solver.
+        // The owned floor knows the exact remaining gap, so the impact speed comes from the
+        // real potential energy of the fall rather than one pending-gravity step.
+        internal static float EvaluateSphereFloorImpactSpeedSquared(float incomingVerticalVelocity, float floorGap)
+            => (incomingVerticalVelocity * incomingVerticalVelocity) + (2f * GravityMagnitude * Mathf.Max(0f, floorGap));
+
+        // Unity's global bounce cutoff can erase visibly energetic sphere rebounds.
         internal static float EvaluateSphereFloorReboundVelocity(
             float incomingVerticalVelocity,
             float resolvedVerticalVelocity,
-            float deltaTime,
+            float floorGap,
             float bounceThreshold)
-            => EvaluateSphereSurfaceReboundVelocity(
-                incomingVerticalVelocity,
-                resolvedVerticalVelocity,
-                deltaTime,
-                bounceThreshold,
-                SphereRestitution);
+        {
+            if (incomingVerticalVelocity > 0f)
+                return resolvedVerticalVelocity;
 
-        // Fine tail steps let falling contacts continue below a millimetre. Keep the rest
-        // guard so gravity alone never restarts a settled body.
+            float impactSpeed = Mathf.Sqrt(EvaluateSphereFloorImpactSpeedSquared(incomingVerticalVelocity, floorGap));
+            return EvaluateSphereReboundVelocity(impactSpeed, resolvedVerticalVelocity, bounceThreshold, SphereRestitution);
+        }
+
+        private static float EvaluateSphereReboundVelocity(
+            float impactSpeed,
+            float resolvedVerticalVelocity,
+            float bounceThreshold,
+            float restitution)
+        {
+            float reboundSpeed = impactSpeed * restitution;
+            if (impactSpeed >= bounceThreshold || reboundSpeed < SphereMinimumReboundSpeed)
+                return resolvedVerticalVelocity;
+
+            return Mathf.Max(resolvedVerticalVelocity, reboundSpeed);
+        }
+
+        // Other supports have no authoritative height, so falling contacts keep the legacy
+        // pending-gravity estimate. The rest guard keeps gravity alone from restarting a
+        // settled body.
         internal static float EvaluateSphereSurfaceReboundVelocity(
             float incomingVerticalVelocity,
             float resolvedVerticalVelocity,
@@ -450,11 +475,7 @@ namespace ChromaGLS.Settings
             if (incomingVerticalVelocity >= -gravityStep)
                 return resolvedVerticalVelocity;
 
-            float impactSpeed = -incomingVerticalVelocity + gravityStep;
-            if (impactSpeed < 0.08f || impactSpeed >= bounceThreshold)
-                return resolvedVerticalVelocity;
-
-            return Mathf.Max(resolvedVerticalVelocity, impactSpeed * restitution);
+            return EvaluateSphereReboundVelocity(-incomingVerticalVelocity + gravityStep, resolvedVerticalVelocity, bounceThreshold, restitution);
         }
 
         // Adjacent vertex heights identify edge contact without penalizing a smoothly tilted top.
@@ -487,26 +508,22 @@ namespace ChromaGLS.Settings
                     >= 3f * (active ? 0.90f * 0.90f : 0.95f * 0.95f) * omegaMagnitudeSquared;
         }
 
-        // Angular-state-only predicate: fast spin returns a solver-bias scale.
-        // The caller applies it to a cube's own external contact pairs, excluding the
-        // configured floor; slow bodies keep the native tensor. Engines older than 1.40.8
-        // lack the contact velocities and impulse controls the ghost filter and cap need,
-        // so they keep the existing 2x diagonal-only bias unchanged.
-        internal static float EvaluateCubeImpactInverseInertiaScale(Vector3 localAngularVelocity)
-            => EvaluateConfiguredCubeImpactInverseInertiaScale(localAngularVelocity, DefaultCubeImpactRotationalResistance);
-
-        internal static float EvaluateConfiguredCubeImpactInverseInertiaScale(Vector3 localAngularVelocity, float rotationalResistance)
+        // Older engines still limit opt-in spin resistance to a diagonal corner spin.
+        internal static bool IsCubeImpactSpinActive(Vector3 localAngularVelocity)
         {
             if (localAngularVelocity.sqrMagnitude < 4f * Mathf.PI * Mathf.PI)
-                return 1f;
+                return false;
 #if PRE_V1_40_8
-            return IsCubeCornerSpin(active: true, localAngularVelocity)
-                ? 1f / Mathf.Clamp(rotationalResistance, 1f, 16f)
-                : 1f;
+            return IsCubeCornerSpin(active: true, localAngularVelocity);
 #else
-            return 1f / Mathf.Clamp(rotationalResistance, 1f, 16f);
+            return true;
 #endif
         }
+
+        internal static float EvaluateConfiguredCubeImpactInverseInertiaScale(Vector3 localAngularVelocity, float rotationalResistance)
+            => IsCubeImpactSpinActive(localAngularVelocity)
+                ? 1f / Mathf.Clamp(rotationalResistance, 1f, 16f)
+                : 1f;
 
         // Substeps bound each step's rotation to twenty degrees; spheres always contribute one.
         internal static int EvaluateCubePhysicsSubsteps(float angularSpeed, float deltaTime)
@@ -775,8 +792,8 @@ namespace ChromaGLS.Settings
             Quaternion rotation)
             => ClampEnclosurePositionCore(enclosure, shape, position, rotation, constrainFloor: false);
 
-        // Held targets keep the analytic floor so a controller cannot shove the body through the
-        // ground; free bodies leave it to the real physics floor for actual contact and rebound.
+        // constrainFloor keeps the analytic floor so a caller cannot shove a body through the
+        // ground; the wall-only path leaves the floor to the real physics contacts.
         private static Vector3 ClampEnclosurePositionCore(
             FerrofluidGrabEnclosure enclosure,
             FerrofluidGrabShape shape,

@@ -1,4 +1,5 @@
 using System;
+using IPA.Logging;
 using System.Reflection;
 using NUnit.Framework;
 
@@ -25,31 +26,38 @@ public class MenuLightGameplayTests
         Assert.That(Get(config, "ParabolicFloorLightEnabled"), Is.True, "runtime suspension is not a saved edit");
     }
 
-    [Test]
-    public void ReturningToMenuRestoresSavedMasterWithoutWritingTheStore()
+    [TestCase(false)]
+    [TestCase(true)]
+    public void ReturningWithoutAMenuScenePreservesSavedMaster(bool savedEnabled)
     {
         object config = New("Config");
-        Set(config, "ParabolicFloorLightEnabled", true);
+        Set(config, "ParabolicFloorLightEnabled", savedEnabled);
         object light = New("ParabolicFloorLight", config);
         object originalJson = Get(config, "MenuLightsJson");
-        Invoke(light, "SetEnabled", true);
-        Invoke(light, "SetMenuActive", false);
-        Invoke(light, "SetMenuActive", true);
-        Assert.That(Enabled(light), Is.True);
-        Assert.That(Get(config, "MenuLightsJson"), Is.EqualTo(originalJson));
+        PropertyInfo log = Assembly.Load("ChromaGLS").GetType("ChromaGLS.Plugin", true)!.GetProperty("Log", BindingFlags.Static | BindingFlags.NonPublic)!;
+        object? previous = log.GetValue(null);
+        try
+        {
+            log.SetValue(null, new FixtureLogger());
+            Invoke(light, "SetMenuActive", false);
+            Invoke(light, "SetEnabled", true);
+            Invoke(light, "SetMenuActive", true);
+            Assert.That(Enabled(light), Is.False, "a scene-less rebuild must leave the lights suspended");
+            Assert.That(Get(config, "ParabolicFloorLightEnabled"), Is.EqualTo(savedEnabled));
+            Assert.That(Get(config, "MenuLightsJson"), Is.EqualTo(originalJson));
+        }
+        finally
+        {
+            log.SetValue(null, previous);
+            ((IDisposable)light).Dispose();
+        }
     }
 
-    [Test]
-    public void ReturningToMenuRespectsTheSavedDisabledMaster()
+    private sealed class FixtureLogger : IPA.Logging.Logger
     {
-        object config = New("Config");
-        Set(config, "ParabolicFloorLightEnabled", false);
-        object light = New("ParabolicFloorLight", config);
-        Invoke(light, "SetMenuActive", false);
-        Invoke(light, "SetEnabled", true);
-        Invoke(light, "SetMenuActive", true);
-        Assert.That(Enabled(light), Is.False);
-        Assert.That(Get(config, "ParabolicFloorLightEnabled"), Is.False);
+        public override void Log(Level level, string message)
+        {
+        }
     }
 
     private static object New(string name, params object[] args)
