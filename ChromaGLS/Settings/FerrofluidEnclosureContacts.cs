@@ -36,9 +36,9 @@ namespace ChromaGLS.Settings
                 Quaternion.LookRotation(enclosure.RearNormal, Vector3.up));
             _material = new FerroMaterial("ChromaGLS Ferrofluid Wall Contact")
             {
-                dynamicFriction = FerrofluidGrabPhysics.SphereWallFriction,
-                staticFriction = FerrofluidGrabPhysics.SphereWallFriction,
-                frictionCombine = FerroMaterialCombine.Average,
+                dynamicFriction = FerrofluidGrabPhysics.WallFriction,
+                staticFriction = FerrofluidGrabPhysics.WallFriction,
+                frictionCombine = FerroMaterialCombine.Minimum,
                 bounciness = 0f,
                 bounceCombine = FerroMaterialCombine.Minimum,
                 hideFlags = HideFlags.DontSave,

@@ -914,10 +914,12 @@ Shader "ChromaGLS/FerrofluidSurface"
             float4 derivativesX = FerrofluidBsplineDerivatives(texelFrac.x) * _HeightMapTex_TexelSize.z;
             float4 derivativesY = FerrofluidBsplineDerivatives(texelFrac.y) * _HeightMapTex_TexelSize.w;
 
+#if !defined(FERROFLUID_DENSITY_ONLY)
             float bulgeFieldStrength = min(_MagneticFieldStrength, _MagnetHeightStrengthCap);
             float globalSpikeFlatten = _SurfaceShapeMode > 0.5
                 ? saturate(_PrimitiveGlobalSpikeFlatten * bulgeFieldStrength)
                 : 0.0;
+#endif
 
             FerrofluidSurfaceField field;
             field.offset = 0.0;
@@ -935,6 +937,8 @@ Shader "ChromaGLS/FerrofluidSurface"
                     // Fold each tap, not just the requested UV, so both copies of an edge share one neighborhood.
                     float2 tapUv = SurfaceHeightUv((texelBase + float2(column - 1, row - 1) + 0.5) * _HeightMapTex_TexelSize.xy);
                     float4 height = tex2Dlod(_HeightMapTex, float4(tapUv, 0.0, 0.0));
+                    float tapDensity = height.b;
+#if !defined(FERROFLUID_DENSITY_ONLY)
                     float2 particleUv = FerrofluidParticleUv((int)round(height.g));
                     float3 direction;
                     float instantHeightScale;
@@ -943,22 +947,28 @@ Shader "ChromaGLS/FerrofluidSurface"
                     float spring = tex2Dlod(_SpringStateTex, float4(particleUv, 0.0, 0.0)).x;
                     float selectedHeight = lerp(height.r, height.a, sharpening) * _SpikesEnabled;
                     float3 tapOffset = direction * selectedHeight * spring * _FluidHeightScale * (1.0 - globalSpikeFlatten);
-                    float tapDensity = height.b;
                     float lutHeightScale = _SurfaceShapeMode > 0.5 ? max(spring - 0.26, 0.0) : spring;
                     float tapFilm = selectedHeight * lutHeightScale * (1.0 - globalSpikeFlatten);
+#endif
 
                     float weightXY = weightsY[row] * weightsX[column];
+#if !defined(FERROFLUID_DENSITY_ONLY)
                     field.offset += tapOffset * weightXY;
                     field.offsetDu += tapOffset * (weightsY[row] * derivativesX[column]);
                     field.offsetDv += tapOffset * (derivativesY[row] * weightsX[column]);
+#endif
                     field.density += tapDensity * weightXY;
                     field.densityDu += tapDensity * (weightsY[row] * derivativesX[column]);
                     field.densityDv += tapDensity * (derivativesY[row] * weightsX[column]);
+#if !defined(FERROFLUID_DENSITY_ONLY)
                     field.film += tapFilm * weightXY;
+#endif
                 }
             }
 
+#if !defined(FERROFLUID_DENSITY_ONLY)
             field.film /= max(_HeightFactor * _MaximumHeight, 0.000001);
+#endif
             return field;
         }
 
@@ -1559,6 +1569,7 @@ Shader "ChromaGLS/FerrofluidSurface"
             #pragma multi_compile_local _ FERROFLUID_CACHED_DEFORMATION
             #pragma multi_compile_local _ FERROFLUID_CACHED_NORMALS
             #pragma multi_compile_local _ FERROFLUID_DITHER_FADE
+            #pragma multi_compile_local _ FERROFLUID_DENSITY_ONLY
             #pragma multi_compile _ FERROFLUID_ENVIRONMENT_CAPTURE
             ENDCG
         }
@@ -1620,6 +1631,7 @@ Shader "ChromaGLS/FerrofluidSurface"
             #pragma vertex FerrofluidWorldPositionVertex
             #pragma fragment FerrofluidWorldPositionFragment
             #pragma multi_compile_local _ FERROFLUID_CACHED_DEFORMATION
+            #pragma multi_compile_local _ FERROFLUID_DENSITY_ONLY
             ENDCG
         }
 
@@ -1658,6 +1670,7 @@ Shader "ChromaGLS/FerrofluidSurface"
             #pragma vertex FerrofluidShadowMaskVertex
             #pragma fragment FerrofluidShadowMaskFragment
             #pragma multi_compile_local _ FERROFLUID_CACHED_DEFORMATION
+            #pragma multi_compile_local _ FERROFLUID_DENSITY_ONLY
             ENDCG
         }
 
@@ -1694,6 +1707,7 @@ Shader "ChromaGLS/FerrofluidSurface"
             #pragma multi_compile_local _ FERROFLUID_CACHED_DEFORMATION
             #pragma multi_compile_local _ FERROFLUID_CACHED_NORMALS
             #pragma multi_compile_local _ FERROFLUID_DITHER_FADE
+            #pragma multi_compile_local _ FERROFLUID_DENSITY_ONLY
             #pragma multi_compile _ FERROFLUID_ROOM_REFLECTIONS FERROFLUID_NO_REFLECTIONS
             #pragma multi_compile _ FERROFLUID_SPLIT_MENU_LIGHT_REFLECTIONS
             #pragma multi_compile _ FERROFLUID_ENVIRONMENT_CAPTURE

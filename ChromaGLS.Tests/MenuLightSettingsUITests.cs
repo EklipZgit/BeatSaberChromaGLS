@@ -49,7 +49,15 @@ public class MenuLightSettingsUITests
         controller.GetType().GetMethod("BeginEditor", Flags)!.Invoke(controller, new object?[] { null, (Action)(() => { }) });
         // Inject a real parser so the refresh event binding is exercised end to end.
         Type parserType = Type.GetType("BeatSaberMarkupLanguage.Parser.BSMLParserParams, BSML")!;
-        object parserParams = Activator.CreateInstance(parserType, Flags, null, new object[] { controller }, null)!;
+        ConstructorInfo? withHost = parserType.GetConstructor(Flags, null, new[] { typeof(object) }, null);
+        object parserParams;
+        if (withHost != null)
+            parserParams = withHost.Invoke(new[] { controller });
+        else
+        {
+            parserParams = Activator.CreateInstance(parserType, nonPublic: true)!;
+            parserType.GetField("host", Flags)!.SetValue(parserParams, controller);
+        }
         controller.GetType().GetField("_parserParams", Flags)!.SetValue(controller, parserParams);
         var refreshes = 0;
         parserParams.GetType().GetMethod("AddEvent", Flags)!.Invoke(parserParams, new object[] { "refresh-parabola", (Action)(() => refreshes++) });

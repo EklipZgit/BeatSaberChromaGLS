@@ -25,6 +25,11 @@ namespace ChromaGLS.Settings
         [UIObject("ferro-settings-modal")]
         private GameObject? _modalObject;
 
+        [UIObject("ferro-performance-modal")]
+        private GameObject? _performanceModalObject;
+
+        private bool _performance;
+
         internal FerrofluidSettingsUI(Config config)
             : this(config, Plugin.ApplyFerrofluidSettings)
         {
@@ -668,8 +673,47 @@ namespace ChromaGLS.Settings
             set => Preview(config => config.FerrofluidSphereChartYaw = value);
         }
 
-        internal void Open(RectTransform anchor)
+        [UsedImplicitly]
+        [UIValue("fluid-mesh-resolution")]
+        public float FluidMeshResolution
         {
+            get => _config.FluidMeshResolution;
+            set => Preview(config => config.FluidMeshResolution = Mathf.RoundToInt(value));
+        }
+
+        [UsedImplicitly]
+        [UIValue("fluid-height-map-size")]
+        public float FluidHeightMapSize
+        {
+            get => _config.FluidHeightMapSize;
+            set => Preview(config => config.FluidHeightMapSize = Mathf.RoundToInt(value));
+        }
+
+        [UsedImplicitly]
+        [UIValue("ferro-mesh-resolution")]
+        public float FerroMeshResolution
+        {
+            get => _config.FerroMeshResolution;
+            set => Preview(config => config.FerroMeshResolution = Mathf.RoundToInt(value));
+        }
+
+        [UsedImplicitly]
+        [UIValue("ferro-height-map-size")]
+        public float FerroHeightMapSize
+        {
+            get => _config.FerroHeightMapSize;
+            set => Preview(config => config.FerroHeightMapSize = Mathf.RoundToInt(value));
+        }
+
+        internal void Open(RectTransform anchor) => OpenModal(anchor, false);
+
+        internal void OpenPerformance(RectTransform anchor) => OpenModal(anchor, true);
+
+        private void OpenModal(RectTransform anchor, bool performance)
+        {
+            if (_session.IsEditing)
+                return;
+
             if (_markupRoot == null)
             {
                 _markupRoot = new GameObject("ChromaGLS Ferrofluid Settings", typeof(RectTransform));
@@ -681,16 +725,27 @@ namespace ChromaGLS.Settings
                 return;
 
             _previewAnchor = anchor;
-            OpenSession(() => _parserParams.EmitEvent("show-ferro"));
+            if (performance)
+                OpenPerformanceSession(() => _parserParams.EmitEvent("show-performance"));
+            else
+                OpenSession(() => _parserParams.EmitEvent("show-ferro"));
             ChromaGlsRequirementEffect.CreatePreview(anchor);
         }
 
-        internal void OpenSession(Action showModal)
+        internal void OpenSession(Action showModal) => OpenSessionWith(showModal, false);
+
+        internal void OpenPerformanceSession(Action showModal) => OpenSessionWith(showModal, true);
+
+        private void OpenSessionWith(Action showModal, bool performance)
         {
             // The first native ModalView.Show briefly disables the modal (SetupView),
             // which fires CloseWithoutSaving; the show must precede the editing snapshot.
             showModal();
-            _session.Open();
+            _performance = performance;
+            if (performance)
+                _session.OpenPerformance();
+            else
+                _session.OpenTuning();
             RefreshControls();
         }
 
@@ -718,20 +773,25 @@ namespace ChromaGLS.Settings
 
         private void TeardownModal()
         {
-            if (_modalObject != null)
-            {
-                if (_modalObject.TryGetComponent(out ModalView modalView))
-                    modalView.Hide(false);
-                UnityEngine.Object.Destroy(_modalObject);
-                _modalObject = null;
-            }
-
+            DestroyModal(ref _modalObject);
+            DestroyModal(ref _performanceModalObject);
             _parserParams = null;
             if (_markupRoot != null)
             {
                 UnityEngine.Object.Destroy(_markupRoot);
                 _markupRoot = null;
             }
+        }
+
+        private static void DestroyModal(ref GameObject? modalObject)
+        {
+            if (modalObject == null)
+                return;
+
+            if (modalObject.TryGetComponent(out ModalView modalView))
+                modalView.Hide(false);
+            UnityEngine.Object.Destroy(modalObject);
+            modalObject = null;
         }
 
         private void ParseModal()
@@ -749,7 +809,10 @@ namespace ChromaGLS.Settings
 #else
             _parserParams = BSMLParser.Instance.Parse(reader.ReadToEnd(), _markupRoot, this);
 #endif
-            _modalObject!.AddComponent<FerrofluidSettingsAnchorLifecycle>().Initialize(this);
+            if (_modalObject != null)
+                _modalObject.AddComponent<FerrofluidSettingsAnchorLifecycle>().Initialize(this);
+            if (_performanceModalObject != null)
+                _performanceModalObject.AddComponent<FerrofluidSettingsAnchorLifecycle>().Initialize(this);
         }
 
         private void HideModal()
@@ -757,7 +820,7 @@ namespace ChromaGLS.Settings
             if (_previewAnchor != null)
                 ChromaGlsRequirementEffect.RemovePreview(_previewAnchor);
 
-            _parserParams?.EmitEvent("hide-ferro");
+            _parserParams?.EmitEvent(_performance ? "hide-performance" : "hide-ferro");
         }
 
         [UsedImplicitly]

@@ -1745,7 +1745,8 @@ internal sealed class ParabolicFloorLightSettingsTests
         return (string?)attribute.GetType().GetProperty("Id")?.GetValue(attribute)
             ?? (string?)attribute.GetType().GetProperty("Name")?.GetValue(attribute)
             ?? (string?)attribute.GetType().GetField("Id")?.GetValue(attribute)
-            ?? (string?)attribute.GetType().GetField("Name")?.GetValue(attribute);
+            ?? (string?)attribute.GetType().GetField("Name")?.GetValue(attribute)
+            ?? (string?)attribute.GetType().GetField("id")?.GetValue(attribute);
     }
 
     private static Type GetPluginType(string typeName)

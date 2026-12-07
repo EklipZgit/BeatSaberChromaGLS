@@ -10,22 +10,20 @@ namespace ChromaGLS.Tests;
 internal sealed class FerrofluidFloorFrictionTests
 {
     [Test]
-    public void CubeImpactInverseInertiaScaleOnlyAppliesToFastSpin()
+    public void CubeImpactSpinGateOnlyAppliesToFastSpin()
     {
-        MethodInfo evaluate = GetPhysicsMethod("EvaluateCubeImpactInverseInertiaScale");
-        Assert.That(evaluate, Is.Not.Null, "External bumps need a fast-spin inverse-inertia scale.");
+        MethodInfo gate = GetPhysicsMethod("IsCubeImpactSpinActive");
+        Assert.That(gate, Is.Not.Null, "External bumps need a fast-spin gate.");
         string configuration = Assembly.Load("ChromaGLS")
             .GetCustomAttribute<AssemblyConfigurationAttribute>()!
             .Configuration;
         bool modern = new Version(configuration.Split('-')[1]) >= new Version(1, 40, 8);
-        float fastDiagonal = modern ? 0.0625f : 0.5f;
-        float fastAxis = modern ? 0.0625f : 1f;
         Vector3 diagonal = new Vector3(1f, 1f, 1f).normalized * 10f;
-        Assert.That((float)evaluate!.Invoke(null, [diagonal])!, Is.EqualTo(fastDiagonal), "Fast diagonal spin gets the configured rotational resistance.");
-        Assert.That((float)evaluate.Invoke(null, [-diagonal])!, Is.EqualTo(fastDiagonal), "Sign does not matter for the spin bias.");
-        Assert.That((float)evaluate.Invoke(null, [new Vector3(10f, 0f, 0f)])!, Is.EqualTo(fastAxis), "Only the modern bias applies to axis-aligned spin.");
-        Assert.That((float)evaluate.Invoke(null, [diagonal.normalized * 0.5f])!, Is.EqualTo(1f), "Slow diagonal spin stays native.");
-        Assert.That((float)evaluate.Invoke(null, [Vector3.zero])!, Is.EqualTo(1f), "No spin stays native.");
+        Assert.That((bool)gate!.Invoke(null, [diagonal])!, Is.True, "Fast diagonal spin activates the impact bias.");
+        Assert.That((bool)gate.Invoke(null, [-diagonal])!, Is.True, "Sign does not matter for the spin gate.");
+        Assert.That((bool)gate.Invoke(null, [new Vector3(10f, 0f, 0f)])!, Is.EqualTo(modern), "Only the modern gate applies to axis-aligned spin.");
+        Assert.That((bool)gate.Invoke(null, [diagonal.normalized * 0.5f])!, Is.False, "Slow diagonal spin stays native.");
+        Assert.That((bool)gate.Invoke(null, [Vector3.zero])!, Is.False, "No spin stays native.");
     }
 
     [Test]
@@ -97,7 +95,7 @@ internal sealed class FerrofluidFloorFrictionTests
         Vector3 fastSpin = new Vector3(1f, 1f, 1f).normalized * 10f;
         Assert.That((float)scale!.Invoke(null, [fastSpin, 1f])!, Is.EqualTo(1f).Within(0.0001f), "resistance 1 is native behavior");
         Assert.That((float)scale.Invoke(null, [fastSpin, 2f])!, Is.EqualTo(0.5f).Within(0.0001f));
-        Assert.That((float)scale.Invoke(null, [fastSpin, 8f])!, Is.EqualTo(0.125f).Within(0.0001f), "the default preserves the old 0.125 bias");
+        Assert.That((float)scale.Invoke(null, [fastSpin, 8f])!, Is.EqualTo(0.125f).Within(0.0001f), "configured resistance scales the inverse inertia");
         Assert.That((float)scale.Invoke(null, [fastSpin, 16f])!, Is.EqualTo(0.0625f).Within(0.0001f));
         Assert.That((float)scale.Invoke(null, [fastSpin, 0f])!, Is.EqualTo(1f).Within(0.0001f), "resistance clamps at the native floor");
         Assert.That((float)scale.Invoke(null, [fastSpin, 32f])!, Is.EqualTo(0.0625f).Within(0.0001f), "resistance clamps at the configured cap");
@@ -111,7 +109,7 @@ internal sealed class FerrofluidFloorFrictionTests
         Assert.That(impulse, Is.Not.Null, "The spin kick limit needs a configured per-contact impulse cap.");
 
         Assert.That((float)impulse!.Invoke(null, [1f, 1f, 0.468f, 1, 0f])!, Is.EqualTo(1.468f).Within(0.0001f), "kick 0 removes the extra spin impulse but keeps translational bounce");
-        Assert.That((float)impulse.Invoke(null, [1f, 0f, 0.468f, 1, 6f])!, Is.EqualTo(6f), "the default kick keeps the old fixed budget");
+        Assert.That((float)impulse.Invoke(null, [1f, 0f, 0.468f, 1, 6f])!, Is.EqualTo(6f), "a configured kick of six keeps that budget without closing speed");
         Assert.That(
             (float)impulse.Invoke(null, [1f, 1f, 0.468f, 1, 10f])!,
             Is.GreaterThan((float)impulse.Invoke(null, [1f, 1f, 0.468f, 1, 4f])!),
@@ -120,16 +118,25 @@ internal sealed class FerrofluidFloorFrictionTests
         MethodInfo wrapper = GetPhysicsMethod("EvaluateCubeImpactMaxImpulse");
         Assert.That(
             (float)wrapper!.Invoke(null, [1f, 1f, 0.468f, 1])!,
-            Is.EqualTo((float)impulse.Invoke(null, [1f, 1f, 0.468f, 1, 6f])!).Within(0.0001f),
-            "the legacy wrapper must keep the old default kick budget");
+            Is.EqualTo((float)impulse.Invoke(null, [1f, 1f, 0.468f, 1, 2f])!).Within(0.0001f),
+            "the wrapper uses the current default kick budget");
     }
 
     [Test]
-    public void DefaultCubeFloorPairsMatchLikedFeel()
+    public void DefaultCubeFloorPairsUseModerateFaceGrip()
     {
         float floor = GetPhysicsFloat("DefaultFloorFriction");
-        Assert.That(MaterialFriction(GetPhysicsFloat("DefaultCubeFloorFriction")) * floor, Is.EqualTo(0.8f).Within(0.001f), "the default slide pair keeps the liked 0.8 grip");
-        Assert.That(MaterialFriction(GetPhysicsFloat("DefaultCubeFloorStaticFriction")) * floor, Is.EqualTo(1.0f).Within(0.001f), "the default static pair keeps the liked 1.0 grip");
+        Assert.That(MaterialFriction(GetPhysicsFloat("DefaultCubeFloorFriction")) * floor, Is.EqualTo(.317333f).Within(0.001f), "the default dynamic pair must retain moderate grip");
+        Assert.That(MaterialFriction(GetPhysicsFloat("DefaultCubeFloorStaticFriction")) * floor, Is.EqualTo(.317333f).Within(0.001f), "the default static pair must retain moderate grip");
+    }
+
+    [Test]
+    public void CubeShellInertiaMatchesUniformDensityShellAtEqualMass()
+    {
+        MethodInfo shell = GetPhysicsMethod("EvaluateCubeShellInertia");
+        float solidMoment = .55f * .55f / 6f;
+        float actual = (float)shell.Invoke(null, [Vector3.one * solidMoment])!;
+        Assert.That(actual, Is.EqualTo(0.07618582f).Within(0.00001f));
     }
 
     [Test]
@@ -472,10 +479,8 @@ internal sealed class FerrofluidFloorFrictionTests
         Assert.That(GetPhysicsFloat("DefaultCubeFaceLandingStrength"), Is.EqualTo(0f).Within(0.0001f));
         Assert.That(GetPhysicsFloat("FloorFriction"), Is.EqualTo(0.15f).Within(0.0001f), "0.15 stays the normalization reference, not the live default");
         Assert.That(GetPhysicsFloat("DefaultFloorFriction"), Is.EqualTo(0.34f).Within(0.0001f));
-        Assert.That(GetPhysicsFloat("DefaultCubeFloorFriction"), Is.EqualTo(0.27f).Within(0.0001f));
-        Assert.That(GetPhysicsFloat("DefaultCubeFloorStaticFriction"), Is.EqualTo(0.25f).Within(0.0001f));
         Assert.That(GetPhysicsFloat("MaximumCubeFloorFriction"), Is.EqualTo(2f).Within(0.0001f), "the face grip slider supports values up to 2");
-        Assert.That(GetPhysicsFloat("DefaultCubeImpactRotationalResistance"), Is.EqualTo(16f).Within(0.0001f));
+        Assert.That(GetPhysicsFloat("DefaultCubeImpactRotationalResistance"), Is.EqualTo(1f).Within(0.0001f));
         Assert.That(GetPhysicsFloat("DefaultCubeImpactMaximumKickSpeed"), Is.EqualTo(2f).Within(0.0001f));
     }
 

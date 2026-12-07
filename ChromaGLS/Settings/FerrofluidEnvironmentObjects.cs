@@ -1514,16 +1514,14 @@ namespace ChromaGLS.Settings
                 primitiveObject.GetComponent<MeshFilter>(),
                 primitiveObject.GetComponent<MeshRenderer>(),
                 config,
-                shape);
+                shape,
+                spikesAllowed: !fluid);
             if (effect._simulation == null)
             {
                 primitiveObject.SetActive(false);
                 Destroy(primitiveObject);
                 return null;
             }
-
-            if (fluid)
-                effect._simulation.DisableSpikes(config);
 
             effect._lastUpdateAt = Time.unscaledTime;
             primitiveObject.AddComponent<FerrofluidPrimitiveRaycaster>().Initialize(effect);

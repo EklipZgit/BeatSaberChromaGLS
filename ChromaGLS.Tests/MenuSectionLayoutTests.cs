@@ -77,8 +77,11 @@ public class MenuSectionLayoutTests
         XElement maps = children.Single(e => e.Attribute("id")?.Value == "reflection-maps-button");
         Assert.That(children.IndexOf(maps), Is.EqualTo(children.Count - 1), "the reflection-maps entry point stays the last menu row");
         Assert.That(children.IndexOf(maps), Is.GreaterThan(lastSwitch));
-        XElement? tweak = children.FirstOrDefault(e => e.Attribute("id")?.Value == "ferro-tweak-button");
-        Assert.That(tweak != null, Is.EqualTo(tweakBuild), "the ferro tweak button only exists in the session-tuning variant");
+        int tweakRow = children.FindIndex(row => row.DescendantsAndSelf().Any(e => e.Attribute("id")?.Value == "ferro-tweak-button"));
+        if (tweakBuild)
+            Assert.That(tweakRow, Is.InRange(lastSwitch + 1, children.IndexOf(maps) - 1));
+        else
+            Assert.That(tweakRow, Is.EqualTo(-1), "only the session-tuning variant has a ferro tweak button");
     }
 
     [TestCase("ChromaGLS.Settings.modifiers.bsml")]

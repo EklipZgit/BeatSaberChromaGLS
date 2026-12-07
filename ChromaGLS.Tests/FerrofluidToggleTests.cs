@@ -192,9 +192,12 @@ internal sealed class FerrofluidToggleTests
         Assert.That(Enum.GetName(shapeType, 2), Is.EqualTo("Sphere"));
         Assert.That(tryCreate, Is.Not.Null, "The shared GPU pipeline must accept an explicit primitive shape mode.");
         ParameterInfo[] createParameters = tryCreate!.GetParameters();
-        Assert.That(createParameters.Length, Is.EqualTo(4));
+        Assert.That(createParameters.Length, Is.EqualTo(5));
         Assert.That(createParameters[3].ParameterType, Is.EqualTo(shapeType));
         Assert.That(createParameters[3].HasDefaultValue, Is.True, "Existing torus creation must retain its zero shape mode without call-site changes.");
+        Assert.That(createParameters[4].ParameterType, Is.EqualTo(typeof(bool)));
+        Assert.That(createParameters[4].HasDefaultValue, Is.True, "Spike suppression must default on so existing torus and primitive creation keep their spikes.");
+        Assert.That(createParameters[4].DefaultValue, Is.EqualTo(true));
         Assert.That(updatePrimitive, Is.Not.Null, "Primitive effects need an update path that does not consume torus rect/curvature parameters.");
         Assert.That(evaluatePlacement, Is.Not.Null, "Placement must be testable without a live menu scene.");
         Assert.That(evaluateSurface, Is.Not.Null, "The rounded cube and sphere need a shared closed-surface mapping.");
@@ -1028,7 +1031,7 @@ internal sealed class FerrofluidToggleTests
         PropertyInfo? curvatureSetting = configType.GetProperty("FerrofluidSpikeMoundCurvature", BindingFlags.Instance | BindingFlags.Public);
         Assert.That(curvatureSetting, Is.Not.Null, "The session config must expose the cross-spike mound curvature knob.");
         object fresh = Activator.CreateInstance(configType, nonPublic: true)!;
-        Assert.That(curvatureSetting!.GetValue(fresh), Is.EqualTo(2f).Within(0.0001f), "The authored mound curvature rounds the envelope by default.");
+        Assert.That(curvatureSetting!.GetValue(fresh), Is.EqualTo(1.4f).Within(0.0001f), "The authored mound curvature rounds the envelope by default.");
 
         Assert.That((float)moundMethod!.Invoke(null, [0f, 2f])!, Is.EqualTo(0f).Within(0.000001f), "The mound remap keeps the zero response fixed.");
         Assert.That((float)moundMethod.Invoke(null, [1f, 2f])!, Is.EqualTo(1f).Within(0.000001f), "The mound remap keeps the peak response fixed.");
@@ -1388,6 +1391,10 @@ internal sealed class FerrofluidToggleTests
                 || property.Name == "FluidCubeEnabled"
                 || property.Name == "FluidSphereEnabled"
                 || property.Name == "FerrofluidReflectionMapsDeclined"
+                || property.Name == "ReflectionsQuality"
+                || property.Name == "ReflectionsQualityInitialized"
+                || property.Name == "MenuLightsJson"
+                || property.Name == "MenuLightDefaultsVersion"
                 || property.Name.StartsWith("ParabolicFloorLight"))
             {
                 Assert.That(property.IsDefined(ignoreType, true), Is.False, $"{property.Name} must remain a persisted feature preference.");
@@ -1660,7 +1667,7 @@ internal sealed class FerrofluidToggleTests
         Assert.That(bsml, Does.Contain("text='Show ferrofluid torus'"), "The visibility control must describe the complete GPU effect it gates.");
         Assert.That(bsml, Does.Contain("value='ferrofluid-exposure'"), "Beat Saber bloom compensation must remain adjustable beyond the captured full-strength endpoint without altering the source LUT.");
         AssertSlider(bsml, "magnet-forward-distance", "0", "0.6", "0.01");
-        AssertSlider(bsml, "simulation-steps", "0", "6", "1");
+        AssertSlider(bsml, "simulation-steps", "1", "7", "1");
     }
 
     // Preserve the approved tuning while keeping room reflections aligned with world directions.
@@ -1712,15 +1719,14 @@ internal sealed class FerrofluidToggleTests
             ("FerrofluidSpikeMoundCurvature", 1.4f),
             ("FerrofluidSpikeHeightRadius", 0.31f),
             ("FerrofluidSpikeTiltRadius", 0.73f),
-            // The matte/angle/rotation controls were removed; the approved defaults pin the
-            // retain-master reflectivity, the neutral milky-black base, and unit gains.
-            ("FerrofluidReflectivity", 0.21f),
+            // Keep the approved reflectivity, neutral milky-black base, and reflection gains.
+            ("FerrofluidReflectivity", 0.16f),
             ("FerrofluidBaseRed", 0.01f),
             ("FerrofluidBaseGreen", 0.01f),
             ("FerrofluidBaseBlue", 0.01f),
-            ("FerrofluidRoomReflectionStrength", 1f),
-            ("FerrofluidFeetReflectionStrength", 1f),
-            ("FerrofluidParabolaReflectionStrength", 1f),
+            ("FerrofluidRoomReflectionStrength", 1.9f),
+            ("FerrofluidFeetReflectionStrength", 3f),
+            ("FerrofluidParabolaReflectionStrength", 2f),
             ("FerrofluidParabolaReflectionSaturation", 1f),
             ("FerrofluidThinFilmStrength", 1f),
             ("FerrofluidThinFilmAngleRate", 1f),

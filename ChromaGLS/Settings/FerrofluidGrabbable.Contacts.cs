@@ -64,7 +64,7 @@ namespace ChromaGLS.Settings
                 && _spinTestPhase == SpinPhase.Idle;
             Vector3 localAngularVelocity = Quaternion.Inverse(_body.rotation) * _body.angularVelocity;
             bool active = eligible
-                && FerrofluidGrabPhysics.EvaluateCubeImpactInverseInertiaScale(localAngularVelocity) < 1f;
+                && FerrofluidGrabPhysics.IsCubeImpactSpinActive(localAngularVelocity);
 #if !PRE_V1_40_8
             _spinImpactActive = active;
 #endif
@@ -127,7 +127,11 @@ namespace ChromaGLS.Settings
                 if (wall)
                 {
                     for (int c = 0; c < pair.contactCount; c++)
+                    {
                         pair.SetBounciness(c, FerrofluidGrabPhysics.EvaluateWallRestitution(false));
+                        pair.SetStaticFriction(c, FerrofluidGrabPhysics.WallFriction);
+                        pair.SetDynamicFriction(c, FerrofluidGrabPhysics.WallFriction);
+                    }
                 }
 
 #if !PRE_V1_40_8
@@ -190,6 +194,14 @@ namespace ChromaGLS.Settings
                 if ((first ? pair.otherBodyInstanceID : pair.bodyInstanceID) != 0)
                     continue;
 
+                if (_skipSphereFloorContacts
+                    && (pair.colliderInstanceID == _floorColliderInstanceId || pair.otherColliderInstanceID == _floorColliderInstanceId))
+                {
+                    for (int c = 0; c < pair.contactCount; c++)
+                        pair.IgnoreContact(c);
+                    continue;
+                }
+
                 bool wall = pair.colliderInstanceID == _wallColliderInstanceId
                     || pair.otherColliderInstanceID == _wallColliderInstanceId;
                 for (int c = 0; c < pair.contactCount; c++)
@@ -198,6 +210,11 @@ namespace ChromaGLS.Settings
                         ? FerrofluidGrabPhysics.EvaluateWallRestitution(true)
                         : FerrofluidGrabPhysics.EvaluateSphereContactRestitution(pair.GetBounciness(c));
                     pair.SetBounciness(c, restitution);
+                    if (wall)
+                    {
+                        pair.SetStaticFriction(c, FerrofluidGrabPhysics.WallFriction);
+                        pair.SetDynamicFriction(c, FerrofluidGrabPhysics.WallFriction);
+                    }
                 }
             }
         }

@@ -404,11 +404,15 @@ namespace ChromaGLS.FerrofluidBundle
             if (!ReferenceEquals(first, surface.GetTexture("_SurfaceNormalTex")) || !ReferenceEquals(firstPositions, surface.GetTexture("_SurfacePositionTex")))
                 failures.Add("repeated ApplyEnabledState with spikes enabled must not recreate the caches.");
 
-            runtime.Invoke("DisableSpikes", enabledConfig);
-            runtime.Invoke("ApplyEnabledState", enabledConfig);
-            UpdateFrame(runtime, ((MeshRenderer)runtime.Get("_renderer")).transform, 1f);
-            if (surface.GetTexture("_SurfaceNormalTex") is RenderTexture || surface.GetTexture("_SurfacePositionTex") is RenderTexture || surface.IsKeywordEnabled(CacheKeyword))
-                failures.Add("permanent DisableSpikes must remove both caches and the keyword.");
+            object densityConfig = FerrofluidValidationRuntime.CreateConfig();
+            SetBool(densityConfig, "FerrofluidSpikesEnabled", true);
+            using var densityOnly = new FerrofluidValidationRuntime("RoundedCube", densityConfig, spikesAllowed: false);
+            var densitySurface = (Material)densityOnly.Get("_surfaceMaterial");
+            densityOnly.Invoke("ApplyEnabledState", densityConfig);
+            UpdateFrame(densityOnly, ((MeshRenderer)densityOnly.Get("_renderer")).transform, 1f);
+            yield return null;
+            if (densitySurface.GetTexture("_SurfaceNormalTex") is RenderTexture || densitySurface.GetTexture("_SurfacePositionTex") is RenderTexture || densitySurface.IsKeywordEnabled(CacheKeyword))
+                failures.Add("density-only simulation must never bind the caches or enable the keyword.");
 
             object torusConfig = FerrofluidValidationRuntime.CreateConfig();
             SetBool(torusConfig, "FerrofluidSpikesEnabled", true);

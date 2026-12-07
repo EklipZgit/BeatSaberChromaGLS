@@ -23,6 +23,9 @@
 
 .PARAMETER Test
     Optional NUnitLite --test filter: a comma-separated list of fully qualified test names.
+
+.PARAMETER FerrofluidTweaks
+    Build and test the Debug configuration with the ferrofluid tweak features enabled.
 #>
 param(
     [ValidateSet("1.29.1", "1.34.2", "1.37.1", "1.40.8", "1.42.1", "1.44.1", "1.44.2")]
@@ -33,7 +36,9 @@ param(
     [string]$Test = $null,
 
     # Compile only: forwards -NoDeploy to BuildAllVersions.ps1 so nothing installs into the game.
-    [switch]$NoDeploy
+    [switch]$NoDeploy,
+
+    [switch]$FerrofluidTweaks
 )
 
 Set-StrictMode -Version Latest
@@ -68,7 +73,7 @@ $FailedTests = @()
 foreach ($ver in $VersionsToTest) {
     $envVarName = "BEATSABER_" + $ver.Replace(".", "_")
     $beatSaberDir = [Environment]::GetEnvironmentVariable($envVarName, "Process")
-    $configuration = "Release-$ver"
+    $configuration = if ($FerrofluidTweaks) { "Debug-$ver" } else { "Release-$ver" }
 
     # A missing installation or dependency is a failed matrix entry rather than a silent skip.
     if ([string]::IsNullOrWhiteSpace($beatSaberDir) -or -not (Test-Path -LiteralPath $beatSaberDir -PathType Container)) {
@@ -81,7 +86,13 @@ foreach ($ver in $VersionsToTest) {
     Write-Host "=== Testing $configuration ===" -ForegroundColor Cyan
 
     # Isolate the build script's exit code so one failed target does not prevent the remaining matrix entries from reporting results.
-    $buildInvocation = @('-NoProfile', '-File', $BuildScript, '-Version', $ver, '-Release')
+    $buildInvocation = @('-NoProfile', '-File', $BuildScript, '-Version', $ver)
+    if ($FerrofluidTweaks) {
+        $buildInvocation += '-FerrofluidTweaks'
+    }
+    else {
+        $buildInvocation += '-Release'
+    }
     if ($NoDeploy) {
         $buildInvocation += '-NoDeploy'
     }

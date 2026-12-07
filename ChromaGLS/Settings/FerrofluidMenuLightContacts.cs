@@ -132,6 +132,7 @@ namespace ChromaGLS.Settings
 
         private sealed class Proxy : IDisposable
         {
+            private const float SubfloorSkirtDepth = .03f;
             private readonly GameObject _root;
             private readonly MeshCollider _collider;
             private readonly Mesh _mesh;
@@ -143,7 +144,6 @@ namespace ChromaGLS.Settings
                 world.MoveRootToScene(_root);
                 _collider = _root.AddComponent<MeshCollider>();
                 _collider.convex = false;
-                _collider.contactOffset = .001f;
                 _collider.sharedMaterial = material;
                 _mesh = new Mesh
                 {
@@ -159,10 +159,28 @@ namespace ChromaGLS.Settings
             {
                 _collider.sharedMesh = null;
                 _mesh.Clear();
-                _mesh.vertices = source.Meshes.Core.Vertices;
+                Vector3[] vertices = source.Meshes.Core.Vertices;
+                if (source.Meshes.IsFloorLight)
+                {
+                    // The floor owns support at y=0. Bury the light's lower rim beyond the contact margin,
+                    // leaving its top and every exposed side at their authored positions.
+                    vertices = (Vector3[])vertices.Clone();
+                    for (int i = 0; i < vertices.Length; i++)
+                    {
+                        if (vertices[i].y < 0f)
+                            vertices[i].y -= SubfloorSkirtDepth;
+                    }
+                }
+
+                _mesh.vertices = vertices;
                 _mesh.triangles = source.Meshes.Core.Triangles;
                 _mesh.RecalculateBounds();
                 _collider.sharedMesh = _mesh;
+
+                // Unity rejects a thin contact offset until the collider has a shape.
+                _collider.contactOffset = source.Meshes.IsFloorLight
+                    ? FerrofluidGrabPhysics.PrecisionContactOffset
+                    : .001f;
                 _root.transform.SetPositionAndRotation(source.Meshes.Position, source.Meshes.Rotation);
                 _collider.enabled = source.Enabled;
             }

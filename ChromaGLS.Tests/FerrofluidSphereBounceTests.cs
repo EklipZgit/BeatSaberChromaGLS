@@ -30,23 +30,23 @@ internal sealed class FerrofluidSphereBounceTests
     }
 
     [Test]
-    public void RestingContactCannotRelaunchAtLongerFixedStep()
+    public void RestingContactCannotRelaunch()
     {
         MethodInfo method = PhysicsType.GetMethod("EvaluateSphereFloorReboundVelocity", BindingFlags.Static | BindingFlags.NonPublic)!;
         Assert.That(method, Is.Not.Null);
-        Assert.That((float)method.Invoke(null, new object[] { -0.00001f, 0f, 1f / 30f, 2f })!, Is.EqualTo(0f));
+        Assert.That((float)method.Invoke(null, new object[] { -0.00001f, 0f, 0f, 2f })!, Is.EqualTo(0f));
     }
 
-    [TestCase(0.02f)]
-    [TestCase(0.011111111f)]
-    public void LowFloorReboundIncludesPendingGravityAndPreservesStrongerSolverBounce(float dt)
+    [TestCase(0.002f)]
+    [TestCase(0.01f)]
+    public void LowFloorReboundIncludesRemainingFallAndPreservesStrongerSolverBounce(float gap)
     {
         MethodInfo method = PhysicsType.GetMethod("EvaluateSphereFloorReboundVelocity", BindingFlags.Static | BindingFlags.NonPublic)!;
         Assert.That(method, Is.Not.Null, "Visible sphere rebounds must survive the engine's global cutoff.");
         float restitution = (float)PhysicsType.GetField("SphereRestitution", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
-        float expected = (0.9f + (12.397f * dt)) * restitution;
-        Assert.That((float)method.Invoke(null, new object[] { -0.9f, 0f, dt, 2f })!, Is.EqualTo(expected).Within(0.000001f));
-        Assert.That((float)method.Invoke(null, new object[] { -0.9f, 2f, dt, 2f })!, Is.EqualTo(2f));
+        float expected = Mathf.Sqrt((0.9f * 0.9f) + (2f * 12.397f * gap)) * restitution;
+        Assert.That((float)method.Invoke(null, new object[] { -0.9f, 0f, gap, 2f })!, Is.EqualTo(expected).Within(0.000001f));
+        Assert.That((float)method.Invoke(null, new object[] { -0.9f, 2f, gap, 2f })!, Is.EqualTo(2f));
     }
 
     [TestCase(0f, 0f)]
@@ -57,16 +57,18 @@ internal sealed class FerrofluidSphereBounceTests
     {
         MethodInfo method = PhysicsType.GetMethod("EvaluateSphereFloorReboundVelocity", BindingFlags.Static | BindingFlags.NonPublic)!;
         Assert.That(method, Is.Not.Null);
-        Assert.That((float)method.Invoke(null, new object[] { incoming, resolved, 0.02f, 2f })!, Is.EqualTo(resolved));
+        Assert.That((float)method.Invoke(null, new object[] { incoming, resolved, 0f, 2f })!, Is.EqualTo(resolved));
     }
 
-    [Test]
-    public void SubMillimetreImpactStillReboundsAtFineStep()
+    [TestCase(0.00099f, false)]
+    [TestCase(0.001f, true)]
+    [TestCase(0.00101f, true)]
+    public void ReboundContinuesDownToOneMillimetre(float reboundHeight, bool bounces)
     {
         MethodInfo method = PhysicsType.GetMethod("EvaluateSphereFloorReboundVelocity", BindingFlags.Static | BindingFlags.NonPublic)!;
         float restitution = (float)PhysicsType.GetField("SphereRestitution", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
-        float dt = 1f / 250f;
-        float expected = (0.1f + (12.397f * dt)) * restitution;
-        Assert.That((float)method.Invoke(null, new object[] { -0.1f, 0f, dt, 2f })!, Is.EqualTo(expected).Within(0.000001f));
+        float impactSpeed = Mathf.Sqrt(2f * 12.397f * reboundHeight) / restitution;
+        float result = (float)method.Invoke(null, new object[] { -impactSpeed, 0f, 0f, 2f })!;
+        Assert.That(result, Is.EqualTo(bounces ? impactSpeed * restitution : 0f).Within(0.000001f));
     }
 }

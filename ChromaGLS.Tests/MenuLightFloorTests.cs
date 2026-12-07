@@ -45,7 +45,7 @@ public class MenuLightFloorTests
         Vector3[] glow = Vertices(meshes, "Glow");
         Assert.That(glow, Is.Not.Empty);
         foreach (Vector3 vertex in glow)
-            Assert.That((origin + (rotation * vertex)).y, Is.EqualTo(2.001f).Within(1e-5f));
+            Assert.That((origin + (rotation * vertex)).y, Is.EqualTo(2.0005f).Within(1e-5f));
         Assert.That(Get(definition, "Height"), Is.EqualTo(7f), "geometry must not mutate a saved definition");
     }
 

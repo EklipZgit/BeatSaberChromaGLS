@@ -18,6 +18,7 @@ namespace ChromaGLS.Settings
         private const float CubeFaceSettlingMaximumSpeed = 1.5f;
         private const float MaximumAngularSpeed = FerrofluidGrabPhysics.MaximumAngularSpeed;
         private const float SphereRollingDamping = 0.125f;
+        private const float SphereFloorRollingDeceleration = .004f;
 
         private const float DefaultAngularDamping = 0f;
         private const float SphereWallRollingDamping = SphereRollingDamping;
@@ -25,6 +26,9 @@ namespace ChromaGLS.Settings
         private const float SphereBounceTailDuration = 0.25f;
         private const float SphereBounceTailMaximumSpeed = 1.2f;
         private const float RollingContactGap = 0.01f;
+        private const float FloorRestDuration = .25f;
+        private const float FloorRestMaximumSpeed = .001f;
+        private const float FloorRestMaximumSpin = .005f;
 
         private Rigidbody _body = null!;
         private FerrofluidGrabEnclosure _enclosure;
@@ -75,6 +79,7 @@ namespace ChromaGLS.Settings
         private bool _pendingFloorContact;
         private bool _pendingFloorContactIsStay;
         private bool _otherUpwardSupport;
+        private float _floorRestTime;
         private float _faceLandingStrength = FerrofluidGrabPhysics.DefaultCubeFaceLandingStrength;
         private SpinPhase _spinTestPhase = SpinPhase.Idle;
         private float _spinTestElapsed;
@@ -88,7 +93,14 @@ namespace ChromaGLS.Settings
         private bool _worldRegistered;
         private float _physicsDeltaTime;
         private float _sphereBounceTailTime;
+#if !V1_29_1
+        private float _incomingSphereFloorGap;
+        private volatile bool _skipSphereFloorContacts;
+#endif
         private readonly List<PhysicsRenderPose> _physicsPoseHistory = new(16);
+        private PhysicsRenderPose _renderPosePredecessor;
+        private float _renderPredecessorDt;
+        private bool _hasRenderPosePredecessor;
         private bool _physicsPoseStepSnapped;
         private Vector3 _renderedBodyVelocity;
         private Vector3 _renderedBodyAngularVelocity;
@@ -102,6 +114,10 @@ namespace ChromaGLS.Settings
         internal bool IsHeld => _attachTransform != null;
 
         internal bool IsSpinTesting => _spinTestPhase != SpinPhase.Idle;
+
+        private bool CanAssistSphereRebound => _floorAssistanceEnabled && _attachTransform == null && _spinTestPhase == SpinPhase.Idle;
+
+        private bool HasBodyInput => _forceStick.sqrMagnitude > 0f || _spinStick.sqrMagnitude > 0f;
 
         // The desired pivot is filtered once per rendered frame, then resampled by physics.
         internal Vector3 GrabTarget => _smoothedGrabPosition;
@@ -154,10 +170,23 @@ namespace ChromaGLS.Settings
         {
             if (_grabShape.IsSphere)
             {
-                bool tailActive = _sphereBounceTailTime > 0f
-                    && _floorAssistanceEnabled
-                    && _attachTransform == null
-                    && _spinTestPhase == SpinPhase.Idle;
+                if (!CanAssistSphereRebound)
+                    return 1;
+
+                bool tailActive = _sphereBounceTailTime > 0f;
+#if !V1_29_1
+                if (!tailActive)
+                {
+                    float gap = _body.position.y - _enclosure.FloorY - _grabShape.Radius;
+                    float incoming = BodyVelocity.y;
+                    if (gap > 0f && incoming <= 0f && gap <= ((FerrofluidGrabPhysics.GravityMagnitude * deltaTime) - incoming) * deltaTime)
+                    {
+                        float impactSpeedSquared = FerrofluidGrabPhysics.EvaluateSphereFloorImpactSpeedSquared(incoming, gap);
+                        float maxImpactSpeed = SphereBounceTailMaximumSpeed / FerrofluidGrabPhysics.SphereRestitution;
+                        tailActive = impactSpeedSquared <= maxImpactSpeed * maxImpactSpeed;
+                    }
+                }
+#endif
                 return tailActive
                     ? Mathf.Max(1, Mathf.CeilToInt(deltaTime * SphereBounceTailStepRate))
                     : 1;
@@ -169,6 +198,14 @@ namespace ChromaGLS.Settings
         internal void CapturePreviousPhysicsPose()
         {
             PhysicsRenderPose previous = _physicsPoseHistory[_physicsPoseHistory.Count - 1];
+            _hasRenderPosePredecessor = _attachTransform != null && !_physicsPoseStepSnapped
+                && _physicsPoseHistory.Count > 1;
+            if (_hasRenderPosePredecessor)
+            {
+                _renderPosePredecessor = _physicsPoseHistory[_physicsPoseHistory.Count - 2];
+                _renderPredecessorDt = _physicsDeltaTime;
+            }
+
             _physicsPoseHistory.Clear();
             _physicsPoseHistory.Add(previous);
             _physicsPoseStepSnapped = false;
@@ -211,15 +248,47 @@ namespace ChromaGLS.Settings
             PhysicsRenderPose to = _physicsPoseHistory[next];
             _renderedBodyVelocity = Vector3.LerpUnclamped(from.LinearVelocity, to.LinearVelocity, fraction);
             _renderedBodyAngularVelocity = Vector3.LerpUnclamped(from.AngularVelocity, to.AngularVelocity, fraction);
-            transform.SetPositionAndRotation(
-                Vector3.LerpUnclamped(from.Position, to.Position, fraction),
-                FerrofluidGrabPhysics.InterpolateSpinRotation(
-                    from.Rotation,
-                    to.Rotation,
-                    from.AngularVelocity,
-                    to.AngularVelocity,
-                    _physicsDeltaTime,
-                    fraction));
+            Quaternion rotation = FerrofluidGrabPhysics.InterpolateSpinRotation(
+                from.Rotation,
+                to.Rotation,
+                from.AngularVelocity,
+                to.AngularVelocity,
+                _physicsDeltaTime,
+                fraction);
+            Vector3 position = Vector3.LerpUnclamped(from.Position, to.Position, fraction);
+            if (_attachTransform != null && fraction > 0f)
+            {
+                // Interpolate the grip point, not the origin of a swinging body.
+                Vector3 anchor = Vector3.Scale(_bodyAnchor, _body.transform.lossyScale);
+                Vector3 fromPivot = from.Position + (from.Rotation * anchor);
+                Vector3 toPivot = to.Position + (to.Rotation * anchor);
+                float travel = fraction;
+                if (index > 0 || _hasRenderPosePredecessor)
+                {
+                    PhysicsRenderPose prior = index > 0
+                        ? _physicsPoseHistory[index - 1]
+                        : _renderPosePredecessor;
+                    float timeRatio = index > 0
+                        ? 1f
+                        : _physicsDeltaTime / _renderPredecessorDt;
+                    Vector3 priorPivot = prior.Position + (prior.Rotation * anchor);
+                    Vector3 delta = toPivot - fromPivot;
+                    float distanceSquared = delta.sqrMagnitude;
+                    if (distanceSquared > .000000000001f)
+                    {
+                        // Use recent acceleration to vary the speed along the measured segment without overshooting it.
+                        float bend = Mathf.Clamp(
+                            .5f * Vector3.Dot(delta - ((fromPivot - priorPivot) * timeRatio), delta) / distanceSquared,
+                            -1f,
+                            1f);
+                        travel += bend * fraction * (fraction - 1f);
+                    }
+                }
+
+                position = Vector3.LerpUnclamped(fromPivot, toPivot, travel) - (rotation * anchor);
+            }
+
+            transform.SetPositionAndRotation(position, rotation);
         }
 
         private void RegisterPhysicsWorld()
@@ -327,6 +396,9 @@ namespace ChromaGLS.Settings
                 };
                 SphereCollider collider = colliderObject.AddComponent<SphereCollider>();
                 collider.radius = 0.5f;
+
+                // The default skin can be thicker than a floor light and generate an early edge normal.
+                collider.contactOffset = FerrofluidGrabPhysics.PrecisionContactOffset;
                 collider.sharedMaterial = _sphereMaterial;
 
                 // A sphere's rotation does not change its contact shape, so sweep CCD can cover its translation.
@@ -412,9 +484,7 @@ namespace ChromaGLS.Settings
             _joint.angularYMotion = ConfigurableJointMotion.Free;
             _joint.angularZMotion = ConfigurableJointMotion.Free;
 
-            _freeCenterOfMass = _body.centerOfMass;
-            _freeInertiaTensor = _body.inertiaTensor;
-            _freeInertiaRotation = _body.inertiaTensorRotation;
+            CaptureFreeMassProperties();
             _spinRadius = FerrofluidGrabPhysics.EvaluateSpinRadius(_grabShape);
             _colliderObject = colliderObject;
             _physicsDeltaTime = Time.fixedDeltaTime;
@@ -472,6 +542,21 @@ namespace ChromaGLS.Settings
                 config.FerrofluidFloorFriction);
         }
 
+        private void CaptureFreeMassProperties()
+        {
+            _freeCenterOfMass = _body.centerOfMass;
+            _freeInertiaTensor = _body.inertiaTensor;
+            _freeInertiaRotation = _body.inertiaTensorRotation;
+            if (_grabShape.IsSphere)
+                return;
+
+            // Cubic symmetry makes the rounded shell isotropic at its center.
+            _freeInertiaTensor = Vector3.one * FerrofluidGrabPhysics.EvaluateCubeShellInertia(_freeInertiaTensor);
+            _freeInertiaRotation = Quaternion.identity;
+            _body.inertiaTensor = _freeInertiaTensor;
+            _body.inertiaTensorRotation = _freeInertiaRotation;
+        }
+
         // The inset core has flat support faces and sharper corners than the surrounding liquid.
         internal void ConfigureCubeRoundness(float roundness)
         {
@@ -481,14 +566,8 @@ namespace ChromaGLS.Settings
                 return;
 
             bool held = _attachTransform != null;
-            Vector3 heldCenterOfMass = _body.centerOfMass;
             Vector3 angularVelocity = _body.angularVelocity;
             Vector3 originVelocity = _body.GetPointVelocity(_body.position);
-            if (held)
-            {
-                _body.centerOfMass = _freeCenterOfMass;
-                _body.ResetInertiaTensor();
-            }
 
             Mesh mesh = FerrofluidContactGeometry.CreateCubeColliderMesh(roundness);
             Mesh? previousMesh = _cubeContactMesh;
@@ -501,15 +580,11 @@ namespace ChromaGLS.Settings
             if (previousMesh != null)
                 Destroy(previousMesh);
             _body.ResetInertiaTensor();
-            _freeCenterOfMass = _body.centerOfMass;
-            _freeInertiaTensor = _body.inertiaTensor;
-            _freeInertiaRotation = _body.inertiaTensorRotation;
+            CaptureFreeMassProperties();
 
             if (held)
             {
-                _body.centerOfMass = heldCenterOfMass;
-                _body.ResetInertiaTensor();
-                float leverSquared = (_freeCenterOfMass - _body.centerOfMass).sqrMagnitude;
+                float leverSquared = (_freeCenterOfMass - Vector3.Scale(_bodyAnchor, _body.transform.lossyScale)).sqrMagnitude;
                 _heldSwingDampingForceScale = EvaluateHeldSwingForceScale(leverSquared);
             }
 
@@ -630,6 +705,15 @@ namespace ChromaGLS.Settings
             if (!_floorAssistanceEnabled || _attachTransform != null || _spinTestPhase != SpinPhase.Idle)
                 return;
 
+            // A quiet floor body must wake for an incoming rigidbody, even on a gentle side hit.
+            if (_floorRestTime >= FloorRestDuration
+                && collision.rigidbody != null
+                && collision.relativeVelocity.sqrMagnitude > FloorRestMaximumSpeed * FloorRestMaximumSpeed)
+            {
+                _floorRestTime = 0f;
+                _body.WakeUp();
+            }
+
             bool configuredFloor = _floorCollider != null && collision.collider == _floorCollider;
             bool upward = false;
             for (int index = 0; index < collision.contactCount; index++)
@@ -666,20 +750,35 @@ namespace ChromaGLS.Settings
 
         private bool RestoreSphereRebound(Collider supportCollider)
         {
-            FerroMaterial? supportMaterial = supportCollider.sharedMaterial;
-            float restitution = supportMaterial != null
-                ? FerrofluidGrabPhysics.EvaluateSphereContactRestitution(
-                    Mathf.Max(FerrofluidGrabPhysics.SphereRestitution, supportMaterial.bounciness))
-                : FerrofluidGrabPhysics.SphereRestitution;
 #pragma warning disable CS0618 // Rigidbody.velocity spans every supported Unity version.
             Vector3 velocity = _body.velocity;
 #pragma warning restore CS0618
-            float reboundVelocity = FerrofluidGrabPhysics.EvaluateSphereSurfaceReboundVelocity(
-                _incomingYVelocity,
-                velocity.y,
-                _physicsDeltaTime,
-                Physics.bounceThreshold,
-                restitution);
+            float reboundVelocity;
+#if !V1_29_1
+            if (supportCollider == _floorCollider)
+            {
+                reboundVelocity = FerrofluidGrabPhysics.EvaluateSphereFloorReboundVelocity(
+                    _incomingYVelocity,
+                    velocity.y,
+                    _incomingSphereFloorGap,
+                    Physics.bounceThreshold);
+            }
+            else
+#endif
+            {
+                FerroMaterial? supportMaterial = supportCollider.sharedMaterial;
+                float restitution = supportMaterial != null
+                    ? FerrofluidGrabPhysics.EvaluateSphereContactRestitution(
+                        Mathf.Max(FerrofluidGrabPhysics.SphereRestitution, supportMaterial.bounciness))
+                    : FerrofluidGrabPhysics.SphereRestitution;
+                reboundVelocity = FerrofluidGrabPhysics.EvaluateSphereSurfaceReboundVelocity(
+                    _incomingYVelocity,
+                    velocity.y,
+                    _physicsDeltaTime,
+                    Physics.bounceThreshold,
+                    restitution);
+            }
+
             if (reboundVelocity <= velocity.y)
                 return false;
 
@@ -697,12 +796,24 @@ namespace ChromaGLS.Settings
         // must not be penetrated by projecting the body down to the enclosure floor.
         internal void CompletePhysicsContacts()
         {
+            if (_floorRestTime >= FloorRestDuration && _body.IsSleeping())
+                return;
+
             if (_pendingFloorContact && !_otherUpwardSupport)
                 ResolveFloorContact(_pendingFloorContactIsStay);
+            else
+                _floorRestTime = 0f;
         }
 
         private void ResolveFloorContact(bool isStay)
         {
+#if !V1_29_1
+            if (_skipSphereFloorContacts)
+            {
+                _floorRestTime = 0f;
+                return;
+            }
+#endif
             float gap = _body.position.y - _enclosure.FloorY
                 - FerrofluidGrabPhysics.EvaluateSupportExtent(_grabShape, _body.rotation, Vector3.down);
 #pragma warning disable CS0618 // Rigidbody.velocity spans every supported Unity version.
@@ -732,6 +843,31 @@ namespace ChromaGLS.Settings
             }
 
             ApplyCubeFaceSettling(gap, _physicsDeltaTime);
+            if (_world != null)
+                UpdateFloorRest(gap);
+        }
+
+        private void UpdateFloorRest(float gap)
+        {
+            if (HasBodyInput
+                || Mathf.Abs(gap) > .001f
+                || BodyVelocity.sqrMagnitude > FloorRestMaximumSpeed * FloorRestMaximumSpeed
+                || _body.angularVelocity.sqrMagnitude > FloorRestMaximumSpin * FloorRestMaximumSpin)
+            {
+                _floorRestTime = 0f;
+                return;
+            }
+
+            _floorRestTime += _physicsDeltaTime;
+            if (_floorRestTime < FloorRestDuration)
+                return;
+
+            // Applying custom gravity every step keeps a supported body awake even at equilibrium.
+            _incomingYVelocity = 0f;
+#if !V1_29_1
+            _skipSphereFloorContacts = false;
+#endif
+            _body.Sleep();
         }
 
         // Speculative stays can occur above the floor. Ignore those and active input so settling
@@ -807,25 +943,17 @@ namespace ChromaGLS.Settings
         {
             _attachTransform = attachTransform;
             _bodyAnchor = localAnchor;
-            Vector3 worldBodyAnchor = Vector3.Scale(_bodyAnchor, _body.transform.lossyScale);
+            Vector3 scaledLocalAnchor = Vector3.Scale(_bodyAnchor, _body.transform.lossyScale);
 
             // The kinematic anchor starts at the body's actual physical anchor so acquiring a
             // rendered-pose grab point never snaps the body toward a stale transform.
-            Vector3 actualPivot = _body.position + (_body.rotation * worldBodyAnchor);
-            Vector3 pivotVelocity = _body.GetPointVelocity(actualPivot);
-            Vector3 angularVelocity = _body.angularVelocity;
+            Vector3 actualPivot = _body.position + (_body.rotation * scaledLocalAnchor);
             _freeCenterOfMass = _body.centerOfMass;
             _freeInertiaTensor = _body.inertiaTensor;
             _freeInertiaRotation = _body.inertiaTensorRotation;
-
-            // Integrating about the grabbed point prevents body rotation from moving that point.
-            // Unity recomputes the parallel-axis inertia for the temporary mass frame.
-            _body.centerOfMass = worldBodyAnchor;
-            _body.ResetInertiaTensor();
-            _body.velocity = pivotVelocity;
-            _body.angularVelocity = angularVelocity;
             _previousPivotTarget = actualPivot;
             _previousPivotTargetVelocity = Vector3.zero;
+            _hasRenderPosePredecessor = false;
             _grabOffset = attachTransform.InverseTransformPoint(actualPivot);
             _smoothedGrabPosition = actualPivot;
             _previousGrabTarget = actualPivot;
@@ -840,14 +968,24 @@ namespace ChromaGLS.Settings
             _anchorBody.position = actualPivot;
             _anchorBody.rotation = _body.rotation;
             _joint.anchor = _bodyAnchor;
-            ClearPivotDrives();
+
+            // Solve the elastic grip and the contacts together, at the actual surface point.
+            const float gripFrequency = 80f;
+            float omega = 2f * Mathf.PI * gripFrequency;
+            JointDrive drive = new()
+            {
+                positionSpring = _body.mass * omega * omega,
+                positionDamper = 2f * _body.mass * omega,
+                maximumForce = _body.mass * FerrofluidGrabPhysics.MaximumGrabAcceleration,
+            };
+            _joint.xDrive = drive;
+            _joint.yDrive = drive;
+            _joint.zDrive = drive;
 
             // Free angular axes leave twist about the pivot-to-center line undamped.
             // The swing damper acts only on the tangential motion of the real center of mass.
-            float leverSquared = (_freeCenterOfMass - _body.centerOfMass).sqrMagnitude;
+            float leverSquared = (scaledLocalAnchor - _freeCenterOfMass).sqrMagnitude;
             _heldSwingDampingForceScale = EvaluateHeldSwingForceScale(leverSquared);
-            _joint.rotationDriveMode = RotationDriveMode.Slerp;
-            _joint.slerpDrive = default;
             if (_world == null)
                 _body.interpolation = RigidbodyInterpolation.Interpolate;
             _body.WakeUp();
@@ -874,7 +1012,6 @@ namespace ChromaGLS.Settings
             _spinLiftStart = topPoint;
             _spinLiftEnd = new Vector3(topPoint.x, _enclosure.FloorY + 0.305f + _body.transform.lossyScale.y, topPoint.z);
             AcquirePivot(_spinAttach.transform, new Vector3(0f, 0.5f, 0f));
-            _joint.slerpDrive = default;
             _spinTestPhase = SpinPhase.Active;
             return true;
         }
@@ -904,8 +1041,7 @@ namespace ChromaGLS.Settings
                 _body.angularVelocity = Vector3.zero;
         }
 
-        // Preserve physical release motion, following SteamVR's Throwable interaction pattern:
-        // https://github.com/ValveSoftware/steamvr_unity_plugin/blob/056c8236/Assets/SteamVR/InteractionSystem/Core/Scripts/Throwable.cs
+        // Release only disables the grip drives; the body keeps its physical momentum.
         internal void Release()
         {
             ClearSecondaryGrip();
@@ -917,16 +1053,7 @@ namespace ChromaGLS.Settings
             if (_attachTransform == null)
                 return;
 
-            Vector3 freeCenter = _body.position + (_body.rotation * _freeCenterOfMass);
-            Vector3 freeVelocity = _body.GetPointVelocity(freeCenter);
-            Vector3 angularVelocity = _body.angularVelocity;
-            _body.centerOfMass = _freeCenterOfMass;
-            _body.inertiaTensor = _freeInertiaTensor;
-            _body.inertiaTensorRotation = _freeInertiaRotation;
-            _body.velocity = freeVelocity;
-            _body.angularVelocity = angularVelocity;
             ClearPivotDrives();
-            _joint.slerpDrive = default;
             _attachTransform = null;
             if (_world == null)
                 _body.interpolation = RigidbodyInterpolation.Interpolate;
@@ -934,12 +1061,6 @@ namespace ChromaGLS.Settings
 
         private void ClearPivotDrives()
         {
-            _joint.xMotion = ConfigurableJointMotion.Free;
-            _joint.yMotion = ConfigurableJointMotion.Free;
-            _joint.zMotion = ConfigurableJointMotion.Free;
-            _joint.angularXMotion = ConfigurableJointMotion.Free;
-            _joint.angularYMotion = ConfigurableJointMotion.Free;
-            _joint.angularZMotion = ConfigurableJointMotion.Free;
             _joint.xDrive = default;
             _joint.yDrive = default;
             _joint.zDrive = default;
@@ -974,25 +1095,9 @@ namespace ChromaGLS.Settings
                 desired - grabOffset,
                 _body.rotation);
             Vector3 targetPivot = clampedCenter + grabOffset;
-            float minPivotY = _enclosure.FloorY
-                + FerrofluidGrabPhysics.EvaluateSupportExtent(_grabShape, _body.rotation, Vector3.down)
-                + grabOffset.y;
-            targetPivot.y = Mathf.Max(targetPivot.y, minPivotY);
-            Vector3 pivotVelocity = _body.velocity;
             Vector3 targetVelocity = (desired - _previousPivotTarget) / deltaTime;
-            Vector3 pivotAcceleration = Vector3.ClampMagnitude(
-                (targetVelocity - _previousPivotTargetVelocity) / deltaTime,
-                FerrofluidGrabPhysics.MaximumGrabAcceleration);
             _previousPivotTarget = desired;
             _previousPivotTargetVelocity = targetVelocity;
-            Vector3 centerOffset = _body.rotation * (_freeCenterOfMass - _body.centerOfMass);
-            _body.AddTorque(Vector3.Cross(centerOffset, -pivotAcceleration * _body.mass), ForceMode.Force);
-
-            // The collision solver can block this velocity, unlike a position-locked joint.
-            _body.velocity = FerrofluidGrabPhysics.EvaluateGrabPointVelocity(
-                pivotVelocity,
-                targetPivot - (_body.position + grabOffset),
-                deltaTime);
             _anchorBody.MovePosition(targetPivot);
         }
 
@@ -1011,6 +1116,14 @@ namespace ChromaGLS.Settings
                 _sphereBounceTailTime = Mathf.Max(0f, _sphereBounceTailTime - deltaTime);
             _pendingFloorContact = false;
             _otherUpwardSupport = false;
+            if (_floorRestTime >= FloorRestDuration)
+            {
+                if (_floorAssistanceEnabled && !HasBodyInput && _attachTransform == null && _body.IsSleeping())
+                    return;
+
+                _floorRestTime = 0f;
+            }
+
             if (_world == null && _suspendInterpolation)
             {
                 _suspendInterpolation = false;
@@ -1032,26 +1145,12 @@ namespace ChromaGLS.Settings
                     UpdateSecondaryGrip(sampleTime, deltaTime);
             }
 
-            if (_attachTransform == null)
+            _body.AddForce(0f, -FerrofluidGrabPhysics.GravityMagnitude, 0f, ForceMode.Acceleration);
+            if (_attachTransform != null && _spinTestPhase == SpinPhase.Idle)
             {
-                _body.AddForce(0f, -FerrofluidGrabPhysics.GravityMagnitude, 0f, ForceMode.Acceleration);
-            }
-            else
-            {
-                Vector3 physicalCenter = _body.position + (_body.rotation * _freeCenterOfMass);
-                _body.AddForceAtPosition(
-                    Vector3.down * (FerrofluidGrabPhysics.GravityMagnitude * _body.mass),
-                    physicalCenter,
-                    ForceMode.Force);
-                if (_spinTestPhase == SpinPhase.Idle)
-                {
-                    Vector3 swingDamping = FerrofluidGrabPhysics.EvaluatePivotSwingDampingForce(
-                        _body.rotation * (_freeCenterOfMass - _body.centerOfMass),
-                        _body.angularVelocity,
-                        _heldSwingDampingForceScale);
-                    if (swingDamping.sqrMagnitude > 0f)
-                        _body.AddForceAtPosition(swingDamping, physicalCenter, ForceMode.Force);
-                }
+                Vector3 lever = _body.rotation * (_freeCenterOfMass - Vector3.Scale(_bodyAnchor, _body.transform.lossyScale));
+                Vector3 dampingForce = FerrofluidGrabPhysics.EvaluatePivotSwingDampingForce(lever, _body.angularVelocity, _heldSwingDampingForceScale);
+                _body.AddTorque(Vector3.Cross(lever, dampingForce), ForceMode.Force);
             }
 
             if (_spinTestPhase == SpinPhase.Idle)
@@ -1093,7 +1192,7 @@ namespace ChromaGLS.Settings
                         _body.angularVelocity,
                         _grabShape.Radius,
                         _freeInertiaTensor.x / _body.mass,
-                        FerrofluidGrabPhysics.SphereWallFriction,
+                        FerrofluidGrabPhysics.WallFriction,
                         out Vector3 wallVelocity,
                         out Vector3 wallSpin);
                     velocity = wallVelocity;
@@ -1111,6 +1210,17 @@ namespace ChromaGLS.Settings
             // The contact callback sees the post-impulse velocity; the floor snap needs the speed
             // the body carried into the step to tell arrivals from outbound bounces.
             _incomingYVelocity = _body.velocity.y;
+#if !V1_29_1
+            if (_grabShape.IsSphere)
+            {
+                _incomingSphereFloorGap = position.y - _enclosure.FloorY - _grabShape.Radius;
+
+                // CCD's contact margin is not the floor: keep falling until this step can reach it.
+                _skipSphereFloorContacts = CanAssistSphereRebound
+                    && _forceStick.sqrMagnitude == 0f
+                    && _incomingSphereFloorGap > Mathf.Max(0f, ((FerrofluidGrabPhysics.GravityMagnitude * deltaTime) - _incomingYVelocity) * deltaTime);
+            }
+#endif
 
             UpdateCornerContactMaterial(deltaTime);
 #if !V1_29_1
@@ -1207,15 +1317,21 @@ namespace ChromaGLS.Settings
             bool wallContact = radialLength + _grabShape.Radius >= _enclosure.Radius - RollingContactGap
                 && Vector3.Dot(velocity, outwardNormal) >= -0.0001f;
             float damping = wallContact ? SphereWallRollingDamping : floorContact ? SphereRollingDamping : 0f;
+            float keep = damping > 0f
+                ? Mathf.Exp(-damping * deltaTime)
+                : 1f;
             if (damping > 0f)
             {
-                float keep = Mathf.Exp(-damping * deltaTime);
                 Vector3 tangential = wallContact
                     ? velocity - (outwardNormal * Vector3.Dot(velocity, outwardNormal))
                     : new Vector3(velocity.x, 0f, velocity.z);
                 if (floorContact)
                     tangential.y = 0f;
-                velocity -= tangential * (1f - keep);
+                Vector3 remaining = tangential * keep;
+                if (floorContact)
+                    remaining = Vector3.MoveTowards(remaining, Vector3.zero, SphereFloorRollingDeceleration * deltaTime);
+
+                velocity += remaining - tangential;
             }
 
             if (floorContact && !wallContact)
@@ -1223,12 +1339,18 @@ namespace ChromaGLS.Settings
                 // Twist about the floor normal gets its own damping rate independent of the
                 // rolling tangent bleed; the torque path keeps the anisotropy exact.
                 Vector3 angularVelocity = _body.angularVelocity;
+                Vector3 rollingSpin = new(angularVelocity.x, 0f, angularVelocity.z);
+                Vector3 remainingSpin = Vector3.MoveTowards(
+                    rollingSpin * keep,
+                    Vector3.zero,
+                    SphereFloorRollingDeceleration * deltaTime / _grabShape.Radius);
+                Vector3 rollingAcceleration = (remainingSpin - rollingSpin) / deltaTime;
                 _body.AddTorque(
                     FerrofluidGrabPhysics.EvaluateInertiaTorque(
                         new Vector3(
-                            -angularVelocity.x * SphereRollingDamping,
+                            rollingAcceleration.x,
                             FerrofluidGrabPhysics.EvaluateSphereFloorSpinAngularAcceleration(angularVelocity.y, deltaTime),
-                            -angularVelocity.z * SphereRollingDamping),
+                            rollingAcceleration.z),
                         _body.rotation,
                         _freeInertiaRotation,
                         _freeInertiaTensor),

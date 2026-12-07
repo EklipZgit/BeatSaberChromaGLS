@@ -20,6 +20,9 @@ namespace ChromaGLS.FerrofluidBundle
         public static void Run()
             => FerrofluidValidationRunner.Run(typeof(FerrofluidFluidObjectsValidation));
 
+        public static void RunPerformance()
+            => FerrofluidValidationRunner.Run(typeof(PerformanceValidation));
+
         private static IEnumerator RunRuntime()
         {
             object config = FerrofluidValidationRuntime.CreateConfig();
@@ -265,6 +268,215 @@ namespace ChromaGLS.FerrofluidBundle
 
             yield return null;
             Debug.Log("[FerrofluidFluidObjectsValidation] PASS: placement, hover, spikes, input, toggles, cleanup verified.");
+        }
+
+        // Isolated density-only resource, resolution-resize, and GPU-parity checks on bare
+        // runtimes; no manager or contact-physics setup is involved.
+        private static class PerformanceValidation
+        {
+            private const string DensityOnlyKeyword = "FERROFLUID_DENSITY_ONLY";
+            private const float ParityTolerance = 0.000001f;
+
+            private static void RunRuntime()
+            {
+                var failures = new List<string>();
+                foreach (string shapeName in new[] { "RoundedCube", "Sphere" })
+                {
+                    object config = FerrofluidValidationRuntime.CreateConfig();
+                    using var fluid = new FerrofluidValidationRuntime(shapeName, config, spikesAllowed: false);
+                    using var ferro = new FerrofluidValidationRuntime(shapeName, config);
+                    ValidateResources(shapeName, fluid, ferro, failures);
+                    ValidateGeometryAndHeightMap(shapeName, config, fluid, ferro, failures);
+                    ValidateGpuParity(shapeName, fluid, failures);
+                }
+
+                if (failures.Count != 0)
+                    throw new Exception($"[FerrofluidPerformanceValidation] {string.Join("; ", failures)}");
+
+                Debug.Log("[FerrofluidPerformanceValidation] PASS: density-only resources, resolution resize, and height-map parity verified.");
+            }
+
+            private static void ValidateResources(string shapeName, FerrofluidValidationRuntime fluid, FerrofluidValidationRuntime ferro, List<string> failures)
+            {
+                foreach ((string label, FerrofluidValidationRuntime runtime, bool densityOnly) in new[]
+                {
+                    ("fluid", fluid, true),
+                    ("ferro", ferro, false),
+                })
+                {
+                    Material surface = (Material)runtime.Get("_surfaceMaterial");
+                    Material simulation = (Material)runtime.Get("_simulationMaterial");
+                    if (surface.IsKeywordEnabled(DensityOnlyKeyword) != densityOnly)
+                        failures.Add($"{shapeName} {label}: surface density-only keyword mismatch.");
+                    if (simulation.IsKeywordEnabled(DensityOnlyKeyword) != densityOnly)
+                        failures.Add($"{shapeName} {label}: simulation density-only keyword mismatch.");
+                    if (densityOnly)
+                    {
+                        if (runtime.Get("_springCurrent") != null)
+                            failures.Add($"{shapeName} fluid: _springCurrent must stay unallocated.");
+                        if (runtime.Get("_siteDeformation") != null)
+                            failures.Add($"{shapeName} fluid: _siteDeformation must stay unallocated.");
+                    }
+                    else
+                    {
+                        if (runtime.Get("_springCurrent") is not RenderTexture)
+                            failures.Add($"{shapeName} ferro: _springCurrent must exist.");
+                        if (runtime.Get("_siteDeformation") is not RenderTexture)
+                            failures.Add($"{shapeName} ferro: _siteDeformation must exist.");
+                    }
+
+                    if (runtime.Get("_siteBulge") is not RenderTexture)
+                        failures.Add($"{shapeName} {label}: _siteBulge must exist.");
+                }
+            }
+
+            private static void ValidateGeometryAndHeightMap(string shapeName, object config, FerrofluidValidationRuntime fluid, FerrofluidValidationRuntime ferro, List<string> failures)
+            {
+                const int defaultResolution = 448;
+                int defaultVertices = (defaultResolution + 1) * (defaultResolution + 1);
+                Mesh fluidMesh = (Mesh)fluid.Get("_surfaceMesh");
+                Mesh ferroMesh = (Mesh)ferro.Get("_surfaceMesh");
+                MeshFilter fluidFilter = ((MeshRenderer)fluid.Get("_renderer")).GetComponent<MeshFilter>();
+                MeshFilter ferroFilter = ((MeshRenderer)ferro.Get("_renderer")).GetComponent<MeshFilter>();
+                if (!ReferenceEquals(fluidMesh, fluidFilter.sharedMesh))
+                    failures.Add($"{shapeName} fluid: _surfaceMesh must be the MeshFilter sharedMesh.");
+                if (!ReferenceEquals(ferroMesh, ferroFilter.sharedMesh))
+                    failures.Add($"{shapeName} ferro: _surfaceMesh must be the MeshFilter sharedMesh.");
+                if (fluidMesh.vertexCount != defaultVertices || ferroMesh.vertexCount != defaultVertices)
+                    failures.Add($"{shapeName}: default meshes must hold {(defaultResolution + 1)} squared vertices, got {fluidMesh.vertexCount}/{ferroMesh.vertexCount}.");
+
+                RenderTexture originalMap = (RenderTexture)fluid.Get("_heightMap");
+                if (originalMap.width != 256)
+                    failures.Add($"{shapeName} fluid: default height map must be 256 texels, got {originalMap.width}.");
+
+                Type configType = config.GetType();
+                configType.GetProperty("FluidMeshResolution")!.SetValue(config, 224);
+                configType.GetProperty("FluidHeightMapSize")!.SetValue(config, 128);
+                RenderTexture fluidState = (RenderTexture)fluid.Get("_currentState");
+                fluid.Apply(config);
+                ferro.Apply(config);
+                if (!ReferenceEquals(fluidState, fluid.Get("_currentState")))
+                    failures.Add($"{shapeName} fluid: Apply must not rebuild the simulation state.");
+                if (!ReferenceEquals(ferroMesh, ferroFilter.sharedMesh))
+                    failures.Add($"{shapeName} ferro: Apply must not rebuild the ferro mesh.");
+                Mesh resizedMesh = (Mesh)fluid.Get("_surfaceMesh");
+                if (resizedMesh.vertexCount != 225 * 225)
+                    failures.Add($"{shapeName} fluid: 224 resolution must produce 225 squared vertices, got {resizedMesh.vertexCount}.");
+                if (!ReferenceEquals(resizedMesh, fluidFilter.sharedMesh))
+                    failures.Add($"{shapeName} fluid: resized mesh must reach the MeshFilter.");
+                if (ferroMesh.vertexCount != defaultVertices)
+                    failures.Add($"{shapeName} ferro: mesh must not follow the fluid-only resolution.");
+                if (((RenderTexture)fluid.Get("_heightMap")).width != 256)
+                    failures.Add($"{shapeName} fluid: height map resize must defer until the next height pass.");
+
+                RenderTexture pendingMap = (RenderTexture)fluid.Get("_heightMap");
+                Step(fluid);
+                RenderTexture resizedMap = (RenderTexture)fluid.Get("_heightMap");
+                if (resizedMap.width != 128)
+                    failures.Add($"{shapeName} fluid: stepped height map must be 128 texels, got {resizedMap.width}.");
+                if (ReferenceEquals(resizedMap, pendingMap))
+                    failures.Add($"{shapeName} fluid: height map resize must replace the texture.");
+                if (pendingMap.IsCreated())
+                    failures.Add($"{shapeName} fluid: released height map must be destroyed.");
+
+                RenderTexture ferroMap = (RenderTexture)ferro.Get("_heightMap");
+                Step(ferro);
+                if (!ReferenceEquals(ferroMap, ferro.Get("_heightMap")))
+                    failures.Add($"{shapeName} ferro: step must not resize the ferro height map.");
+
+                configType.GetProperty("FluidMeshResolution")!.SetValue(config, defaultResolution);
+                configType.GetProperty("FluidHeightMapSize")!.SetValue(config, 256);
+                fluid.Apply(config);
+                if (((Mesh)fluid.Get("_surfaceMesh")).vertexCount != defaultVertices)
+                    failures.Add($"{shapeName} fluid: restored mesh must return to 449 squared vertices.");
+                Step(fluid);
+                if (((RenderTexture)fluid.Get("_heightMap")).width != 256)
+                    failures.Add($"{shapeName} fluid: restored height map must return to 256 texels.");
+            }
+
+            private static void ValidateGpuParity(string shapeName, FerrofluidValidationRuntime fluid, List<string> failures)
+            {
+                Material fluidSimulation = (Material)fluid.Get("_simulationMaterial");
+                Texture observedMap = (Texture)fluid.Get("_heightMap");
+                RenderTexture referenceHeight = RenderTexture.GetTemporary(
+                    observedMap.width,
+                    observedMap.height,
+                    0,
+                    RenderTextureFormat.ARGBFloat,
+                    RenderTextureReadWrite.Linear);
+                Color[] baseline;
+                try
+                {
+                    // Material clones drop runtime-set uniforms, so the reference blit reuses the
+                    // production material with the keyword toggled off instead of a clone.
+                    fluidSimulation.DisableKeyword(DensityOnlyKeyword);
+                    try
+                    {
+                        Graphics.Blit(Texture2D.blackTexture, referenceHeight, fluidSimulation, fluidSimulation.FindPass("HEIGHT_MAP"));
+                        baseline = FerrofluidValidationRuntime.Read(referenceHeight);
+                    }
+                    finally
+                    {
+                        fluidSimulation.EnableKeyword(DensityOnlyKeyword);
+                    }
+                }
+                finally
+                {
+                    RenderTexture.ReleaseTemporary(referenceHeight);
+                }
+
+                Color[] observed = FerrofluidValidationRuntime.Read(observedMap);
+                if (observed.Length != baseline.Length)
+                {
+                    failures.Add($"{shapeName}: height map readback sizes differ ({observed.Length} vs {baseline.Length}).");
+                    return;
+                }
+
+                int diverged = 0;
+                float maxDelta = 0f;
+                int firstIndex = -1;
+                for (int index = 0; index < observed.Length; index++)
+                {
+                    bool mismatch = !(Mathf.Abs(observed[index].b - baseline[index].b) <= ParityTolerance)
+                        || observed[index].r != 0f
+                        || observed[index].g != 0f
+                        || observed[index].a != 0f;
+                    if (!mismatch)
+                        continue;
+                    diverged++;
+                    float delta = Mathf.Abs(observed[index].b - baseline[index].b);
+                    if (delta > maxDelta)
+                        maxDelta = delta;
+                    if (firstIndex < 0)
+                        firstIndex = index;
+                }
+
+                if (diverged != 0)
+                    failures.Add($"{shapeName}: density-only height map diverges from the reference variant in {diverged} pixels (maxBlueDelta={maxDelta:F6}, first=[{firstIndex}] observed={observed[firstIndex]} baseline={baseline[firstIndex]}).");
+            }
+
+            private static void Step(FerrofluidValidationRuntime runtime)
+            {
+                runtime.Invoke("SetPrimitiveMotion", Vector3.zero, Vector3.zero);
+                runtime.Invoke("ApplyWorldScaleParameters", 1f);
+                runtime.Invoke(
+                    "UpdatePrimitiveFrame",
+                    1f,
+                    Vector3.up,
+                    Vector3.up,
+                    1f,
+                    Vector3.zero,
+                    0f,
+                    Vector3.zero,
+                    Vector3.zero,
+                    1f);
+                runtime.Invoke("AdvancePrimitiveSimulation", 1f / 60f);
+                Material surface = (Material)runtime.Get("_surfaceMaterial");
+                if (surface.GetFloat("_BulgeFieldStrength") <= 0f)
+                    throw new Exception("performance step must leave a nonzero bulge field");
+                if (!ReferenceEquals(surface.GetTexture("_HeightMapTex"), runtime.Get("_heightMap")))
+                    throw new Exception("performance step must bind the current height map on the surface material");
+            }
         }
 
         private static void ValidateCubeFaceDamping(Assembly plugin, object config, Component manager, object?[] effects)

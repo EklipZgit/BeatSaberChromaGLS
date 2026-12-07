@@ -49,6 +49,12 @@ internal sealed class ParabolicFloorReflectionLifecycleTests
     [Test]
     public void PreviewResetAndCancelNeverNotifySaved()
     {
+        Dictionary<string, object?> saved = new();
+        foreach (string field in Fields)
+        {
+            saved.Add(field, _config.GetType().GetProperty("ParabolicFloorLight" + field)!.GetValue(_config));
+        }
+
         Invoke("Open");
         foreach (string field in Fields)
         {
@@ -66,7 +72,7 @@ internal sealed class ParabolicFloorReflectionLifecycleTests
         {
             Assert.That(
                 _config.GetType().GetProperty("ParabolicFloorLight" + field)!.GetValue(_config),
-                Is.EqualTo(_default.GetType().GetField(field, Instance)!.GetValue(_default)),
+                Is.EqualTo(saved[field]),
                 $"preview/reset/cancel must preserve saved {field}");
         }
     }

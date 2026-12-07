@@ -24,7 +24,7 @@ namespace ChromaGLS.Settings
 
         internal bool HasSecondaryGrip => _secondaryAttachTransform != null;
 
-        // A second grip preserves the primary mass frame and motion. Resolve its anchor
+        // A second grip preserves the primary grip and motion. Resolve its anchor
         // in the physical pose so an older rendered pose cannot displace the grip.
         private void AcquireSecondary(Transform attachTransform, Vector3 worldGrabPoint)
         {
@@ -72,8 +72,8 @@ namespace ChromaGLS.Settings
         }
 
         // Releases exactly the grip attached to the passed controller transform. Releasing the
-        // primary while a second grip remains promotes that grip to primary, re-establishing the
-        // pivot mass frame at its own anchor so the body keeps its pose and momentum.
+        // primary while a second grip remains promotes that grip to primary, moving the point
+        // drive to its own anchor without changing the body's pose or momentum.
         internal void ReleaseGrip(Transform attachTransform)
         {
             if (ReferenceEquals(attachTransform, _secondaryAttachTransform))
@@ -206,18 +206,23 @@ namespace ChromaGLS.Settings
             Vector3 scale = _body.transform.lossyScale;
             Vector3 lever = _body.rotation * (Vector3.Scale(_secondaryBodyAnchor, scale) - Vector3.Scale(_bodyAnchor, scale));
 
-            // Position and velocity both compare desired to actual grip vectors, so a common
-            // translation lag cannot rotate the body. The primary drive writes linear velocity
-            // before gravity integrates, so damping uses relative grip motion, not that
-            // intermediate velocity.
+            // Use relative grip motion so a common translation cannot create a damping torque.
+            // The primary grip constrains rotation around its anchor, not around the free center of mass.
+            Vector3 pivotToCenter = _freeCenterOfMass - Vector3.Scale(_bodyAnchor, scale);
+            float offsetSquared = pivotToCenter.sqrMagnitude;
+            float axial = _freeInertiaTensor.y;
+            float transverse = axial + (_body.mass * offsetSquared);
+            Quaternion pivotInertiaRotation = offsetSquared > .0000000001f
+                ? Quaternion.FromToRotation(Vector3.up, pivotToCenter / Mathf.Sqrt(offsetSquared))
+                : Quaternion.identity;
             Vector3 torque = FerrofluidGrabPhysics.EvaluateSecondaryGripTorque(
                 lever,
                 desired - _previousPivotTarget - lever,
                 targetVelocity - _previousPivotTargetVelocity,
                 Vector3.Cross(_body.angularVelocity, lever),
-                _body.inertiaTensor,
+                new Vector3(transverse, axial, transverse),
                 _body.rotation,
-                _body.inertiaTensorRotation,
+                pivotInertiaRotation,
                 deltaTime,
                 _body.mass,
                 SecondaryGripFrequency);

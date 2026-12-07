@@ -277,6 +277,18 @@ namespace ChromaGLS.Settings
         [Ignore]
         public virtual float FerrofluidHomeDampingGain { get; set; } = 1.15f;
 
+        [Ignore]
+        public virtual int FluidMeshResolution { get; set; } = FerrofluidGpuSimulation.PrimitiveSurfaceResolution;
+
+        [Ignore]
+        public virtual int FluidHeightMapSize { get; set; } = FerrofluidGpuSimulation.PrimitiveHeightMapSize;
+
+        [Ignore]
+        public virtual int FerroMeshResolution { get; set; } = FerrofluidGpuSimulation.PrimitiveSurfaceResolution;
+
+        [Ignore]
+        public virtual int FerroHeightMapSize { get; set; } = FerrofluidGpuSimulation.PrimitiveHeightMapSize;
+
         public virtual bool ParabolicFloorLightEnabled { get; set; } = true;
 
         public virtual float ParabolicFloorLightBrightness { get; set; } = ParabolicFloorLightSettings.FloorDefault.Brightness;

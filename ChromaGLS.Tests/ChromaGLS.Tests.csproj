@@ -11,6 +11,10 @@
     <Configurations>Debug-1.29.1;Release-1.29.1;Debug-1.34.2;Release-1.34.2;Debug-1.37.1;Release-1.37.1;Debug-1.40.8;Release-1.40.8;Debug-1.42.1;Release-1.42.1;Debug-1.44.1;Release-1.44.1;Debug-1.44.2;Release-1.44.2</Configurations>
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$(FerrofluidTweaks)' == 'true'">
+    <DefineConstants>$(DefineConstants);FERROFLUID_TWEAKS</DefineConstants>
+  </PropertyGroup>
+
   <ItemGroup>
     <None Update="Fixtures\*.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

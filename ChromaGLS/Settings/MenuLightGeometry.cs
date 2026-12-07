@@ -19,6 +19,7 @@ namespace ChromaGLS.Settings
         internal readonly Vector3 Position;
         internal readonly Quaternion Rotation;
         internal readonly MenuLightReflectionBounds Bounds;
+        internal readonly bool IsFloorLight;
 
         internal MenuLightMeshes(
             ParabolicFloorLightMeshData core,
@@ -27,6 +28,18 @@ namespace ChromaGLS.Settings
             Vector3 position,
             Quaternion rotation,
             MenuLightReflectionBounds bounds)
+            : this(core, glow, reflectionCore, position, rotation, bounds, false)
+        {
+        }
+
+        internal MenuLightMeshes(
+            ParabolicFloorLightMeshData core,
+            ParabolicFloorLightGlowMeshData glow,
+            ParabolicFloorLightMeshData reflectionCore,
+            Vector3 position,
+            Quaternion rotation,
+            MenuLightReflectionBounds bounds,
+            bool isFloorLight)
         {
             Core = core;
             Glow = glow;
@@ -34,6 +47,7 @@ namespace ChromaGLS.Settings
             Position = position;
             Rotation = rotation;
             Bounds = bounds;
+            IsFloorLight = isFloorLight;
         }
 
         internal Matrix4x4 GetLocalToWorld()
@@ -92,7 +106,7 @@ namespace ChromaGLS.Settings
                 CreateClosedShape(definition, out core, out reflection, out glow);
             }
 
-            meshes = new MenuLightMeshes(core, glow, reflection, position, rotation, CalculateBounds(reflection, glow));
+            meshes = new MenuLightMeshes(core, glow, reflection, position, rotation, CalculateBounds(reflection, glow), definition.Type == MenuLightType.Floor);
             return true;
         }
 

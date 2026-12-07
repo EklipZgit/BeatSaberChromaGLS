@@ -22,6 +22,17 @@ namespace ChromaGLS.Tests
         private static void Finish(object probe, string reason) => ProbeType.GetMethod("Finish", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(probe, new object[] { reason });
         private static bool Finished(object probe) => (bool)ProbeType.GetField("_finished", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(probe)!;
 
+        [OneTimeSetUp]
+        public void RequireTweaksBuild()
+        {
+#if FERROFLUID_TWEAKS
+            Assert.That(Static, Is.Not.Null);
+            Assert.That(ProbeType, Is.Not.Null);
+#else
+            Assert.Ignore("The menu timing probe is compiled only into a FerrofluidTweaks build.");
+#endif
+        }
+
         [Test]
         public void ProbeCompletesTargetFramesAndWritesOnce()
         {

@@ -1,75 +1,39 @@
 # Using ChromaGLS
 
-[Project overview](README.md) | [Color and bloom guide](README-Colors.md) | [Build instructions](BUILD.md)
+[Project overview](README.md) | [Color and bloom guide](README-Colors.md)
 
 ChromaGLS adds custom RGBA colors, independent strobe colors, RGB/HSV transitions, and per-light color distributions to GLS lighting. You still choose lights with the normal GLS event-box filters.
 
-- [Installation](#installation)
-- [Settings and updates](#settings-and-updates)
 - [Mapping and property reference](#mapping)
 - [Color distributions](#color-and-brightness-distributions-colordistributions--strobecolordistributions)
+- [Spectral distributions](#spectraldistributions)
 - [Strobes](#strobes)
 - [Transitions and easing](#transitions-and-easing)
 - [Compatibility](#compatibility)
 - [Integer easing IDs](#integer-easing-ids)
 - [Troubleshooting](#troubleshooting)
 
-## Installation
-
-1. Download the ZIP for your Beat Saber version from [Releases](https://github.com/EklipZgit/BeatSaberChromaGLS/releases). Use a published game-specific package, not GitHub's source-code archive.
-2. Install the dependencies below, using versions compatible with your game.
-3. With Beat Saber closed, extract the package into the game installation root. Its `Plugins` folder should merge with the game's `Plugins` folder.
-4. Start the game and open the **ChromaGLS** tab in the gameplay setup's mod settings.
-
-| Dependency | Minimum declared version |
-|---|---|
-| BSIPA | `4.2.2` |
-| BeatToTheFuture | `1.0.0` |
-| CustomJSONData | `2.5.2` |
-| SongCore | `3.11.1` |
-| BeatSaberMarkupLanguage (BSML) | `1.5.9` |
-| SiraUtil | `3.0.5` |
-
-Build targets with working local dependencies are 1.29.1, 1.34.2, 1.37.1, 1.40.8, 1.42.1, and 1.44.1. Check the release's actual assets for available downloads. The 1.44.2 target is not ready for normal use because compatible dependencies are incomplete.
-
-ChromaGLS works alongside Chroma and Heck; it does not require replacing their DLLs. BeatToTheFuture supplies V4-to-V3 compatibility for newer maps.
-
-## Settings and Updates
-
-The ChromaGLS tab has four public toggles:
-
-| Setting | Default | Effect |
-|---|---|---|
-| Enable ChromaGLS | On | Enable or disable custom GLS lighting immediately, without restarting the game. |
-| Enable Ferrofluid Info Button | On | Show the reactive ferrofluid map indicator around SongCore's info button for difficulties requiring or suggesting ChromaGLS. |
-| Enable Ferrofluid Cube | Off | Show a ferrofluid cube fidget toy on the main-menu floor. |
-| Enable Ferrofluid Sphere | Off | Show a ferrofluid sphere fidget toy on the main-menu floor. |
-
-These preferences persist across launches. The ferrofluid visuals are optional and have separate toggles from gameplay lighting.
-
-At startup, ChromaGLS checks GitHub's latest published stable release once. When an update passes its game-version compatibility check, the main menu shows **ChromaGLS has an update available!**, the installed and available plugin versions, and a **Find the latest here** link. Clicking the link opens the release page; it does not install anything.
-
-There is no alert if your game is older than every version targeted by the release's ZIP assets. This check is not a promise that a ZIP exists for your exact game version: choose a matching asset on the release page. Offline or failed checks do not interrupt play and are retried on the next launch.
-
 ## Mapping
 
-Put custom color properties in each GLS color event's `customData` inside the V3 `lightColorEventBoxGroups` array. Color-distribution arrays may also go on the enclosing color event box. These keys are not group-level properties and do not recolor rotation, translation, or FloatFX nodes.
+Put custom color properties in each GLS color event's `customData` inside the V3 `lightColorEventBoxGroups` array. Color-distribution arrays may also go on the enclosing color event box.
 
-Use a ChroMapper build that includes the extensions you want to author and preview. Not every published stable build includes the GLS color-distribution, easing, or pulse-width controls. You can also edit JSON directly. See the [demo](https://youtu.be/3hOmEZGkvDM) and [example maps](TestMaps).
+Use a ChroMapper build that includes the extensions you want to author and preview. Not every published stable build includes the GLS color-distribution, easing, or pulse-width controls. You can also edit JSON directly.
 
-### Declare the Map's Requirement
+For right now your map will need to be converted to V3 map format. ChroMapper gives you a button in the pause screen to easily convert V4 to V3. With the new BeatToTheFuture mod, you will not lose any data when doing this anymore, and can continue to use V4 walls and VNJS events in V3 while using ChromaGLS, Vivify, Noodle, Chroma Environment Enhancements etc.
 
-Add **ChromaGLS** to the difficulty's requirements when the map needs it, or suggestions when the custom lighting is optional. For an `Info.dat` using underscore-prefixed difficulty metadata, merge this into the selected difficulty entry:
+See the [demo](https://youtu.be/3hOmEZGkvDM) and [example maps](TestMaps).
+
+### Declare the Map's Suggestion
+
+Add **ChromaGLS** to the difficulty's suggestions when your lighting uses it (ChroMapper will do this for you already). For an `Info.dat` using underscore-prefixed difficulty metadata, merge this into the selected difficulty entry:
 
 ```json
 {
   "_customData": {
-    "_requirements": ["ChromaGLS"]
+    "_suggestions": ["ChromaGLS"]
   }
 }
 ```
-
-Use `_suggestions` instead for an optional visual enhancement. Preserve any existing requirements, suggestions, and other custom data. In other Info formats, use your mapper's requirement editor or the matching format's metadata keys.
 
 ### Property Reference
 
@@ -81,19 +45,20 @@ All properties below belong to color-event `customData` unless noted otherwise.
 | `strobeColor` | `[r,g,b]` or `[r,g,b,a]` | Strobe RGBA endpoint. Falls back to normal color; omitted alpha is `1`. |
 | `colorDistributions` | Array of instruction strings | Spatial normal-color/alpha offsets, on the box, event, or both. |
 | `strobeColorDistributions` | Array of instruction strings | Independent spatial strobe-color/alpha offsets, on the box, event, or both. |
-| `easing` | Abbreviation or integer `1`-`30`, `100`-`102` | Incoming transition easing. Omitted/invalid values leave native timing in place. |
-| `colorEasing` | Abbreviation or integer `0`-`30`, `100`-`102` | Incoming normal RGB curve. Defaults to the interval easing. |
-| `strobeColorEasing` | Abbreviation or integer `0`-`30`, `100`-`102` | Incoming strobe RGB curve. Defaults to the interval easing. |
+| `spectralDistributions` | Array of instruction strings | Audio-driven color, brightness, translation, rotation, and FloatFX offsets on the box, event, or both. Available in the ChroMapper Catmull preview. |
+| `easing` | Abbreviation or integer `1`–`30`, `98`–`99`, `100`–`102` | Incoming transition easing, including `Cat` and `CatS`. Omitted/invalid values leave native timing in place. |
+| `colorEasing` | Abbreviation or integer `0`–`30`, `98`–`99`, `100`–`102` | Incoming normal RGB curve, including `Cat` and `CatS`. Defaults to the interval easing. |
+| `strobeColorEasing` | Abbreviation or integer `0`–`30`, `98`–`99`, `100`–`102` | Incoming strobe RGB curve, including `Cat` and `CatS`. Defaults to the interval easing. |
 | `easingType` | `"HSV"` or `"RGB"` | Incoming color interpolation model. Default is RGB. |
 | `strobeInterval` | Positive number | Beats per strobe cycle, overriding native `f`. |
 | `strobePulseWidth` | Number clamped to `[0,1]` | Normal-phase fraction for hard strobes, or strobe peak position for fades. Default `0.5`. |
 | `strobeEasing` | Abbreviation or integer `0`-`30`, `100`-`102` | Active node's pulse fade curve. Default InOutCubic (`IO^3`). Requires `sf: 1` to affect output. |
 
-V3 easing metadata accepts ChroMapper's canonical abbreviations (`L`, `I^2`, `IO^3`, `IOTBk`, `IOBk`, and so on) or the equivalent integers. V3 rotation, translation, and FloatFX nodes also honor `customData.easing`: ChroMapper writes a supported fallback into the native `e` field (`i` for FloatFX), and this metadata selects the actual curve. V4 lightshow loading does not apply these overrides.
+V3 easing metadata accepts ChroMapper's abbreviations (`L`, `I^2`, `IO^3`, `IOTBk`, `IOBk`, and so on) or the equivalent integers. V3 rotation, translation, and FloatFX nodes also honor `customData.easing`: ChroMapper writes a supported fallback into the native `e` field (`i` for FloatFX), and this metadata selects the actual curve.
 
 V3 supports Catmull-Rom splines for translation, rotation, FloatFX, and color tracks:
-- `Cat` (`103`, `splineCatmullRom`) uses the time-paced uniform spline.
-- `CatS` (`104`, `splineCatmullRomSmoothed`) preserves that spatial curve and smooths translation speed using a shared distance mapping across the light's axes. For rotation, FloatFX, and colors it behaves like `Cat`.
+- `Cat` (`99`, `splineCatmullRom`) uses the time-paced uniform spline.
+- `CatS` (`98`, `splineCatmullRomSmoothed`) preserves that spatial curve and smooths translation speed using a shared distance mapping across the light's axes. For rotation, FloatFX, and colors it behaves like `Cat`.
 
 Both modes use neighboring generated nodes after distributions and holds are resolved, matching ChroMapper. Translation distance tables are prepared when the effect is created, not during playback. The native fallback still applies without ChromaGLS or when it is disabled.
 
@@ -164,6 +129,8 @@ Both **ChromaGLS and ChroMapper's GLS color-distribution implementation** suppor
 - Put either array on a **color event box** to affect its events, on an **individual color event**, or both. These are color-box/color-event extensions, not group-level custom-data keys or rotation/translation/FloatFX instructions.
 - Instructions run in array order: **box instructions first, then event instructions**. Event instructions add to the result; they do not replace the box list. Order matters when mixing color models or clamping saturation.
 
+In ChroMapper's Extend preview, an event can replace the held event's entire `colorDistributions` array. Omit the array to inherit it, or use `[]` to clear the event-level distributions. The held event box's distributions still apply.
+
 Each string has the form `targets,offset,easing` or `targets,offset,easing,mode`.
 
 | Field | Meaning |
@@ -233,9 +200,9 @@ For example, with authored alpha `1`, normal brightness `0.5`, and `f,0.1,L`, th
 
 `v` instead changes RGB intensity. A value offset can produce RGB above `1` while `f` independently changes alpha, preserving Chroma's distinct surface/fog/bloom behavior. See [the color guide](README-Colors.md) for examples of those renderer differences.
 
-**Do not confuse target letters with JSON field names:** `f` *inside a color-distribution string* means alpha, whereas a color event's native JSON `f` is strobe frequency. Likewise, target `s` is saturation, while the event's native `s` is normal brightness.
-
 #### Spatial easing abbreviations
+
+Catmull-Rom (`Cat` and `CatS`) uses neighboring events and is available only for [event transitions](#transitions-and-easing).
 
 | Family | In | Out | In/out |
 |---|---|---|---|
@@ -252,7 +219,7 @@ For example, with authored alpha `1`, normal brightness `0.5`, and `f,0.1,L`, th
 
 Also supported: `L` (linear), `N` (step), and Beat Saber InOut variants `IOBk`, `IOEl`, and `IOBo`. Abbreviations are case-insensitive. Full names such as `easeLinear`, `easeInQuad`, `easeInOutQuint`, and `easeBeatSaberInOutBack` are accepted.
 
-#### Example: compose box and event distributions
+#### Example: box and event distributions
 
 This is one V3 color event box inside a group's `e` array. The filter selects lights 0, 1, 4, 5 in an eight-light group. The box applies chunk-based hue and alpha distributions; its event adds per-light saturation/value distributions. Strobe hue/saturation and HDR value are distributed independently by light.
 
@@ -288,23 +255,85 @@ This is one V3 color event box inside a group's `e` array. The filter selects li
 }
 ```
 
-#### Forward-compatible parsing
+### `spectralDistributions`
 
-- Unknown target characters are ignored while recognized channels in the same token still work. A token with no recognized targets produces no instruction.
-- `l` selects per-light mode; `c` and an omitted fourth field select chunk mode. Mode tokens ignore surrounding whitespace and case. Empty or unknown modes retain chunk behavior.
-- All fields after the fourth are ignored. A later `l` does not select per-light mode.
-- Missing/invalid offsets, `NaN`/infinite offsets, or missing/unknown easing names make that instruction inert. Other valid instructions in the list still run.
-- Non-string array entries are ignored. Supply a JSON array of strings, not one comma-delimited string for the whole list.
+In ChroMapper, the GLS color toolbar's distribution button shows counts for Color, Strobe Color, and Spectral Distributions in that order. Open **Spectral Distribution** from that picker for color events, use **Spectrals** on rotation, translation, and FloatFX event controls, or use **Spectral Distribution** in the event box panel. Use **Apply Properties** to apply the current placement settings to selected events. Hue scales are displayed in degrees and stored in turns.
 
-Examples:
+Choose **Input Type** at the top of an expanded distribution. The preview shows the current playhead, the preceding half beat, and the following three beats. With an event box or event selected, **In** shows the response for each light after smoothing, threshold, response curve, and decay. **Out** multiplies that response by the selected tab's output scale before applying the offset. Hover over a row to see its light ID and, for Pitch and Bass, its mapped frequency band. The frequency picker still shows the native audio bins so you can choose a range. **Out** and **All Out** show only the time and lights controlled by the selected event box or event. Rotation and translation use the visible minimum and maximum within that selection.
 
-| Instruction | Result |
+Enter **Start** and **End** in Hz. The map stores the corresponding normalized positions. Use the waveform button by **Pitch Range** to drag across the input's full frequency range, then click its midpoint frequency. The waveform button by **Curve** changes just the midpoint of the current range. Waveform spans 20–60 Hz, Pitch Strobe and Peak span 20–120 Hz, Bass spans 20–200 Hz, and Pitch and Volume span 20 Hz–20 kHz.
+
+Check **Flip** below **End (Hz)** to reverse how the input maps to the selected lights or chunks. For Pitch, Bass, and Waveform, **In**, **Out**, and **All Out** put high frequencies at the top and low frequencies at the bottom. Flipping the selected tab reverses the light IDs in those views. Pitch Strobe, Peak, and Volume keep their light ID row order.
+
+In the color output views, **Peak Scaled from** shows the highest visible RGB channel after accounting for Brightness below 100, with a minimum of 1.0. High RGB values can keep a light visible even at low Brightness. Brightness above 100 still blends toward white like the ribbons. Hover readouts show the raw output values.
+
+Translation and rotation color the final position or angle on the selected axis across the visible minimum and maximum. A constant value uses the middle of the palette. The legend and hover readout show the final values, with rotation in degrees.
+
+Put `spectralDistributions` in the `customData` of a GLS color, translation, rotation, or FloatFX event box, an individual event, or both. With Chroma/ChromaGLS emulation enabled, ChroMapper analyzes the song automatically when the map uses this property. The full lightshow and GLS color ribbons use the same song-time signal when playing or scrubbing. Disabling emulation turns off Spectrals and ChromaGLS color distributions in both previews. This section describes the ChroMapper implementation.
+
+ChroMapper prepares compact Pitch and Pitch Strobe data from the decoded song on a background worker, within an in-memory budget. Other inputs and analysis outside that budget use on-demand blocks. When you scrub, the worker prioritizes the latest position and the smoothing and decay history needed there. The scene applies the destination lighting together once it is ready. Playback waits for that lighting and a short lookahead, and holds the playhead and audio if that buffer runs low. Ribbons update independently as their visible samples become available.
+
+```text
+[targets,]offsetScaleBottom,offsetScaleTop,[thresholdBottom[,thresholdTop[,scaleCurve]],]distributionSource,inputBottom,inputTop,inputLog,smoothing[,smoothingDirection[,smoothingMode]][,decayRate[,decayCurve]][,lightMode][,order]
+```
+
+| Field | Meaning |
 |---|---|
-| `xh?,-0.7,L,l,future` | Hue offset, per-light; unknown target characters and the fifth field are ignored. |
-| `h,-0.7,L,c` | Hue offset, explicitly per-chunk. |
-| `h,-0.7,L,future,l` | Hue offset, per-chunk; the fourth token is unknown and the fifth is ignored. |
-| `h,-0.7,L,,l` | Hue offset, per-chunk; an empty fourth field does not enable `l`. |
-| `h,-0.7,futureEase,l` | Ignored because the required easing is unknown. |
+| `targets` | The color distribution channels `h`, `s`, `v`, `r`, `g`, `b`, and `f`. Multi-channel instructions use the same first-model rule as color distributions. `v` can raise HSV value above 1 for HDR color. `f` adds directly to the rendered light level and can light a dark event. Color defaults to `f` when the field is omitted. Translation, rotation, and FloatFX ignore this field. |
+| `offsetScaleBottom`, `offsetScaleTop` | Signed offsets at full signal strength. The scale changes linearly from the first bucket to the last. A single bucket uses the bottom scale. |
+| `thresholdBottom`, `thresholdTop` | Sensitivity from `0` to `1`, interpolated across buckets like the offset scales. Each defaults to `0.95`. The noise floor is `1 − threshold`. `1` passes the full signal, `0.5` gates the lower half, and `0` mutes the input. The signal above the floor scales from zero at the floor to one at full strength. |
+| `scaleCurve` | Positive response exponent. `1` (default) is linear, `0.5` brings in quiet signals faster once they pass the threshold, and `2` makes the loudest hits stand out. The curve preserves the full-strength offset. |
+| `distributionSource` | `p` / `pitch` measures broadband energy in each band. `v` / `volume` groups spectral peaks by amplitude and returns their pitch. `w` / `pitchstrobe` follows the positive half-cycle of each band. The original `waveform` token still means Pitch Strobe. `u` / `basswaveform` is the experimental signed PCM Waveform mode. `b` / `bass` measures narrow bass-band energy. `k` / `peak` follows the strongest resolved bass tone and crossfades its strength across neighboring buckets. |
+| `inputBottom`, `inputTop` | Increasing positions in `[0,1]`. Pitch and Volume span 20 Hz to 20 kHz. Bass spans 20 Hz to 200 Hz. Pitch Strobe and Peak span 20 Hz to 120 Hz. Waveform spans 20 Hz to 60 Hz. For Volume these bounds select and normalize the output pitches. The other sources divide the selected pitch range into one band per affected chunk or element. |
+| `inputLog` | Use positive values for the original pitch curve. Start with `1`, then try values between `0.5` and `3`. The graphical picker stores a negative value between `-1` and `0`. Its magnitude is the midpoint's fractional position on the selected logarithmic range, whose endpoints use the `inputLog = 1` scale. |
+| `smoothing` | Window length in **seconds**. `0` reads the current sample. `0.25` uses a quarter-second window regardless of BPM. Waveform always uses the current sample. |
+| `smoothingDirection` | `f` / `forward` looks ahead, `b` / `back` looks behind, and `c` / `centered` spans both sides. Default `c`. The window includes the current sample and is clipped at the song boundaries. |
+| `smoothingMode` | `@` / `avg` averages samples, `-` / `min` takes the minimum, `+` / `max` takes the maximum, and `%` / `median` takes the median. Default `@`. |
+| `lightMode` | `c` assigns one bucket to each selected chunk. `l` assigns one bucket to each selected element. Default `c`. Both follow the box's filter, reverse order, random seed, and limits. |
+| `decayRate` | Pitch, Volume, Bass, and Peak release time in seconds for input strength to fall from `0.25` to zero. Release time is proportional to peak strength. A peak at `0.125` takes half the specified time and a peak at `1.0` takes four times as long. `0` disables decay and is the default. |
+| `decayCurve` | Positive release exponent. `1` is linear and is the default. `2` falls faster just after the peak and has a softer tail. `0.5` holds more of the peak at first and drops faster at the end. |
+| `order` | Append uppercase `F` to reverse the bucket assignment within the box's selection. The first selected light or chunk gets the last bucket and its scale and threshold. Omit the flag for normal order. Explicit `N` also means normal. |
+
+Pitch and Volume use `20 × 1000^(x^inputLog)` Hz. Bass uses `20 × 10^(x^inputLog)` Hz. Pitch Strobe and Peak use `20 × 6^(x^inputLog)` Hz. Waveform uses `20 × 3^(x^inputLog)` Hz. With `inputLog = 1`, each octave spans the same number of buckets. The midpoints are about 632 Hz for Pitch and Volume, 63 Hz for Bass, 49 Hz for Pitch Strobe and Peak, and 35 Hz for Waveform.
+
+Pitch measures 24 bands per octave across 20 Hz–20 kHz, including a partial band at the top. ChroMapper uses longer Hann windows for lower frequencies so nearby bass tones can resolve into different bands. At 48 kHz, the FFT inputs to the bands are about 0.37 Hz apart below 80 Hz, 1.46 Hz apart from 80–320 Hz, and 11.72 Hz apart above 320 Hz. The corresponding windows are about 2.73 s, 683 ms, and 85 ms. Pitch updates on the 240 Hz timeline. Below 320 Hz, ChroMapper measures relative band levels at 60 Hz and interpolates them, then uses the short FFT's 240 Hz energy envelope for the total bass level. This keeps attacks and releases sharp while the long windows resolve nearby pitches.
+
+The box filter still determines the number of output buckets. ChroMapper reads each bucket's requested frequency interval from the shared analysis. Very narrow ranges or extreme `inputLog` values can put several outputs inside one analysis band. A full-level sine reads about 1 in Pitch when the output range captures the full tone.
+
+Pitch Strobe uses the same 24-band-per-octave spacing over 20–120 Hz. It takes a signed measurement at every 240 Hz frame and sums the signed bands before taking the positive half-cycle. Bass uses the same low-frequency analysis over 20–200 Hz.
+
+Waveform filters the song's mono PCM once per shared block and preserves both halves of each bass cycle. The strongest detected tone in 20–60 Hz routes that signed sample to the two closest bucket centers. At the midpoint, each gets half. A peak outside the selected range produces no offset. Sensitivity and response curve act on the sample's magnitude before the handoff, and polarity is kept. **In** shows negative samples in cyan. For per-light translation with up to 10 local units of swing, try `"10,10,1,1,1,u,0,1,1,0,c,@,0,1,l"`. Waveform is a ChroMapper prototype.
+
+Volume estimates the amplitude and frequency of peaks using the refined bands below 320 Hz and the broadband FFT above that. It divides amplitude `[0,1]` into equal buckets, and returns the highest in-range pitch in each bucket. An empty bucket returns zero. The returned pitch is normalized across the selected logarithmic pitch range. For example, a peak with volume `0.7` at pitch position `0.3` in the selected range sends `0.3` to the bucket containing `0.7` before applying smoothing, threshold, curve, decay, and scale. With ten buckets, this is the eighth bucket, covering `[0.7,0.8)`. The last bucket includes full volume. Try `"f,1,1,1,1,v,0.2,0.8,1,0,c,@,l"` for per-light brightness. The source slot holds `v` for Volume. A `v` in the targets slot still selects HSV value.
+
+Peak uses phase changes between existing 240 Hz FFT frames to estimate a tone between bins. It shares that tone's strength between the two bucket centers it falls between. Use it for an isolated pitched sweep. When several bass tones compete, the selected peak can jump as their strengths cross. A peak outside the selected range contributes zero. For 16 selected lights sweeping across 20–40 Hz, use `"f,1,1,k,0,0.3868528,1,0,c,@,l"`. For simultaneous bass energy across the same range use `"f,1,1,b,0,0.30103,1,0,c,@,l"`.
+
+Pitch and Bass share the octave analysis. ChroMapper generates Pitch Strobe, Peak, and Waveform data on demand. All bindings sample their own frequency edges, including when they use different `inputLog` values.
+
+Pitch, Bass, Pitch Strobe, and Peak use 2× amplitude gain for their response. A measured level of 0.5 reaches full strength, and with the default `0.95` threshold the response starts above a measured level of 0.025. Waveform uses the level of the filtered PCM directly. Peak caps the tone's strength before sharing it between neighboring buckets. Volume uses normalized pitch for its response.
+
+Thresholds and the response curve apply to all sources. ChroMapper applies the threshold to the smoothed, normalized response input, then raises the remaining strength to `scaleCurve`. For example, a measured Pitch level of 0.375 becomes 0.75 after gain. A `0.5` threshold rescales that to 0.5, and curve `2` gives 0.25. Enter `1,1` before the source to pass the quietest samples. Empty slots use defaults, so `,,,2,p,` after the top scale selects a quadratic curve with default thresholds. Extra numbers after `scaleCurve` and before the source are reserved and ignored. The same applies to extra numbers after `decayCurve` and before the trailing `c` or `l`.
+
+Peak decay follows the shaped signal. A sample above the falling peak takes effect immediately and starts a new release. The envelope keeps falling until the incoming signal takes over or the envelope reaches zero. Set smoothing to `0` for the sharpest attack. The signed offset scale is applied after the envelope, so a negative offset returns toward the base value as the peak falls. Pitch Strobe and Waveform skip peak decay. After smoothing mode, the two optional numbers are decay rate and curve. An optional trailing `l` or `c` selects light or chunk mode. An example ending in `,c,@,0.24,2,l` gives each affected light a curved 240 ms release from a quarter-strength peak. ChroMapper bakes each track in song time and reads the same values during backward seeks. Matching transitions carry the release through the handoff when their smoothing direction and mode are the same.
+
+Box and event offsets add to the resolved GLS output. Translation offsets are measured in local position units, with the sign following the environment's mirroring of the selected GLS axis. Rotation adds degrees along the selected axis before the environment's mirroring. FloatFX adds to the value the effect receives. A trigger-only FloatFX samples at the time the trigger is evaluated. Continuous FloatFX updates while the spectral binding is active.
+
+With no previous event for the light or controlled axis, an Interpolate event starts its spectral offset at its own timestamp. Otherwise, an incoming transition contributes to the selected event's preview from the previous event on that light and axis, including when the bindings are on two different event boxes. Red lines in the mapped **In**, **Out**, and **All Out** plots mark the start and end of the selected event or box.
+
+During a color Interpolate transition, the outgoing event's `strobeEasing` controls how the binding changes and defaults to InOutCubic. Translation, rotation, and FloatFX use the incoming event's easing. Scale, thresholds, response curve, input endpoints, `inputLog`, smoothing length, and both decay fields can ease. Instructions pair in order within each scope by target channels (color only), source, and light mode. A binding that appears or disappears uses its existing settings throughout the fade, with the output scales easing from or to zero. Direction and smoothing mode switch at the next event. When they match across transitions, a smoothing window crossing the handoff reads the band in use at each sample. Instant holds the previous settings up to the event. For each element, Extend inherits the previous event-level `spectralDistributions` array if it is omitted, replaces it if supplied, and clears it if it is `[]`. The held event box's Spectrals still apply, and `colorDistributions` is resolved independently.
+
+```json
+{
+  "customData": {
+    "spectralDistributions": [
+      "f,2,0.5,p,0,1,2,0.08,c,@,l",
+      "h,0.4,0.1,p,0,1,2,0.08,c,@,l"
+    ]
+  }
+}
+```
+
+The bottom light gains up to 2 brightness and 0.4 hue turns. The top light gains up to 0.5 brightness and 0.1 hue turns. For a single selected chunk that flashes with the full 20–120 Hz Pitch Strobe range, use `"f,2,2,w,0,1,1,0"`. Set its input bounds to `0.75,1` to select about 77–120 Hz with `inputLog = 1`. On a translation box for the same lights and axis, use `"-0.8,-0.8,w,0,1,1,0"` to add up to −0.8 local units at the same Pitch Strobe peaks.
 
 ## Strobes
 
@@ -349,7 +378,7 @@ The width describes the **normal** portion of a hard strobe. If your strobe endp
 
 ### `strobeEasing`
 
-`strobeEasing` selects the fade **within each strobe cycle**, using an [integer easing ID](#integer-easing-ids). It only affects `sf: 1`; it does not affect hard switching, cycle frequency, or the transition between event colors.
+`strobeEasing` selects the fade **within each strobe cycle** for `sf: 1` and the transition between color spectral bindings. It uses an [integer easing ID](#integer-easing-ids).
 
 - Missing or invalid values use InOutCubic (`9`).
 - An explicit `0` means Linear. It is not the same as omitting the property.
@@ -400,6 +429,8 @@ V3 color-event `i` is the transition type: `0` Instant, `1` Interpolate, `2` Ext
 | `easingType` | RGB or shortest-path HSV interpolation for the color tracks. |
 
 `colorEasing` and `strobeColorEasing` fall back to the interval easing when omitted. Explicit `0` forces a linear RGB transition even if the interval is eased. Their curves do not retime the strobe clock, and alpha still follows the interval easing.
+
+All three incoming easing properties accept `Cat` and `CatS` in V3.
 
 `strobeEasing` is different: it belongs to the **active** node and controls its pulse fades. Pulse width interpolates in uneased time, independently of all three color/interval curves.
 
@@ -488,9 +519,10 @@ Merge this into the appropriate ring-position event, not a GLS color event. With
 
 These GLS properties accept integer easing IDs:
 
-- Color-event `customData.easing`: `1`–`30`, `100`–`102` for the incoming transition.
-- Color-event `customData.colorEasing` and `customData.strobeColorEasing`: `0`–`30`, `100`–`102` for normal RGB and strobe RGB transitions, respectively.
+- Color-event `customData.easing`: `1`–`30`, `98`–`99`, `100`–`102` for the incoming transition.
+- Color-event `customData.colorEasing` and `customData.strobeColorEasing`: `0`–`30`, `98`–`99`, `100`–`102` for normal RGB and strobe RGB transitions, respectively.
 - Color-event `customData.strobeEasing`: `0`–`30`, `100`–`102` for the strobe fade curve.
+- V3 rotation, translation, and FloatFX event `customData.easing` also accept the spline IDs. Write the spline in `customData` and keep a supported game easing in the native field.
 - Native V3 event-box `i`: brightness, rotation, translation, or FloatFX distribution easing. Native V3 rotation/translation event `e` and FloatFX event `i`: transition easing. The V3 color-event `i` is a transition type, not an easing ID.
 - Native V4 event-box `e` and color/rotation/translation/FloatFX event `e`: distribution and transition easing, respectively.
 
@@ -528,6 +560,8 @@ These GLS properties accept integer easing IDs:
 | `28` | InBounce |
 | `29` | OutBounce |
 | `30` | InOutBounce |
+| `98` | Catmull-Rom with smoothed translation speed (`CatS`) |
+| `99` | Time-paced Catmull-Rom (`Cat`) |
 | `100` | BeatSaberInOutBack |
 | `101` | BeatSaberInOutElastic |
 | `102` | BeatSaberInOutBounce |
@@ -536,10 +570,8 @@ See [easings.net](https://easings.net/) for visualizations of the standard easin
 
 ## Troubleshooting
 
-- **No custom colors:** check that Enable ChromaGLS is on, the installed package matches your game version, and its dependencies loaded. Confirm that the data is on color events or their color boxes, not the group itself.
+- **No custom colors:** check that custom colors are in the color event's `customData`. Put distribution arrays in `customData` on the color event or its box.
 - **A pulse setting does nothing:** enable strobing with native `f` or a positive `strobeInterval`. `strobePulseWidth` does not start a strobe, and `strobeEasing` only affects `sf: 1`.
 - **A fade changes the wrong interval:** put incoming `easing`, `colorEasing`, `strobeColorEasing`, and `easingType` on the destination event. Put pulse `strobeEasing` on the active event.
 - **Preview differs from the game:** check that your ChroMapper build supports the authored extension. Excluded lights shown as black in distribution bands indicate selection, not an instruction to switch them off.
 - **Lights wash out to white or bloom too much:** separate RGB from alpha/brightness using the [color and bloom guide](README-Colors.md) and its [visual recipes](README-Colors.md#color-goal-cheat-sheet).
-
-For loading errors, inspect your installation's live `Logs/_latest.log` or `Logs_latest.log`. Building, test runners, and developer diagnostics are documented in [BUILD.md](BUILD.md).
