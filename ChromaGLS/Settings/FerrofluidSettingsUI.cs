@@ -14,6 +14,7 @@ namespace ChromaGLS.Settings
     internal sealed class FerrofluidSettingsUI : System.IDisposable
     {
         private const string ModalResourceName = "ChromaGLS.Settings.ferrofluid-settings.bsml";
+        private const float SmoothingDistanceStep = 0.05f;
 
         private readonly Config _config;
         private readonly FerrofluidTweakEditSession _session;
@@ -698,11 +699,82 @@ namespace ChromaGLS.Settings
         }
 
         [UsedImplicitly]
+        [UIValue("ferro-adaptive-mesh-resolution")]
+        public bool FerroAdaptiveMeshResolution
+        {
+            get => _config.FerroAdaptiveMeshResolution;
+            set => Preview(config => config.FerroAdaptiveMeshResolution = value);
+        }
+
+        [UsedImplicitly]
+        [UIValue("ferro-adaptive-smoothing")]
+        public bool FerroAdaptiveSmoothing
+        {
+            get => _config.FerroAdaptiveSmoothing;
+            set => Preview(config => config.FerroAdaptiveSmoothing = value);
+        }
+
+        [UsedImplicitly]
+        [UIValue("surface-smoothing")]
+        public float FerroSmoothingCloseWidth
+        {
+            get => _config.FerroSmoothingCloseWidth;
+            set => Preview(config => config.FerroSmoothingCloseWidth = Mathf.Clamp(
+                Mathf.RoundToInt(value),
+                FerrofluidGpuSimulation.FarSurfaceSmoothingWidth,
+                FerrofluidGpuSimulation.MaxSurfaceSmoothingWidth));
+        }
+
+        [UsedImplicitly]
+        [UIValue("ferro-smoothing-close-distance")]
+        public float FerroSmoothingCloseDistance
+        {
+            get => _config.FerroSmoothingCloseDistance;
+            set => PreviewSmoothingDistance(
+                value,
+                0.1f,
+                _config.FerroSmoothingMediumDistance - SmoothingDistanceStep,
+                static (config, distance) => config.FerroSmoothingCloseDistance = distance);
+        }
+
+        [UsedImplicitly]
+        [UIValue("ferro-smoothing-medium-distance")]
+        public float FerroSmoothingMediumDistance
+        {
+            get => _config.FerroSmoothingMediumDistance;
+            set => PreviewSmoothingDistance(
+                value,
+                _config.FerroSmoothingCloseDistance + SmoothingDistanceStep,
+                _config.FerroSmoothingFarDistance - SmoothingDistanceStep,
+                static (config, distance) => config.FerroSmoothingMediumDistance = distance);
+        }
+
+        [UsedImplicitly]
+        [UIValue("ferro-smoothing-far-distance")]
+        public float FerroSmoothingFarDistance
+        {
+            get => _config.FerroSmoothingFarDistance;
+            set => PreviewSmoothingDistance(
+                value,
+                _config.FerroSmoothingMediumDistance + SmoothingDistanceStep,
+                8f,
+                static (config, distance) => config.FerroSmoothingFarDistance = distance);
+        }
+
+        [UsedImplicitly]
         [UIValue("ferro-height-map-size")]
         public float FerroHeightMapSize
         {
             get => _config.FerroHeightMapSize;
             set => Preview(config => config.FerroHeightMapSize = Mathf.RoundToInt(value));
+        }
+
+        [UsedImplicitly]
+        [UIValue("fixed-surface-smoothing")]
+        public float FerrofluidSurfaceSmoothing
+        {
+            get => _config.FerrofluidSurfaceSmoothing;
+            set => Preview(config => config.FerrofluidSurfaceSmoothing = Mathf.Clamp(Mathf.RoundToInt(value), 1, 6));
         }
 
         internal void Open(RectTransform anchor) => OpenModal(anchor, false);
@@ -826,6 +898,21 @@ namespace ChromaGLS.Settings
         [UsedImplicitly]
         private string FormatCornerGrip(float value)
             => value.ToString("F5", CultureInfo.InvariantCulture);
+
+        [UsedImplicitly]
+        private string FormatSmoothingDistance(float value)
+            => value.ToString("F2", CultureInfo.InvariantCulture) + " m";
+
+        private void PreviewSmoothingDistance(float value, float minimum, float maximum, Action<Config, float> update)
+        {
+            if (_loading)
+                return;
+
+            float distance = Mathf.Clamp(value, minimum, maximum);
+            _session.Preview(config => update(config, distance));
+            if (distance != value)
+                RefreshControls();
+        }
 
         private void Preview(Action<Config> update)
         {

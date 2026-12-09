@@ -124,7 +124,7 @@ namespace ChromaGLS.FerrofluidBundle
             GameObject attach = AcquireTop(context, body, Quaternion.identity);
             Step(context, body, 5);
             Vector3 before = Target(context, body);
-            context.SetGrabDepthInput.Invoke(body, new object[] { 1 });
+            context.SetGrabDepthInput.Invoke(body, new object[] { 1f });
             Step(context, body, 30);
             Vector3 moved = Target(context, body) - before;
             AssertTrue(
@@ -141,7 +141,7 @@ namespace ChromaGLS.FerrofluidBundle
             GameObject attach = AcquireTop(context, body, Quaternion.Euler(0f, 90f, 0f));
             Step(context, body, 5);
             Vector3 before = Target(context, body);
-            context.SetGrabDepthInput.Invoke(body, new object[] { -1 });
+            context.SetGrabDepthInput.Invoke(body, new object[] { -1f });
             Step(context, body, 30);
             Vector3 moved = Target(context, body) - before;
             Vector3 expected = -attach.transform.forward * Vector3.Dot(moved, -attach.transform.forward);
@@ -158,7 +158,7 @@ namespace ChromaGLS.FerrofluidBundle
         {
             Component body = CreateBody(context, new Vector3(0f, 2.5f, -0.5f), sphere);
             GameObject attach = AcquireTop(context, body, Quaternion.identity);
-            context.SetGrabDepthInput.Invoke(body, new object[] { 1 });
+            context.SetGrabDepthInput.Invoke(body, new object[] { 1f });
             float first = StepDistance(context, body, attach, 5);
             float second = StepDistance(context, body, attach, 5);
             float third = StepDistance(context, body, attach, 5);
@@ -182,8 +182,8 @@ namespace ChromaGLS.FerrofluidBundle
             GameObject fastAttach = AcquireTop(context, fast, Quaternion.identity);
             Component slow = CreateBody(context, new Vector3(0.5f, 2.5f, -0.5f), sphere);
             GameObject slowAttach = AcquireTop(context, slow, Quaternion.identity);
-            context.SetGrabDepthInput.Invoke(fast, new object[] { 1 });
-            context.SetGrabDepthInput.Invoke(slow, new object[] { 1 });
+            context.SetGrabDepthInput.Invoke(fast, new object[] { 1f });
+            context.SetGrabDepthInput.Invoke(slow, new object[] { 1f });
             for (int tick = 0; tick < 30; tick++)
             {
                 context.SampleGrabTarget.Invoke(fast, new object[] { FixedDelta, Time.fixedUnscaledTime });
@@ -208,10 +208,10 @@ namespace ChromaGLS.FerrofluidBundle
         {
             Component body = CreateBody(context, new Vector3(0f, 2.5f, -0.5f), sphere);
             GameObject attach = AcquireTop(context, body, Quaternion.identity);
-            context.SetGrabDepthInput.Invoke(body, new object[] { 1 });
+            context.SetGrabDepthInput.Invoke(body, new object[] { 1f });
             Step(context, body, 30);
             float deep = StepDistance(context, body, attach, 10);
-            context.SetGrabDepthInput.Invoke(body, new object[] { -1 });
+            context.SetGrabDepthInput.Invoke(body, new object[] { -1f });
             float reversed = StepDistance(context, body, attach, 5);
             AssertTrue(
                 reversed < deep * 0.7f,
@@ -223,11 +223,11 @@ namespace ChromaGLS.FerrofluidBundle
         {
             Component body = CreateBody(context, new Vector3(0f, 2.5f, -0.5f), sphere);
             GameObject attach = AcquireTop(context, body, Quaternion.identity);
-            context.SetGrabDepthInput.Invoke(body, new object[] { 1 });
+            context.SetGrabDepthInput.Invoke(body, new object[] { 1f });
             Step(context, body, 30);
             context.Release.Invoke(body, null);
             GameObject attach2 = AcquireTop(context, body, Quaternion.identity);
-            context.SetGrabDepthInput.Invoke(body, new object[] { 1 });
+            context.SetGrabDepthInput.Invoke(body, new object[] { 1f });
             float fresh = StepDistance(context, body, attach2, 5);
             AssertTrue(fresh < 0.02f, $"reacquire must restart the depth ramp (got {fresh:F4} in 5 ticks)");
             ReleaseAndCleanup(context, body, attach2);
@@ -238,7 +238,7 @@ namespace ChromaGLS.FerrofluidBundle
         {
             Component body = CreateBody(context, new Vector3(0f, 2.5f, -0.5f), sphere);
             GameObject attach = AcquireTop(context, body, Quaternion.identity);
-            context.SetGrabDepthInput.Invoke(body, new object[] { 1 });
+            context.SetGrabDepthInput.Invoke(body, new object[] { 1f });
             Step(context, body, 10);
             Vector3 before = Target(context, body);
             context.OnDisable.Invoke(body, null);
@@ -254,7 +254,7 @@ namespace ChromaGLS.FerrofluidBundle
         {
             Component body = CreateBody(context, new Vector3(0f, 0.55f, -0.5f), sphere);
             context.StartSpinTest.Invoke(body, new object[] { 2f });
-            context.SetGrabDepthInput.Invoke(body, new object[] { 1 });
+            context.SetGrabDepthInput.Invoke(body, new object[] { 1f });
             FieldInfo grabOffset = context.Grabbable.GetField("_grabOffset", BindingFlags.Instance | BindingFlags.NonPublic);
             Vector3 before = (Vector3)grabOffset.GetValue(body);
             Step(context, body, 40);
@@ -268,7 +268,7 @@ namespace ChromaGLS.FerrofluidBundle
         private static void CaseUnheld(Context context, bool sphere)
         {
             Component body = CreateBody(context, new Vector3(0f, 4f, -0.5f), sphere);
-            context.SetGrabDepthInput.Invoke(body, new object[] { 1 });
+            context.SetGrabDepthInput.Invoke(body, new object[] { 1f });
             Step(context, body, 15);
             Rigidbody rb = body.GetComponent<Rigidbody>();
             AssertTrue(
@@ -282,7 +282,7 @@ namespace ChromaGLS.FerrofluidBundle
             Component body = CreateBody(context, new Vector3(0f, 2.5f, -0.5f), sphere);
             GameObject attach = AcquireTop(context, body, Quaternion.identity);
             Rigidbody rb = body.GetComponent<Rigidbody>();
-            context.SetGrabDepthInput.Invoke(body, new object[] { 1 });
+            context.SetGrabDepthInput.Invoke(body, new object[] { 1f });
             for (int tick = 0; tick < 40; tick++)
             {
                 Step(context, body, 1);

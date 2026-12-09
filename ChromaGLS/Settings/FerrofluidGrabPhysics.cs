@@ -44,6 +44,7 @@ namespace ChromaGLS.Settings
         internal readonly bool IsSphere;
         internal readonly Vector3 HalfExtents;
         internal readonly float Radius;
+        internal readonly float BoundingRadius;
         internal readonly Vector3[]? LocalContactVertices;
 
         internal FerrofluidGrabShape(bool isSphere, Vector3 halfExtents, float radius)
@@ -51,6 +52,7 @@ namespace ChromaGLS.Settings
             IsSphere = isSphere;
             HalfExtents = halfExtents;
             Radius = radius;
+            BoundingRadius = isSphere ? radius : halfExtents.magnitude;
             LocalContactVertices = null;
         }
 
@@ -60,6 +62,12 @@ namespace ChromaGLS.Settings
             HalfExtents = halfExtents;
             Radius = radius;
             LocalContactVertices = localContactVertices;
+            Vector3 size = halfExtents * 2f;
+            float maximumSquared = 0f;
+            foreach (Vector3 vertex in localContactVertices)
+                maximumSquared = Mathf.Max(maximumSquared, Vector3.Scale(vertex, size).sqrMagnitude);
+
+            BoundingRadius = Mathf.Sqrt(maximumSquared);
         }
 
         internal static FerrofluidGrabShape ForSphere(float worldRadius)
@@ -93,7 +101,6 @@ namespace ChromaGLS.Settings
         internal const float GravityMagnitude = 9.8f * 1.15f * 1.1f;
         internal const float MaximumGrabAcceleration = 200f;
         internal const float HandGrabDistance = 0.08f;
-        internal const float EnclosureRestitution = FloorRestitution;
         internal const float DefaultCubeFaceDampingStrength = 0f;
         internal const float DefaultCubeFaceDampingExponent = 2f;
         internal const float DefaultCubeFaceDampingStartAngle = 10f;
@@ -102,7 +109,7 @@ namespace ChromaGLS.Settings
         internal const float DefaultFloorFriction = 0.34f;
         internal const float DefaultCubeFloorFriction = .14f;
         internal const float DefaultCubeFloorStaticFriction = .14f;
-        internal const float DefaultCubeCornerFriction = 0.02115f;
+        internal const float DefaultCubeCornerFriction = .005f;
         internal const float CubeCornerFrictionGain = 1.5f;
         internal const float DefaultCubeFaceLandingStrength = 0f;
 
@@ -118,7 +125,6 @@ namespace ChromaGLS.Settings
         internal const float DefaultCubeImpactRotationalResistance = 1f;
         internal const int EnclosureLayer = 3;
 
-        internal const float FloorRestitution = 0.468f;
         internal const float PrecisionContactOffset = .0001f;
         internal const float ControllerMaximumAcceleration = 12f;
         internal const float MaximumAngularSpeed = 30f * 2f * Mathf.PI;
@@ -126,7 +132,9 @@ namespace ChromaGLS.Settings
         // Raising the controller spin cap must not also raise floor braking.
         internal const float FloorSpinAngularDeceleration = (20f * 2f * Mathf.PI) / 90f;
 
+        private const float BaselineCubeRestitution = 0.468f;
         private const float ControllerStickDeadzone = 0.1f;
+        private const float GrabDepthStickDeadzone = 0.05f;
         private const int EnclosureProjectionPasses = 4;
         private const float FluidSpringMaximumStep = 0.008f;
         private const float RearPlaneDistance = 5f;
@@ -142,7 +150,10 @@ namespace ChromaGLS.Settings
         // Rebound height scales with restitution squared, so height-efficiency
         // gains go inside the square root.
         internal static readonly float SphereRestitution = Mathf.Sqrt(
-            1.05f * 1.05f * 0.9f * 0.9f * 0.9f * (1f - ((1f - (FloorRestitution * FloorRestitution)) / 3f)));
+            1.05f * 1.05f * 0.9f * 0.9f * 0.9f * (1f - ((1f - (BaselineCubeRestitution * BaselineCubeRestitution)) / 3f)));
+
+        // Tune cube rebound against the sphere without changing the sphere's calibration.
+        internal static readonly float FloorRestitution = Mathf.Lerp(BaselineCubeRestitution, SphereRestitution, 0.35f);
 
         private static readonly float SphereContactVelocityScale = Mathf.Sqrt(1.05f * 1.05f * 0.9f * 0.9f);
         private static readonly float SphereMinimumReboundSpeed = Mathf.Sqrt(2f * GravityMagnitude * .001f);
@@ -152,7 +163,7 @@ namespace ChromaGLS.Settings
 
         // Enclosure walls lose more rebound energy without retuning native floor contacts.
         internal static float EvaluateWallRestitution(bool isSphere)
-            => (isSphere ? SphereRestitution : EnclosureRestitution) * 0.7f;
+            => (isSphere ? SphereRestitution : FloorRestitution) * 0.7f;
 
         internal static float EvaluateMagnetHeightAmplification(float triggerValue)
             => 1f + (MagnetHeightBoost * Mathf.Clamp01(triggerValue / GrabTriggerThreshold));
@@ -172,21 +183,23 @@ namespace ChromaGLS.Settings
             return stick * (Mathf.Min((magnitude - ControllerStickDeadzone) / (1f - ControllerStickDeadzone), 1f) / magnitude);
         }
 
+        internal static Vector2 EvaluateHoverSpinInput(Vector2 stick)
+            => new(ApplySignedQuadratic(stick.x), stick.y);
+
         // While held the stick's vertical axis drives grab depth instead of spin, so the face
         // buttons take over the spin stick's vertical role.
         internal static Vector2 EvaluateHeldSpinInput(Vector2 stick, int buttonDirection)
+            => Vector2.ClampMagnitude(new Vector2(ApplySignedQuadratic(stick.x), buttonDirection), 1f);
+
+        // Use raw Y so horizontal stick deflection cannot affect the depth deadzone.
+        internal static float EvaluateGrabDepthStickInput(float verticalAxis)
         {
-            return Vector2.ClampMagnitude(new Vector2(stick.x, buttonDirection), 1f);
+            float magnitude = Mathf.Clamp01((Mathf.Abs(verticalAxis) - GrabDepthStickDeadzone) / (1f - GrabDepthStickDeadzone));
+            return ApplySignedQuadratic(verticalAxis < 0f ? -magnitude : magnitude);
         }
 
-        // Apply the deadzone to the raw vertical axis so horizontal spin cannot trigger depth.
-        internal static int EvaluateGrabDepthStickInput(float verticalAxis)
-        {
-            if (Mathf.Abs(verticalAxis) <= ControllerStickDeadzone)
-                return 0;
-
-            return verticalAxis < 0f ? -1 : 1;
-        }
+        private static float ApplySignedQuadratic(float axis)
+            => axis * Mathf.Abs(axis);
 
 #if FERROFLUID_TWEAKS
         internal static Vector2 EvaluateControllerKeyVector(bool up, bool left, bool down, bool right)
@@ -549,10 +562,19 @@ namespace ChromaGLS.Settings
         internal static Vector3 EvaluatePivotSwingDampingForce(Vector3 pivotToCenter, Vector3 angularVelocity, float forceScale)
             => -forceScale * Vector3.Cross(angularVelocity, pivotToCenter);
 
-        internal static float EvaluateGrabDepthDelta(float depth, int direction, float heldTime, float deltaTime)
+        internal static void UpdateGrabDepthInput(float input, ref float currentInput, ref float heldTime)
+        {
+            input = Mathf.Clamp(input, -1f, 1f);
+            if ((input > 0f) != (currentInput > 0f) || (input < 0f) != (currentInput < 0f))
+                heldTime = 0f;
+
+            currentInput = input;
+        }
+
+        internal static float EvaluateGrabDepthDelta(float depth, float input, float heldTime, float deltaTime)
         {
             float speedIntegral = GrabDepthSpeedIntegral(heldTime + deltaTime) - GrabDepthSpeedIntegral(heldTime);
-            return Mathf.Max(depth * direction * speedIntegral, -depth);
+            return Mathf.Max(depth * input * speedIntegral, -depth);
         }
 
         private static float GrabDepthSpeedIntegral(float time)
@@ -563,16 +585,16 @@ namespace ChromaGLS.Settings
             return 0.275f + (time - 0.5f);
         }
 
-        // Held-grab aim smoothing: sub-2mm tremor tracks slowly (~67ms), deliberate moves past
-        // 8cm track fast (~11ms), with a smoothstep blend between so mid gaps stay predictable.
+        // Held-grab aim smoothing: sub-2mm tremor tracks slowly (~67ms), deliberate moves near
+        // 4cm track fast (~4ms), with a smoothstep blend between so mid gaps stay predictable.
         internal static Vector3 TrackGrabTarget(Vector3 current, Vector3 target, float deltaTime)
         {
             if (deltaTime <= 0f)
                 return current;
 
-            float u = Mathf.Clamp01((Vector3.Distance(current, target) - 0.002f) / (0.08f - 0.002f));
+            float u = Mathf.Clamp01((Vector3.Distance(current, target) - 0.002f) / (0.04f - 0.002f));
             float smooth = u * u * (3f - (2f * u));
-            float rate = Mathf.Lerp(15f, 90f, smooth);
+            float rate = Mathf.Lerp(15f, 240f, smooth);
             return current + ((target - current) * (1f - Mathf.Exp(-rate * deltaTime)));
         }
 
@@ -790,7 +812,22 @@ namespace ChromaGLS.Settings
             FerrofluidGrabShape shape,
             Vector3 position,
             Quaternion rotation)
-            => ClampEnclosurePositionCore(enclosure, shape, position, rotation, constrainFloor: false);
+        {
+            if (!shape.IsSphere)
+            {
+                // A bounding sphere wholly inside both walls cannot need the exact hull projection.
+                float clearance = shape.BoundingRadius + PrecisionContactOffset;
+                float radialLimit = enclosure.Radius - clearance;
+                if (radialLimit > 0f
+                    && Vector3.Dot(position - enclosure.RearPoint, enclosure.RearNormal) > clearance
+                    && EvaluateEnclosureRadial(enclosure, position).sqrMagnitude < radialLimit * radialLimit)
+                {
+                    return position;
+                }
+            }
+
+            return ClampEnclosurePositionCore(enclosure, shape, position, rotation, constrainFloor: false);
+        }
 
         // constrainFloor keeps the analytic floor so a caller cannot shove a body through the
         // ground; the wall-only path leaves the floor to the real physics contacts.

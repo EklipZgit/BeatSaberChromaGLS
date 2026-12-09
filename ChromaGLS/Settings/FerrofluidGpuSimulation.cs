@@ -353,6 +353,8 @@ namespace ChromaGLS.Settings
             RecordSnapshotFloat(_simulationMaterial, CoarseCandidateSizeId, candidateMapSize);
             _simulationMaterial.SetTexture(CoarseCandidateTextureId, _coarseCandidates);
             RecordSnapshotTexture(_simulationMaterial, CoarseCandidateTextureId, _coarseCandidates);
+            InitializePrimitiveCandidates();
+            InitializePrimitiveNeighbors(resources.NeighborSlabShader);
 
             // Each particle owns one spring-state texel. Start at zero so spikes settle into shape over the first few ticks.
             if (spikesAllowed)
@@ -381,6 +383,7 @@ namespace ChromaGLS.Settings
 
             _surfaceResolution = EvaluateMeshResolution(initialConfig);
             _surfaceMesh = CreateSurfaceMesh(_surfaceResolution);
+            _configuredSurfaceMesh = _surfaceMesh;
             meshFilter.sharedMesh = _surfaceMesh;
             renderer.sharedMaterial = _surfaceMaterial;
             renderer.shadowCastingMode = ShadowCastingMode.Off;
@@ -812,6 +815,12 @@ namespace ChromaGLS.Settings
             RecordSnapshotFloat(_simulationMaterial, "_H", kernelRadius);
             _simulationMaterial.SetFloat("_HSQ", kernelRadiusSquared);
             RecordSnapshotFloat(_simulationMaterial, "_HSQ", kernelRadiusSquared);
+            if (_neighborSlabs != null)
+            {
+                _neighborHalfKernelScale = 0.5f * kernelRadius / _simulationMaterial.GetFloat("_PrimitivePressureSpacing");
+                _simulationMaterial.SetFloat("_NeighborHalfKernelScale", _neighborHalfKernelScale);
+            }
+
             _simulationMaterial.SetFloat("_Mass", Mathf.Clamp(config.ParticleMass, 0.01f, 5f));
             RecordSnapshotFloat(_simulationMaterial, "_Mass", Mathf.Clamp(config.ParticleMass, 0.01f, 5f));
             _simulationMaterial.SetFloat("_RestDensity", Mathf.Clamp(config.RestDensity, 0.1f, 5f));
@@ -927,8 +936,22 @@ namespace ChromaGLS.Settings
             _surfaceMaterial.SetFloat(ThinFilmAngleRateId, Mathf.Clamp(config.FerrofluidThinFilmAngleRate, 0f, 4f));
             RecordSnapshotFloat(_surfaceMaterial, ThinFilmAngleRateId, Mathf.Clamp(config.FerrofluidThinFilmAngleRate, 0f, 4f));
 
+            _manualSurfaceSmoothingWidth = _shape == FerrofluidSurfaceShape.Torus
+                ? 4
+                : Mathf.Clamp(config.FerrofluidSurfaceSmoothing, 1, 6);
+            ConfigureSurfaceSmoothing(config);
+
             _renderer.enabled = _renderEnabled;
-            ConfigureSurfaceNormals(_shape != FerrofluidSurfaceShape.Torus && spikesEnabled > 0f);
+
+            // Point sampling skips the cache's separate bicubic filtering, so width 1 needs no bake targets.
+            ConfigureSurfaceNormals(_shape != FerrofluidSurfaceShape.Torus && spikesEnabled > 0f
+                && (_adaptiveSurfaceSmoothing || _manualSurfaceSmoothingWidth > 1));
+            if (_deferPrimitiveNormals)
+            {
+                InvalidateMeshPositions();
+                DisableMeshPositions();
+                RefreshPresentationBounds();
+            }
         }
 
         internal void SetFadeAlpha(float fadeAlpha)
@@ -1065,7 +1088,8 @@ namespace ChromaGLS.Settings
             if (_spikesAllowed)
                 RenderPrimitiveDeformation();
 
-            RenderSurfaceNormals();
+            if (!_deferPrimitiveNormals)
+                RenderSurfaceNormals();
         }
 
         private void ApplySecondaryMagnet(Vector3 position, Vector2 pointer, float strength)
@@ -1342,6 +1366,8 @@ namespace ChromaGLS.Settings
             _heightMap.Release();
 
             _coarseCandidates.Release();
+            ReleasePrimitiveCandidates();
+            ReleasePrimitiveNeighbors();
             if (_spikesAllowed)
                 ReleaseSpikeSpringTextures();
 
@@ -1367,8 +1393,11 @@ namespace ChromaGLS.Settings
             UnityEngine.Object.Destroy(_restPositionTexture);
             UnityEngine.Object.Destroy(_simulationMaterial);
             ReleaseSurfaceNormals();
+            ReleaseMeshPositions();
+            _surfaceDisplacementBounds?.Release();
             UnityEngine.Object.Destroy(_surfaceMaterial);
-            UnityEngine.Object.Destroy(_surfaceMesh);
+            ReleasePrimitiveLodMeshes();
+            UnityEngine.Object.Destroy(_configuredSurfaceMesh);
         }
 
         private void ApplyStaticSimulationParameters()
@@ -1484,12 +1513,13 @@ namespace ChromaGLS.Settings
                 Graphics.Blit(Texture2D.blackTexture, _siteSurface, _simulationMaterial, 4);
                 _simulationMaterial.SetTexture(SiteSurfaceTextureId, _siteSurface);
                 RecordSnapshotTexture(_simulationMaterial, SiteSurfaceTextureId, _siteSurface);
+                RenderPrimitiveNeighborSlabs();
             }
 
-            Graphics.Blit(Texture2D.blackTexture, _densityPressure, _simulationMaterial, 0);
+            Graphics.Blit(Texture2D.blackTexture, _densityPressure, _simulationMaterial, _pressurePass);
             _simulationMaterial.SetTexture(DensityPressureTextureId, _densityPressure);
             RecordSnapshotTexture(_simulationMaterial, DensityPressureTextureId, _densityPressure);
-            Graphics.Blit(Texture2D.blackTexture, _force, _simulationMaterial, 1);
+            Graphics.Blit(Texture2D.blackTexture, _force, _simulationMaterial, _forcePass);
         }
 
         private void AdvanceParticles(float deltaTimeMilliseconds, int integrationPass)
@@ -1527,7 +1557,7 @@ namespace ChromaGLS.Settings
             if (_shape != FerrofluidSurfaceShape.Torus)
                 Graphics.Blit(Texture2D.blackTexture, _siteBulge, _surfaceMaterial, 3);
 
-            Graphics.Blit(Texture2D.blackTexture, _coarseCandidates, _simulationMaterial, 5);
+            RenderCoarseCandidates();
             if (_pendingHeightMapSize != 0)
                 ResizePrimitiveHeightMap();
             Graphics.Blit(Texture2D.blackTexture, _heightMap, _simulationMaterial, 3);
@@ -1978,10 +2008,10 @@ namespace ChromaGLS.Settings
             int surfaceResolution = EvaluateMeshResolution(config);
             if (surfaceResolution != _surfaceResolution)
             {
-                Mesh previous = _surfaceMesh;
-                _surfaceMesh = CreateSurfaceMesh(surfaceResolution);
-                _meshFilter.sharedMesh = _surfaceMesh;
+                Mesh previous = _configuredSurfaceMesh;
+                _configuredSurfaceMesh = CreateSurfaceMesh(surfaceResolution);
                 _surfaceResolution = surfaceResolution;
+                SetPresentationMesh(ResolvePrimitivePresentationMesh());
                 UnityEngine.Object.Destroy(previous);
             }
 

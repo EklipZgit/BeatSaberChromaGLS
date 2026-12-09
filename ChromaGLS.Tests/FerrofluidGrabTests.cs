@@ -378,20 +378,26 @@ internal sealed class FerrofluidGrabTests
             "The rear plane must reflect the outward component at the configured restitution.");
     }
 
-    [TestCase(false)]
-    [TestCase(true)]
-    public void WallReboundSpeedDropsThirtyPercentWithoutRetuningFloor(bool sphere)
+    [Test]
+    public void CubeFloorRestitutionClosesThirtyFivePercentOfTheGapToTheSphere()
     {
         Type physics = GetPluginType("ChromaGLS.Settings.FerrofluidGrabPhysics");
-        float previous = sphere
-            ? (float)physics.GetField("SphereRestitution", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!
-            : (float)physics.GetField("EnclosureRestitution", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+        const float previousCube = 0.468f;
+        float cube = (float)physics.GetField("FloorRestitution", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+        float sphere = (float)physics.GetField("SphereRestitution", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+        Assert.That((cube - previousCube) / (sphere - previousCube), Is.EqualTo(0.35f).Within(0.000001f));
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void WallReboundSpeedIsSeventyPercentOfFloorReboundSpeed(bool sphere)
+    {
+        Type physics = GetPluginType("ChromaGLS.Settings.FerrofluidGrabPhysics");
+        string floorField = sphere ? "SphereRestitution" : "FloorRestitution";
+        float floor = (float)physics.GetField(floorField, BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
         float wall = (float)GetGrabMethod("EvaluateWallRestitution").Invoke(null, [sphere])!;
-        Assert.That(wall, Is.EqualTo(previous * 0.7f).Within(0.000001f));
-        Assert.That(wall * wall / (previous * previous), Is.EqualTo(0.49f).Within(0.000001f));
-        Assert.That((float)physics.GetField("FloorRestitution", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!, Is.EqualTo(0.468f).Within(0.000001f));
-        float sphereFloor = (float)physics.GetField("SphereRestitution", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
-        Assert.That(sphereFloor * sphereFloor, Is.EqualTo(0.594493173f).Within(0.000001f));
+        Assert.That(wall, Is.EqualTo(floor * 0.7f).Within(0.000001f));
+        Assert.That(wall * wall / (floor * floor), Is.EqualTo(0.49f).Within(0.000001f));
     }
 
     [Test]

@@ -88,12 +88,12 @@ namespace ChromaGLS.Settings
             => SampleStick(controller, spinKeys: false);
 
         internal Vector2 SampleSpinInput(VRController controller)
-            => SampleStick(controller, spinKeys: true);
+            => FerrofluidGrabPhysics.EvaluateHoverSpinInput(SampleStick(controller, spinKeys: true));
 
         internal Vector2 SampleHeldSpinInput(VRController controller)
             => FerrofluidGrabPhysics.EvaluateHeldSpinInput(SampleStick(controller, spinKeys: true), SampleSpinButtonInput(controller));
 
-        internal int SampleGrabDepthInput(VRController holder)
+        internal float SampleGrabDepthInput(VRController holder)
             => FerrofluidGrabPhysics.EvaluateGrabDepthStickInput(SampleRawStick(holder, spinKeys: true).y);
 
         // The face buttons supply the held grip's vertical spin: A/X matches the old stick-down

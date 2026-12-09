@@ -55,9 +55,10 @@ namespace ChromaGLS.Settings
         private Quaternion _dominantPointerRotation = Quaternion.identity;
         private Vector3 _playerRight = Vector3.right;
         private float _spinRadius;
-        private int _grabDepthInput;
+        private float _grabDepthInput;
         private float _grabDepthHeldTime;
         private float _heldSwingDampingForceScale;
+        private float _gripMaximumForce;
         private FerrofluidGrabOwnership? _ownership;
         private Collider? _floorCollider;
         private MeshCollider _cubeCollider = null!;
@@ -170,6 +171,10 @@ namespace ChromaGLS.Settings
         {
             if (_grabShape.IsSphere)
             {
+                // A spinning off-center grip needs smaller steps even though the sphere's collider does not.
+                if (_attachTransform != null && _bodyAnchor != Vector3.zero)
+                    return FerrofluidGrabPhysics.EvaluateCubePhysicsSubsteps(_body.angularVelocity.magnitude, deltaTime);
+
                 if (!CanAssistSphereRebound)
                     return 1;
 
@@ -474,6 +479,9 @@ namespace ChromaGLS.Settings
             _joint = physicsParent.gameObject.AddComponent<ConfigurableJoint>();
             _joint.autoConfigureConnectedAnchor = false;
             _joint.connectedBody = _anchorBody;
+
+            // Let the drive act at the dynamic body's anchor even when the two anchors are apart.
+            _joint.swapBodies = true;
             _joint.connectedAnchor = Vector3.zero;
             _joint.anchor = Vector3.zero;
             _joint.enableCollision = false;
@@ -483,6 +491,7 @@ namespace ChromaGLS.Settings
             _joint.angularXMotion = ConfigurableJointMotion.Free;
             _joint.angularYMotion = ConfigurableJointMotion.Free;
             _joint.angularZMotion = ConfigurableJointMotion.Free;
+            ClearPivotDrives();
 
             CaptureFreeMassProperties();
             _spinRadius = FerrofluidGrabPhysics.EvaluateSpinRadius(_grabShape);
@@ -498,6 +507,34 @@ namespace ChromaGLS.Settings
 #endif
 
             RegisterPhysicsWorld();
+        }
+
+        // Exercise the first-use grip paths before input can see the new body. Do not advance physics.
+        internal void WarmUpGrab()
+        {
+            Transform bodyTransform = transform;
+            TryGetHandGrabPoint(bodyTransform.TransformPoint(Vector3.up), out Vector3 point);
+            Vector3 anchorPosition = _anchorBody.position;
+            Quaternion anchorRotation = _anchorBody.rotation;
+            Acquire(bodyTransform, point);
+            try
+            {
+                float deltaTime = Time.fixedDeltaTime;
+                float sampleTime = Time.unscaledTime;
+                SampleGrabTarget(deltaTime, sampleTime);
+                AdvanceGrabDepth(deltaTime);
+                AdvanceSecondaryGrabDepth(deltaTime);
+                Vector3 grabOffset = _body.rotation * Vector3.Scale(_bodyAnchor, _body.transform.lossyScale);
+                _ = ClampGrabPivot(CalculateGrabTarget(sampleTime), grabOffset);
+            }
+            finally
+            {
+                Release();
+                _grabHistory.Clear();
+                _joint.anchor = Vector3.zero;
+                _anchorBody.position = anchorPosition;
+                _anchorBody.rotation = anchorRotation;
+            }
         }
 
         internal void SetMagnetHeightAmplification(float amplification) => _magnetHeightAmplification = amplification;
@@ -912,15 +949,8 @@ namespace ChromaGLS.Settings
             _playerRight = playerRight;
         }
 
-        internal void SetGrabDepthInput(int direction)
-        {
-            direction = Mathf.Clamp(direction, -1, 1);
-            if (direction != _grabDepthInput)
-            {
-                _grabDepthInput = direction;
-                _grabDepthHeldTime = 0f;
-            }
-        }
+        internal void SetGrabDepthInput(float input)
+            => FerrofluidGrabPhysics.UpdateGrabDepthInput(input, ref _grabDepthInput, ref _grabDepthHeldTime);
 
         // The clicked surface point is the grab anchor; gravity swings the body around it.
         internal void Acquire(Transform attachTransform, Vector3 worldGrabPoint)
@@ -963,7 +993,7 @@ namespace ChromaGLS.Settings
             _grabHistory.Clear();
             _forceStick = Vector2.zero;
             _spinStick = Vector2.zero;
-            _grabDepthInput = 0;
+            _grabDepthInput = 0f;
             _grabDepthHeldTime = 0f;
             _anchorBody.position = actualPivot;
             _anchorBody.rotation = _body.rotation;
@@ -972,11 +1002,12 @@ namespace ChromaGLS.Settings
             // Solve the elastic grip and the contacts together, at the actual surface point.
             const float gripFrequency = 80f;
             float omega = 2f * Mathf.PI * gripFrequency;
+            _gripMaximumForce = _body.mass * FerrofluidGrabPhysics.MaximumGrabAcceleration;
             JointDrive drive = new()
             {
                 positionSpring = _body.mass * omega * omega,
                 positionDamper = 2f * _body.mass * omega,
-                maximumForce = _body.mass * FerrofluidGrabPhysics.MaximumGrabAcceleration,
+                maximumForce = _gripMaximumForce,
             };
             _joint.xDrive = drive;
             _joint.yDrive = drive;
@@ -1047,7 +1078,7 @@ namespace ChromaGLS.Settings
             ClearSecondaryGrip();
             _forceStick = Vector2.zero;
             _spinStick = Vector2.zero;
-            _grabDepthInput = 0;
+            _grabDepthInput = 0f;
             _grabDepthHeldTime = 0f;
             _heldSwingDampingForceScale = 0f;
             if (_attachTransform == null)
@@ -1089,16 +1120,63 @@ namespace ChromaGLS.Settings
             }
 
             Vector3 grabOffset = _body.rotation * Vector3.Scale(_bodyAnchor, _body.transform.lossyScale);
-            Vector3 clampedCenter = FerrofluidGrabPhysics.ClampEnclosureWallPosition(
-                _enclosure,
-                _grabShape,
-                desired - grabOffset,
-                _body.rotation);
-            Vector3 targetPivot = clampedCenter + grabOffset;
+            UpdateGripForceLimit(grabOffset);
+            Vector3 targetPivot = ClampGrabPivot(desired, grabOffset);
             Vector3 targetVelocity = (desired - _previousPivotTarget) / deltaTime;
             _previousPivotTarget = desired;
             _previousPivotTargetVelocity = targetVelocity;
+
+            Vector3 pivot = _body.position + grabOffset;
+            Vector3 targetPointVelocity = (targetPivot - _anchorBody.position) / deltaTime;
+            BrakeGripSlip(pivot, targetPivot - pivot, targetPointVelocity, deltaTime);
             _anchorBody.MovePosition(targetPivot);
+        }
+
+        private Vector3 ClampGrabPivot(Vector3 desired, Vector3 grabOffset)
+            => FerrofluidGrabPhysics.ClampEnclosureWallPosition(
+                _enclosure,
+                _grabShape,
+                desired - grabOffset,
+                _body.rotation) + grabOffset;
+
+        private void UpdateGripForceLimit(Vector3 grabOffset)
+        {
+            Vector3 spin = _body.angularVelocity;
+            Vector3 lever = grabOffset - (_body.rotation * _freeCenterOfMass);
+            float centripetalAcceleration = Vector3.Cross(spin, Vector3.Cross(spin, lever)).magnitude;
+            float force = _body.mass * Mathf.Max(FerrofluidGrabPhysics.MaximumGrabAcceleration, 2f * centripetalAcceleration);
+            if (force == _gripMaximumForce)
+                return;
+
+            // A fast swing needs enough force to keep the grabbed point on the joint.
+            _gripMaximumForce = force;
+            JointDrive drive = _joint.xDrive;
+            drive.maximumForce = force;
+            _joint.xDrive = drive;
+            _joint.yDrive = drive;
+            _joint.zDrive = drive;
+        }
+
+        private void BrakeGripSlip(Vector3 pivot, Vector3 gap, Vector3 targetVelocity, float deltaTime)
+        {
+            Vector3 relativeVelocity = _body.GetPointVelocity(pivot) - targetVelocity;
+            Vector3 slip = Vector3.ProjectOnPlane(relativeVelocity, gap);
+            float speed = slip.magnitude;
+            if (speed < .05f)
+                return;
+
+            // Brake across the spring line at the grabbed point, not by damping the body's spin.
+            Vector3 direction = slip / speed;
+            Vector3 angularAxis = Vector3.Cross(pivot - _body.worldCenterOfMass, direction);
+            Vector3 localAxis = Quaternion.Inverse(_body.rotation * _freeInertiaRotation) * angularAxis;
+            float inverseEffectiveMass = (1f / _body.mass)
+                + ((localAxis.x * localAxis.x) / _freeInertiaTensor.x)
+                + ((localAxis.y * localAxis.y) / _freeInertiaTensor.y)
+                + ((localAxis.z * localAxis.z) / _freeInertiaTensor.z);
+            float impulse = Mathf.Min(
+                speed * (1f - Mathf.Exp(-80f * deltaTime)) / inverseEffectiveMass,
+                _body.mass * FerrofluidGrabPhysics.MaximumGrabAcceleration * deltaTime);
+            _body.AddForceAtPosition(-direction * impulse, pivot, ForceMode.Impulse);
         }
 
         private void FixedUpdate()
@@ -1231,7 +1309,7 @@ namespace ChromaGLS.Settings
 
         private void AdvanceGrabDepth(float deltaTime)
         {
-            if (_attachTransform == null || _grabDepthInput == 0)
+            if (_attachTransform == null || _grabDepthInput == 0f)
                 return;
 
             Vector3 forward = _attachTransform.forward;

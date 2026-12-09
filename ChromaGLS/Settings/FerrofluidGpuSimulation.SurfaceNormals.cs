@@ -81,7 +81,7 @@ namespace ChromaGLS.Settings
 
         // Rebakes the continuous field normal + film each presentation; the beauty keyword stays
         // off until the first full bake is submitted so startup frames keep exact vertex normals.
-        private void RenderSurfaceNormals()
+        internal void RenderSurfaceNormals()
         {
             if (!_useSurfaceNormals)
             {

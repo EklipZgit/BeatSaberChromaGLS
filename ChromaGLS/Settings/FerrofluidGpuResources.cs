@@ -31,6 +31,7 @@ namespace ChromaGLS.Settings
 #if FERROFLUID_TWEAKS
         private const string SnapshotReadbackAsset = "assets/ferrofluidsnapshotreadback.shader";
 #endif
+        private const string NeighborSlabComputeAsset = "assets/ferrofluidneighborslabs.compute";
         private static FerrofluidGpuResources? _instance;
 #if FERROFLUID_REFLECTION_PACK_UNAVAILABLE
         internal const bool SupportsReflectionPacks = false;
@@ -74,6 +75,8 @@ namespace ChromaGLS.Settings
         internal Shader? MenuLightCoreOcclusionShader { get; private set; }
 
         internal Shader? MenuLightCubeSpillShader { get; private set; }
+
+        internal ComputeShader? NeighborSlabShader { get; private set; }
 
 #if FERROFLUID_TWEAKS
         internal Shader? SnapshotReadbackShader { get; private set; }
@@ -433,6 +436,7 @@ namespace ChromaGLS.Settings
                     ParabolicFloorReflectionShader = parabolicFloorReflectionShader,
                     MenuLightCoreOcclusionShader = _bundle.LoadAsset<Shader>(MenuLightCoreOcclusionAsset),
                     MenuLightCubeSpillShader = _bundle.LoadAsset<Shader>(MenuLightCubeSpillAsset),
+                    NeighborSlabShader = _bundle.LoadAsset<ComputeShader>(NeighborSlabComputeAsset),
 #if FERROFLUID_TWEAKS
                     SnapshotReadbackShader = _bundle.LoadAsset<Shader>(SnapshotReadbackAsset),
 #endif

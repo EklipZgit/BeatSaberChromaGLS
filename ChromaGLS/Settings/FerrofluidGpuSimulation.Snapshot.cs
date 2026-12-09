@@ -16,7 +16,7 @@ namespace ChromaGLS.Settings
         {
             "_PrimitivePressureSpacing", "_PrimitiveHomeElasticityGain", "_PrimitiveHomeQuadraticGain",
             "_PrimitiveHomeSoftRange", "_PrimitiveHomeTravelLimit", "_PrimitiveHomeDampingGain",
-            "_PrimitiveRestDensityReady",
+            "_PrimitiveRestDensityReady", "_PrimitiveCandidatesSorted",
         };
 
         private static readonly string[] SimulationDeclaredTextureSnapshotProperties =
@@ -33,7 +33,8 @@ namespace ChromaGLS.Settings
             "_SurfaceShapeMode", "_SpikeMoundCurvature", "_BackHeightFalloffExponent",
             "_MagnetHeightAmplification", "_BulgeAmplification", "_BulgeFieldStrength", "_BulgeSecondaryFieldStrength",
             "_MagnetHeightDeadZoneRadius", "_MagnetHeightStrengthCap",
-            "_PrimitiveSpikeHeightRadius", "_PrimitiveSpikeTiltRadius",
+            "_PrimitiveSpikeHeightRadius", "_PrimitiveSpikeTiltRadius", "_SurfaceSmoothingWidth",
+            "_MeshPositionResolution",
         };
 
         private static readonly string[] SurfaceDeclaredVectorSnapshotProperties =
@@ -45,6 +46,7 @@ namespace ChromaGLS.Settings
         {
             "_EnvironmentTex", "_ThinFilmTex", "_HeightMapTex", "_RestPositionTex",
             "_DensityPressureTex", "_SpringStateTex", "_SurfaceNormalTex", "_SurfacePositionTex",
+            "_MeshPositionTex",
         };
 
         // Property id -> shader uniform name for every uniform this class applies through an
@@ -158,13 +160,14 @@ namespace ChromaGLS.Settings
             ("_heightMap", "_HeightMapTex", "RGBA per texel: x=smooth spike height * _HeightFactor, y=nearest site particle id, z=density support alpha, w=sharpened spike height * _HeightFactor"),
             ("_densityPressure", "_DensityPressureTex", "RGBA per particle: x=density, y=pressure, zw=unused"),
             ("_force", "_ForceTex", "RGBA per particle: xy=chart-space force (primitive: surface tangent force through FerrofluidTangentToChart(surfaceForce/scale); torus: chart tangent force), zw=unused"),
-            ("_coarseCandidates", "_CoarseCandidateTex", "RGBA: torus=4 nearest particle ids per cell; primitive=3x2 atlas per cell, blocks 0-3 hold four ids each, block 4 x=16th distance bound y=minimum site spacing, block 5 padding"),
+            ("_coarseCandidates", "_CoarseCandidateTex", "RGBA: torus=4 nearest particle ids per cell; primitive=3x2 atlas per cell, blocks 0-3 hold four ids each sorted by particle id on the optimized candidate path, block 4 x=17th distance bound y=minimum site spacing, block 5 padding"),
             ("_siteSurface", "_SiteSurfaceTex", "RGBA per particle: xyz=live site base surface position (object-local), w=site spacing"),
             ("_restSurface", "_RestSurfaceTex", "RGBA per particle: xyz=rest site base surface position (object-local), w=rest spacing"),
             ("_siteDeformation", "_SiteDeformationTex", "RGBA per particle: xyz=world-space spike direction (SpikeDeformation output), w=apex sharpening"),
             ("_siteBulge", "_SiteBulgeTex", "RGBA per particle: w=density bulge height in world units (alpha only)"),
             ("_surfaceNormalCache", "_SurfaceNormalTex", "RGBA physical 516x516 (512 logical + 2 texel gutter): rgb=world-space continuous surface normal, a=spike film alpha"),
             ("_surfacePositionCache", "_SurfacePositionTex", "RGBAF physical 516x516 (512 logical + 2 texel gutter): rgb=world-space field position used for UV correspondence"),
+            ("_meshPositionTexture", "_MeshPositionTex", "RGBAF: exact world XYZ per selected mesh grid vertex; only the viewport of resolution+1 squared is populated"),
         };
 
         private readonly Dictionary<string, SnapshotUniformValue> _simulationUniforms = new();
@@ -404,6 +407,8 @@ namespace ChromaGLS.Settings
                 return "_surfaceNormalCache";
             if (ReferenceEquals(texture, _surfacePositionCache))
                 return "_surfacePositionCache";
+            if (ReferenceEquals(texture, _meshPositionTexture))
+                return "_meshPositionTexture";
             return JValue.CreateNull();
         }
 
@@ -429,6 +434,7 @@ namespace ChromaGLS.Settings
                 "_siteBulge" => _siteBulge,
                 "_surfaceNormalCache" => _surfaceNormalCache,
                 "_surfacePositionCache" => _surfacePositionCache,
+                "_meshPositionTexture" => _meshPositionTexture,
                 _ => null,
             };
         }

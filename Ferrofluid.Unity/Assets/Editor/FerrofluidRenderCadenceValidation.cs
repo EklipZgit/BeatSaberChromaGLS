@@ -173,7 +173,7 @@ namespace ChromaGLS.FerrofluidBundle
             {
                 dynamicFriction = 0.6f,
                 staticFriction = 0.6f,
-                bounciness = (float)physics.GetField("FloorRestitution", BindingFlags.Static | BindingFlags.NonPublic)!.GetRawConstantValue()!,
+                bounciness = (float)physics.GetField("FloorRestitution", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!,
             };
             GameObject floor = CreateBlock(new Vector3(0f, -0.1f, 0f), new Vector3(8f, 0.2f, 8f), layer, material);
             GameObject wall = CreateBlock(new Vector3(0.95f, 1.2f, 0f), new Vector3(0.2f, 2.4f, 3f), layer, material);

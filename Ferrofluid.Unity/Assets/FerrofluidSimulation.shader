@@ -15,11 +15,18 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
         [HideInInspector] _PrimitiveHomeTravelLimit ("Primitive Home Travel Limit", Float) = 0.5
         [HideInInspector] _PrimitiveHomeDampingGain ("Primitive Home Damping Gain", Float) = 1
         [HideInInspector] _PrimitiveRestDensityReady ("Primitive Rest Density Ready", Float) = 0
+        [HideInInspector] _PrimitiveCandidate0 ("Primitive Candidate IDs 0", 2D) = "black" {}
+        [HideInInspector] _PrimitiveCandidate1 ("Primitive Candidate IDs 1", 2D) = "black" {}
+        [HideInInspector] _PrimitiveCandidate2 ("Primitive Candidate IDs 2", 2D) = "black" {}
+        [HideInInspector] _PrimitiveCandidate3 ("Primitive Candidate IDs 3", 2D) = "black" {}
+        [HideInInspector] _PrimitiveCandidateBounds ("Primitive Candidate Bounds", 2D) = "black" {}
+        [HideInInspector] _PrimitiveCandidatesSorted ("Primitive Candidates Sorted", Float) = 0
     }
 
     CGINCLUDE
     #include "UnityCG.cginc"
     #include "FerrofluidCommon.cginc"
+    #include "FerrofluidNeighborSlabs.hlsl"
     #pragma target 5.0
 
     #ifndef FERROFLUID_BRUTE_FORCE_HEIGHT_MAP
@@ -32,8 +39,15 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
     sampler2D _ForceTex;
     sampler2D _CoarseCandidateTex;
     sampler2D _SiteBulgeTex;
+    sampler2D _PrimitiveCandidate0;
+    sampler2D _PrimitiveCandidate1;
+    sampler2D _PrimitiveCandidate2;
+    sampler2D _PrimitiveCandidate3;
+    sampler2D _PrimitiveCandidateBounds;
+    StructuredBuffer<uint> _NeighborSlabs;
     float4 _CoarseCandidateTex_TexelSize;
     float _CoarseCandidateSize;
+    float _PrimitiveCandidatesSorted;
     int _ParticleCount;
     float _H;
     float _HSQ;
@@ -202,7 +216,43 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
     void FerrofluidPrimitiveFrame(float2 chart, out float3 position, out float3 normal, out float3 jx, out float3 jy);
     float2 FerrofluidTangentToChart(float3 physical, float3 jx, float3 jy);
 
-    float4 FerrofluidPressureFragment(FerrofluidBlitVaryings input) : SV_Target
+    // A site can only interact inside its inflated slab range on every axis, so the per-word
+    // bitmask intersection is a conservative superset of the exact distance test that follows.
+    uint FerrofluidSlabNeighbors(uint word, uint3 first, uint3 last)
+    {
+        uint mask = ~0u;
+        [unroll]
+        for (uint axis = 0; axis < 3; axis++)
+        {
+            uint axisMask = 0;
+            [loop]
+            for (uint slab = first[axis]; slab <= last[axis]; slab++)
+                axisMask |= _NeighborSlabs[word * FERROFLUID_SLABS_PER_WORD + axis * FERROFLUID_SLAB_COUNT + slab];
+            mask &= axisMask;
+        }
+
+        return mask;
+    }
+
+    // Ascending IDs keep the pressure and force accumulation order identical to the dense scan.
+    int FerrofluidNextNeighbor(bool useSlabs, int previous, uint3 first, uint3 last, inout uint word, inout uint bits)
+    {
+        if (!useSlabs)
+            return previous + 1;
+        [loop]
+        while (bits == 0)
+        {
+            if (word >= ((uint)_ParticleCount + 31u) / 32u)
+                return _ParticleCount;
+            bits = FerrofluidSlabNeighbors(word++, first, last);
+        }
+
+        int result = (int)((word - 1u) * 32u) + firstbitlow(bits);
+        bits &= bits - 1u;
+        return result;
+    }
+
+    float4 FerrofluidPressure(FerrofluidBlitVaryings input, bool useSlabs)
     {
         int particleId = FerrofluidParticleId(input.uv);
         if (particleId >= _ParticleCount)
@@ -214,8 +264,12 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
         float4 surface = LoadFerrofluidTexel(_SiteSurfaceTex, particleId);
         float selfKernel = _Poly6 * _HSQ * _HSQ * _HSQ;
         float density = _Mass * selfKernel;
+        uint3 first = 0, last = 0;
+        uint word = 0, bits = 0;
+        if (useSlabs)
+            FerrofluidSlabRange(surface, first, last);
         [loop]
-        for (int neighborId = 0; neighborId < _ParticleCount; neighborId++)
+        for (int neighborId = FerrofluidNextNeighbor(useSlabs, -1, first, last, word, bits); neighborId < _ParticleCount; neighborId = FerrofluidNextNeighbor(useSlabs, neighborId, first, last, word, bits))
         {
             if (neighborId == particleId)
             {
@@ -257,7 +311,17 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
         return float4(density, pressure, 0.0, 0.0);
     }
 
-    float4 FerrofluidForceFragment(FerrofluidBlitVaryings input) : SV_Target
+    float4 FerrofluidPressureFragment(FerrofluidBlitVaryings input) : SV_Target
+    {
+        return FerrofluidPressure(input, false);
+    }
+
+    float4 FerrofluidSlabPressureFragment(FerrofluidBlitVaryings input) : SV_Target
+    {
+        return FerrofluidPressure(input, true);
+    }
+
+    float4 FerrofluidForce(FerrofluidBlitVaryings input, bool useSlabs)
     {
         int particleId = FerrofluidParticleId(input.uv);
         if (particleId >= _ParticleCount)
@@ -275,8 +339,12 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
         if (_SurfaceShapeMode > 0.5)
             FerrofluidPrimitiveFrame(state.xy, position, normal, jx, jy);
 
+        uint3 first = 0, last = 0;
+        uint word = 0, bits = 0;
+        if (useSlabs)
+            FerrofluidSlabRange(surface, first, last);
         [loop]
-        for (int neighborId = 0; neighborId < _ParticleCount; neighborId++)
+        for (int neighborId = FerrofluidNextNeighbor(useSlabs, -1, first, last, word, bits); neighborId < _ParticleCount; neighborId = FerrofluidNextNeighbor(useSlabs, neighborId, first, last, word, bits))
         {
             if (neighborId == particleId)
             {
@@ -344,6 +412,16 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
             return float4(FerrofluidTangentToChart(surfaceForce / scale, jx, jy), 0.0, 0.0);
 
         return float4(physicalForce / _DomainScale, 0.0, 0.0);
+    }
+
+    float4 FerrofluidForceFragment(FerrofluidBlitVaryings input) : SV_Target
+    {
+        return FerrofluidForce(input, false);
+    }
+
+    float4 FerrofluidSlabForceFragment(FerrofluidBlitVaryings input) : SV_Target
+    {
+        return FerrofluidForce(input, true);
     }
 
     float2 FerrofluidChartSlide(float2 restPosition, float2 pointerPosition, float strength)
@@ -740,24 +818,13 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
             * _HeightMapScale;
     }
 
-    // Store sixteen candidates and distance bounds for omitted sites so crowded cells can fall back to a full scan.
-    float4 FerrofluidPrimitiveCandidates(float2 uv)
+    void FerrofluidFindPrimitiveCandidates(float2 centerUv, out int ids[17], out float2 bounds)
     {
-        int2 pixel = (int2)floor(uv * _CoarseCandidateTex_TexelSize.zw);
-        int2 cell = (int2)((uint2)pixel / uint2(3u, 2u));
-        int2 block = pixel - (cell * int2(3, 2));
-        int blockId = block.x + (block.y * 3);
-        // The sixth atlas texel is padding. The height pass reads four ID blocks and one bounds block.
-        if (blockId == 5)
-            return 0.0;
-
-        float2 centerUv = (cell + 0.5) / _CoarseCandidateSize;
         float2 position;
         float2 metric;
         float3 surface;
         FerrofluidPrepareHeightMetric(centerUv, position, metric, surface);
         float distances[17];
-        int ids[17];
         [unroll]
         for (int rank = 0; rank < 17; rank++)
         {
@@ -790,13 +857,99 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
             ids[destination] = particleId;
         }
 
+        bounds = float2(distances[16], minimumSpacing);
+    }
+
+    // Store sixteen candidates and distance bounds for omitted sites so crowded cells can fall back to a full scan.
+    float4 FerrofluidPrimitiveCandidates(float2 uv)
+    {
+        int2 pixel = (int2)floor(uv * _CoarseCandidateTex_TexelSize.zw);
+        int2 cell = (int2)((uint2)pixel / uint2(3u, 2u));
+        int2 block = pixel - (cell * int2(3, 2));
+        int blockId = block.x + (block.y * 3);
+        // The sixth atlas texel is padding. The height pass reads four ID blocks and one bounds block.
+        if (blockId == 5)
+            return 0.0;
+
+        int ids[17];
+        float2 bounds;
+        FerrofluidFindPrimitiveCandidates((cell + 0.5) / _CoarseCandidateSize, ids, bounds);
         if (blockId >= 4)
         {
-            return float4(distances[16], minimumSpacing, 0.0, 0.0);
+            return float4(bounds, 0.0, 0.0);
         }
 
         int first = blockId * 4;
         return float4(ids[first], ids[first + 1], ids[first + 2], ids[first + 3]);
+    }
+
+    FerrofluidBlitVaryings FerrofluidCandidateTriangle(uint vertexId : SV_VertexID)
+    {
+        FerrofluidBlitVaryings o;
+        o.uv = float2((vertexId << 1) & 2, vertexId & 2);
+        float2 clip = o.uv * 2 - 1;
+#if UNITY_UV_STARTS_AT_TOP
+        clip.y = -clip.y;
+#endif
+        o.vertex = float4(clip, 0, 1);
+        return o;
+    }
+
+    struct FerrofluidPrimitiveCandidateOutputs
+    {
+        float4 block0 : SV_Target0;
+        float4 block1 : SV_Target1;
+        float4 block2 : SV_Target2;
+        float4 block3 : SV_Target3;
+        float4 bounds : SV_Target4;
+    };
+
+    FerrofluidPrimitiveCandidateOutputs FerrofluidPrimitiveCandidateTiles(FerrofluidBlitVaryings input)
+    {
+        float2 centerUv = (floor(input.uv * _CoarseCandidateSize) + 0.5) / _CoarseCandidateSize;
+        int ids[17];
+        float2 bounds;
+        FerrofluidFindPrimitiveCandidates(centerUv, ids, bounds);
+        // Match the former per-height-texel accumulation order once here.
+        [loop]
+        for (int rank = 1; rank < 16; rank++)
+        {
+            int id = ids[rank];
+            int destination = rank;
+            [loop]
+            while (destination > 0 && id < ids[destination - 1])
+            {
+                ids[destination] = ids[destination - 1];
+                destination--;
+            }
+            ids[destination] = id;
+        }
+
+        FerrofluidPrimitiveCandidateOutputs o;
+        o.block0 = float4(ids[0], ids[1], ids[2], ids[3]);
+        o.block1 = float4(ids[4], ids[5], ids[6], ids[7]);
+        o.block2 = float4(ids[8], ids[9], ids[10], ids[11]);
+        o.block3 = float4(ids[12], ids[13], ids[14], ids[15]);
+        o.bounds = float4(bounds, 0, 0);
+        return o;
+    }
+
+    float4 FerrofluidPackPrimitiveCandidates(FerrofluidBlitVaryings input) : SV_Target
+    {
+        int2 pixel = (int2)floor(input.uv * (_CoarseCandidateSize * float2(3, 2)));
+        int2 cell = (int2)((uint2)pixel / uint2(3u, 2u));
+        int2 block = pixel - cell * int2(3, 2);
+        int blockId = block.x + 3 * block.y;
+        float4 uv = float4((cell + 0.5) / _CoarseCandidateSize, 0, 0);
+        switch (blockId)
+        {
+            case 0: return tex2Dlod(_PrimitiveCandidate0, uv);
+            case 1: return tex2Dlod(_PrimitiveCandidate1, uv);
+            case 2: return tex2Dlod(_PrimitiveCandidate2, uv);
+            case 3: return tex2Dlod(_PrimitiveCandidate3, uv);
+            case 4: return tex2Dlod(_PrimitiveCandidateBounds, uv);
+            default: return 0;
+        }
     }
 
     // The torus height pass gathers these four candidates from this cell and its eight neighbors.
@@ -951,19 +1104,22 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
                 }
             }
 
-            [loop]
-            for (int sortRank = 1; sortRank < 16; sortRank++)
+            if (_PrimitiveCandidatesSorted < 0.5)
             {
-                int id = primitiveIds[sortRank];
-                int destination = sortRank;
                 [loop]
-                while (destination > 0 && id < primitiveIds[destination - 1])
+                for (int sortRank = 1; sortRank < 16; sortRank++)
                 {
-                    primitiveIds[destination] = primitiveIds[destination - 1];
-                    destination--;
-                }
+                    int id = primitiveIds[sortRank];
+                    int destination = sortRank;
+                    [loop]
+                    while (destination > 0 && id < primitiveIds[destination - 1])
+                    {
+                        primitiveIds[destination] = primitiveIds[destination - 1];
+                        destination--;
+                    }
 
-                primitiveIds[destination] = id;
+                    primitiveIds[destination] = id;
+                }
             }
 
             [unroll]
@@ -1236,6 +1392,42 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
             CGPROGRAM
             #pragma vertex FerrofluidBlitVertex
             #pragma fragment FerrofluidInitialStateFragment
+            ENDCG
+        }
+
+        Pass
+        {
+            Name "PRIMITIVE_CANDIDATE_TILES"
+            CGPROGRAM
+            #pragma vertex FerrofluidCandidateTriangle
+            #pragma fragment FerrofluidPrimitiveCandidateTiles
+            ENDCG
+        }
+
+        Pass
+        {
+            Name "PACK_PRIMITIVE_CANDIDATES"
+            CGPROGRAM
+            #pragma vertex FerrofluidBlitVertex
+            #pragma fragment FerrofluidPackPrimitiveCandidates
+            ENDCG
+        }
+
+        Pass
+        {
+            Name "PRESSURE_SLABS"
+            CGPROGRAM
+            #pragma vertex FerrofluidBlitVertex
+            #pragma fragment FerrofluidSlabPressureFragment
+            ENDCG
+        }
+
+        Pass
+        {
+            Name "FORCE_SLABS"
+            CGPROGRAM
+            #pragma vertex FerrofluidBlitVertex
+            #pragma fragment FerrofluidSlabForceFragment
             ENDCG
         }
 

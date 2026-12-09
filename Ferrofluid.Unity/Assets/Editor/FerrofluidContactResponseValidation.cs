@@ -44,6 +44,7 @@ namespace ChromaGLS.FerrofluidBundle
             internal Type Physics = null!;
             internal ConstructorInfo EnclosureCtor = null!;
             internal MethodInfo EnforceMethod = null!;
+            internal MethodInfo EvaluateWallRestitution = null!;
         }
 
         public static void RunWallBite()
@@ -101,6 +102,7 @@ namespace ChromaGLS.FerrofluidBundle
                     null)!;
                 Ctx.EnclosureCtor = enclosureCtor;
                 Ctx.EnforceMethod = physics.GetMethod("EnforceEnclosureFromMassFrame", BindingFlags.Static | BindingFlags.NonPublic)!;
+                Ctx.EvaluateWallRestitution = physics.GetMethod("EvaluateWallRestitution", BindingFlags.Static | BindingFlags.NonPublic)!;
                 Ctx.Enclosure = enclosureCtor.Invoke(new object[] { Vector3.zero, 100f, new Vector3(0f, 0f, -100f), Vector3.forward, 0f });
                 Ctx.EnclosureNarrow = enclosureCtor.Invoke(new object[] { Vector3.zero, 3f, new Vector3(0f, 0f, -3f), Vector3.forward, 0f });
                 Ctx.Ownership = Activator.CreateInstance(plugin.GetType("ChromaGLS.Settings.FerrofluidGrabOwnership", true), nonPublic: true);
@@ -571,6 +573,7 @@ namespace ChromaGLS.FerrofluidBundle
                 ? new Vector3(3f - support - 0.02f, 5f, 0f)
                 : new Vector3(0f, 5f, -3f + support + 0.02f);
             Vector3 velocity = outward * 4f + tangent * 0.5f + Vector3.up * 0.2f;
+            float restitution = (float)Ctx.EvaluateWallRestitution.Invoke(null, new object[] { sphere })!;
             Rigidbody rb = component.GetComponent<Rigidbody>();
             component.transform.position = center;
             rb.position = center;
@@ -619,7 +622,7 @@ namespace ChromaGLS.FerrofluidBundle
                             preCom,
                             Vector3.down * (Ctx.Gravity * dt),
                             dt,
-                            (float)Ctx.Physics.GetField("EnclosureRestitution", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public)!.GetValue(null)!,
+                            restitution,
                             Vector3.zero,
                             Vector3.zero,
                         };
@@ -648,7 +651,7 @@ namespace ChromaGLS.FerrofluidBundle
 
             WriteRows($"contact-{label}.csv", rows);
             float finalNormal = Vector3.Dot(rb.linearVelocity, outward);
-            float expectedRecoil = -4f * (float)Ctx.Physics.GetField("EnclosureRestitution", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public)!.GetValue(null)!;
+            float expectedRecoil = -4f * restitution;
             Debug.Log($"[FerrofluidContactResponseValidation] {label}: advN={advNormal:F4} advT={advTangent:F4} advV={advVertical:F4} finalN={finalNormal:F4}");
             AssertTrue(
                 Mathf.Abs(advNormal - expectedRecoil) < (curved ? 0.05f : 0.001f),
@@ -695,7 +698,7 @@ namespace ChromaGLS.FerrofluidBundle
                 yield return null;
             }
 
-            float expected = 4f * (float)Ctx.Physics.GetField("FloorRestitution", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public)!.GetValue(null)!;
+            float expected = 4f * (float)Ctx.Physics.GetField("SphereRestitution", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public)!.GetValue(null)!;
             Debug.Log($"[FerrofluidContactResponseValidation] bounce-sphere: rebound={rebound:F4} expected={expected:F3}");
             AssertTrue(
                 Mathf.Abs(rebound - expected) < 0.15f,

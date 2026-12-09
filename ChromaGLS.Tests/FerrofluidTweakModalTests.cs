@@ -210,7 +210,7 @@ internal sealed class FerrofluidTweakModalTests
         Assert.That((float)configType.GetProperty("FerrofluidCubeFloorFriction")!.GetValue(live)!, Is.EqualTo(0.14f));
         Assert.That((float)configType.GetProperty("FerrofluidCubeFloorStaticFriction")!.GetValue(live)!, Is.EqualTo(0.14f));
         Assert.That((float)configType.GetProperty("FerrofluidFloorFriction")!.GetValue(live)!, Is.EqualTo(0.34f));
-        Assert.That((float)configType.GetProperty("FerrofluidCubeCornerFriction")!.GetValue(live)!, Is.EqualTo(0.02115f));
+        Assert.That((float)configType.GetProperty("FerrofluidCubeCornerFriction")!.GetValue(live)!, Is.EqualTo(.005f));
         Assert.That((float)configType.GetProperty("FerrofluidCubeImpactRotationalResistance")!.GetValue(live)!, Is.EqualTo(1f));
         Assert.That((float)configType.GetProperty("FerrofluidCubeImpactMaximumKickSpeed")!.GetValue(live)!, Is.EqualTo(2f));
         Assert.That((float)configType.GetProperty("FerrofluidCubeFaceLandingStrength")!.GetValue(live)!, Is.EqualTo(0f));
@@ -252,7 +252,7 @@ internal sealed class FerrofluidTweakModalTests
         Assert.That((float)configType.GetProperty("FerrofluidCubeFloorFriction")!.GetValue(live)!, Is.EqualTo(0.14f));
         Assert.That((float)configType.GetProperty("FerrofluidCubeFloorStaticFriction")!.GetValue(live)!, Is.EqualTo(0.14f));
         Assert.That((float)configType.GetProperty("FerrofluidFloorFriction")!.GetValue(live)!, Is.EqualTo(0.34f));
-        Assert.That((float)configType.GetProperty("FerrofluidCubeCornerFriction")!.GetValue(live)!, Is.EqualTo(0.02115f));
+        Assert.That((float)configType.GetProperty("FerrofluidCubeCornerFriction")!.GetValue(live)!, Is.EqualTo(.005f));
         Assert.That((float)configType.GetProperty("FerrofluidCubeImpactRotationalResistance")!.GetValue(live)!, Is.EqualTo(1f));
         Assert.That((float)configType.GetProperty("FerrofluidCubeImpactMaximumKickSpeed")!.GetValue(live)!, Is.EqualTo(2f));
         Assert.That((float)configType.GetProperty("FerrofluidCubeFaceLandingStrength")!.GetValue(live)!, Is.EqualTo(0f));
@@ -593,12 +593,12 @@ internal sealed class FerrofluidTweakModalTests
     }
 
     [Test]
-    public void TweakModalGroupsControlsIntoFifteenTitledSections()
+    public void TweakModalGroupsControlsIntoSixteenTitledSections()
     {
         XElement root = LoadBsml("ChromaGLS.Settings.ferrofluid-settings.bsml");
         XElement scroll = root.Descendants().First(element => element.Name.LocalName == "scroll-view");
         XElement[] sections = scroll.Elements().First().Elements().Where(element => element.Name.LocalName == "vertical").ToArray();
-        Assert.That(sections.Length, Is.EqualTo(15), "the scroll content must organize controls into fifteen sections");
+        Assert.That(sections.Length, Is.EqualTo(16), "the scroll content must organize controls into sixteen sections");
         foreach (XElement section in sections)
         {
             XElement header = section.Elements().First();
@@ -623,7 +623,7 @@ internal sealed class FerrofluidTweakModalTests
         Assert.That((string?)controls[11].Attribute("value"), Is.EqualTo("ferrofluid-body-enabled"), "the visibility toggles must follow the floor physics group");
         Assert.That((string?)controls[12].Attribute("value"), Is.EqualTo("ferrofluid-spikes-enabled"));
         Assert.That(controls.Skip(13).All(element => element.Name.LocalName != "bool-setting"), Is.True, "all on/off toggles must precede the remaining sliders");
-        Assert.That(controls.Count(element => element.Attribute("value") != null), Is.EqualTo(75), "all seventy-five tuning bindings must remain after the performance split");
+        Assert.That(controls.Count(element => element.Attribute("value") != null), Is.EqualTo(78), "all seventy-eight tuning bindings must remain after the performance split");
         Assert.That(controls.Select(element => (string?)element.Attribute("value")).Distinct().Count(), Is.EqualTo(controls.Count(element => element.Attribute("value") != null)), "every binding must appear exactly once");
         Assert.That((string?)scroll.Elements().First().Attribute("spacing"), Is.EqualTo("5"), "section spacing must visually separate the groups");
     }
@@ -680,13 +680,12 @@ internal sealed class FerrofluidTweakModalTests
         string[] performanceBindings =
         {
             "simulation-steps",
-            "ferrofluid-spike-density",
-            "ferrofluid-cube-spike-density",
-            "ferrofluid-sphere-spike-density",
+            "ferro-adaptive-mesh-resolution",
             "fluid-mesh-resolution",
             "fluid-height-map-size",
             "ferro-mesh-resolution",
             "ferro-height-map-size",
+            "surface-smoothing",
         };
         XElement? performanceModal = bsml.Descendants()
             .FirstOrDefault(element => element.Attribute("id")?.Value == "ferro-performance-modal");
@@ -731,10 +730,12 @@ internal sealed class FerrofluidTweakModalTests
             ("ferro-height-map-size", "64", "256", "32"),
         })
         {
-            XElement? slider = performanceModal.Descendants("slider-setting")
+            XElement owner = performanceBindings.Contains(binding) ? performanceModal! : ferroModal!;
+            XElement? slider = bsml.Descendants("slider-setting")
                 .SingleOrDefault(element => (string?)element.Attribute("value") == binding);
-            Assert.That(slider, Is.Not.Null, $"the performance modal is missing the {binding} slider");
-            Assert.That((string?)slider!.Attribute("min"), Is.EqualTo(min));
+            Assert.That(slider, Is.Not.Null, $"Missing {binding} slider");
+            Assert.That(slider!.Ancestors("modal").Single(), Is.SameAs(owner), $"Wrong modal for {binding}");
+            Assert.That((string?)slider.Attribute("min"), Is.EqualTo(min));
             Assert.That((string?)slider.Attribute("max"), Is.EqualTo(max));
             Assert.That((string?)slider.Attribute("increment"), Is.EqualTo(increment));
         }
@@ -760,12 +761,29 @@ internal sealed class FerrofluidTweakModalTests
         PropertyInfo exposure = configType.GetProperty("FerrofluidExposure")!;
         PropertyInfo meshResolution = configType.GetProperty("FluidMeshResolution", BindingFlags.Instance | BindingFlags.Public)
             ?? throw new Exception("FluidMeshResolution missing from the session config.");
+        PropertyInfo latticeDensity = configType.GetProperty("FerrofluidSpikeDensity")!;
+        PropertyInfo smoothing = configType.GetProperty("FerrofluidSurfaceSmoothing")!;
+        PropertyInfo adaptiveSmoothing = configType.GetProperty("FerroAdaptiveSmoothing")!;
+        PropertyInfo closeWidth = configType.GetProperty("FerroSmoothingCloseWidth")!;
+        PropertyInfo closeDistance = configType.GetProperty("FerroSmoothingCloseDistance")!;
+        PropertyInfo mediumDistance = configType.GetProperty("FerroSmoothingMediumDistance")!;
+        PropertyInfo farDistance = configType.GetProperty("FerroSmoothingFarDistance")!;
         object live = Activator.CreateInstance(configType, nonPublic: true)!;
         exposure.SetValue(live, 0.6f);
         meshResolution.SetValue(live, 320);
+        latticeDensity.SetValue(live, 0.6f);
+        Assert.That((int)smoothing.GetValue(live)!, Is.EqualTo(4), "surface smoothing must default to 4x4 taps");
+        smoothing.SetValue(live, 3);
+        Assert.That(adaptiveSmoothing.GetValue(live), Is.True);
+        adaptiveSmoothing.SetValue(live, false);
+        Assert.That(closeWidth.GetValue(live), Is.EqualTo(8));
+        closeWidth.SetValue(live, 9);
+        closeDistance.SetValue(live, 0.6f);
+        mediumDistance.SetValue(live, 1.25f);
+        farDistance.SetValue(live, 3f);
 
         Type ignoreType = typeof(IPA.Config.Stores.GeneratedStore).Assembly.GetType("IPA.Config.Stores.Attributes.IgnoreAttribute", true)!;
-        foreach (string name in new[] { "FluidMeshResolution", "FluidHeightMapSize", "FerroMeshResolution", "FerroHeightMapSize" })
+        foreach (string name in new[] { "FluidMeshResolution", "FluidHeightMapSize", "FerroMeshResolution", "FerroAdaptiveMeshResolution", "FerroHeightMapSize", "FerrofluidSurfaceSmoothing", "FerroAdaptiveSmoothing", "FerroSmoothingCloseWidth", "FerroSmoothingCloseDistance", "FerroSmoothingMediumDistance", "FerroSmoothingFarDistance" })
             Assert.That(configType.GetProperty(name)!.IsDefined(ignoreType, true), Is.True, $"{name} must be session-only");
 
         int applies = 0;
@@ -787,12 +805,45 @@ internal sealed class FerrofluidTweakModalTests
         Assert.That((int)meshResolution.GetValue(live)!, Is.EqualTo(224));
         Assert.That((float)exposure.GetValue(live)!, Is.EqualTo(0.6f).Within(0.0001f), "performance previews must not touch appearance settings");
 
+        PropertyInfo smoothingBinding = (PropertyInfo)FindBinding(uiType, "UIValue", "fixed-surface-smoothing")!;
+        smoothingBinding.SetValue(ui, 1f);
+        Assert.That(applies, Is.EqualTo(2), "the smoothing slider must preview through the apply callback");
+        Assert.That((int)smoothing.GetValue(live)!, Is.EqualTo(1));
+        smoothingBinding.SetValue(ui, 6f);
+        Assert.That((int)smoothing.GetValue(live)!, Is.EqualTo(6));
+        PropertyInfo adaptiveBinding = (PropertyInfo)FindBinding(uiType, "UIValue", "ferro-adaptive-smoothing")!;
+        adaptiveBinding.SetValue(ui, true);
+        Assert.That(adaptiveSmoothing.GetValue(live), Is.True);
+        adaptiveBinding.SetValue(ui, false);
+        ((PropertyInfo)FindBinding(uiType, "UIValue", "surface-smoothing")!).SetValue(ui, 11f);
+        Assert.That(closeWidth.GetValue(live), Is.EqualTo(10));
+        Assert.That(smoothing.GetValue(live), Is.EqualTo(6));
+        ((PropertyInfo)FindBinding(uiType, "UIValue", "ferro-smoothing-close-distance")!).SetValue(ui, 2.75f);
+        Assert.That((float)closeDistance.GetValue(live)!, Is.EqualTo(1.2f).Within(0.0001f));
+        ((PropertyInfo)FindBinding(uiType, "UIValue", "ferro-smoothing-medium-distance")!).SetValue(ui, 2f);
+        Assert.That(mediumDistance.GetValue(live), Is.EqualTo(2f));
+        ((PropertyInfo)FindBinding(uiType, "UIValue", "ferro-smoothing-far-distance")!).SetValue(ui, 1f);
+        Assert.That((float)farDistance.GetValue(live)!, Is.EqualTo(2.05f).Within(0.0001f));
+
         Invoke(session, "Reset");
         Assert.That((int)meshResolution.GetValue(live)!, Is.EqualTo(448), "reset restores the default mesh resolution");
+        Assert.That((int)smoothing.GetValue(live)!, Is.EqualTo(4), "performance reset restores the default smoothing width");
+        Assert.That(adaptiveSmoothing.GetValue(live), Is.True);
+        Assert.That(closeWidth.GetValue(live), Is.EqualTo(8));
+        Assert.That(closeDistance.GetValue(live), Is.EqualTo(0.3f));
+        Assert.That(mediumDistance.GetValue(live), Is.EqualTo(0.9f));
+        Assert.That(farDistance.GetValue(live), Is.EqualTo(2f));
         Assert.That((float)exposure.GetValue(live)!, Is.EqualTo(0.6f).Within(0.0001f), "performance reset must leave appearance settings alone");
+        Assert.That((float)latticeDensity.GetValue(live)!, Is.EqualTo(0.6f), "performance reset must leave the lattice density alone");
 
         Invoke(session, "Cancel");
         Assert.That((int)meshResolution.GetValue(live)!, Is.EqualTo(320), "cancel restores the opening resolution");
+        Assert.That((int)smoothing.GetValue(live)!, Is.EqualTo(3), "performance cancel restores the opening smoothing width");
+        Assert.That(adaptiveSmoothing.GetValue(live), Is.False);
+        Assert.That(closeWidth.GetValue(live), Is.EqualTo(9));
+        Assert.That(closeDistance.GetValue(live), Is.EqualTo(0.6f));
+        Assert.That(mediumDistance.GetValue(live), Is.EqualTo(1.25f));
+        Assert.That(farDistance.GetValue(live), Is.EqualTo(3f));
         Assert.That((float)exposure.GetValue(live)!, Is.EqualTo(0.6f).Within(0.0001f), "performance cancel must leave appearance settings alone");
 
         MethodInfo openSession = uiType.GetMethod("OpenSession", BindingFlags.Instance | BindingFlags.NonPublic)!;
@@ -801,9 +852,13 @@ internal sealed class FerrofluidTweakModalTests
         Invoke(session, "Reset");
         Assert.That((float)exposure.GetValue(live)!, Is.EqualTo(1f).Within(0.0001f), "tuning reset restores the default exposure");
         Assert.That((int)meshResolution.GetValue(live)!, Is.EqualTo(320), "tuning reset must leave performance settings alone");
+        Assert.That((float)latticeDensity.GetValue(live)!, Is.EqualTo(0.35f), "tuning reset restores the default lattice density");
+        Assert.That((int)smoothing.GetValue(live)!, Is.EqualTo(3), "tuning reset must leave performance settings alone");
         Invoke(session, "Cancel");
         Assert.That((float)exposure.GetValue(live)!, Is.EqualTo(0.6f).Within(0.0001f), "tuning cancel restores the opening exposure");
         Assert.That((int)meshResolution.GetValue(live)!, Is.EqualTo(320), "tuning cancel must leave performance settings alone");
+        Assert.That((float)latticeDensity.GetValue(live)!, Is.EqualTo(0.6f), "tuning cancel restores the opening lattice density");
+        Assert.That((int)smoothing.GetValue(live)!, Is.EqualTo(3), "tuning cancel must leave performance settings alone");
         ((IDisposable)ui).Dispose();
     }
 
