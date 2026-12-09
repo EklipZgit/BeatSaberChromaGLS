@@ -13,7 +13,9 @@ namespace ChromaGLS.FerrofluidBundle
         public static void Run()
         {
             string repository = Directory.GetParent(Application.dataPath)!.Parent!.FullName;
-            Assembly plugin = Assembly.LoadFrom(Path.Combine(repository, "ChromaGLS/bin/Release-1.44.1/net48/ChromaGLS.dll"));
+            string pluginPath = Environment.GetEnvironmentVariable("FERROFLUID_VALIDATION_PLUGIN")
+                ?? Path.Combine(repository, "ChromaGLS/bin/Release-1.44.1/net48/ChromaGLS.dll");
+            Assembly plugin = Assembly.LoadFrom(pluginPath);
             Type grabbable = plugin.GetType("ChromaGLS.Settings.FerrofluidGrabbable", true)!;
             Type enclosureType = plugin.GetType("ChromaGLS.Settings.FerrofluidGrabEnclosure", true)!;
             BindingFlags instance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
@@ -82,6 +84,8 @@ namespace ChromaGLS.FerrofluidBundle
                                         double lastPhysics = 0;
                                         float maxLateError = 0f;
                                         float maxLateTangentSpeed = 0f;
+                                        float maxTailError = 0f;
+                                        float maxTailTangentSpeed = 0f;
                                         float maxModeledRenderError = 0f;
                                         float peakForce = 0f;
                                         float winding = 0f;
@@ -121,6 +125,11 @@ namespace ChromaGLS.FerrofluidBundle
                                                 Vector3 relativeVelocity = pointVelocity - desiredVelocity;
                                                 Vector3 tangent = relativeVelocity - (error.normalized * Vector3.Dot(relativeVelocity, error.normalized));
                                                 maxLateTangentSpeed = Mathf.Max(maxLateTangentSpeed, tangent.magnitude);
+                                                if (time > stopTime + 1f)
+                                                {
+                                                    maxTailError = Mathf.Max(maxTailError, error.magnitude);
+                                                    maxTailTangentSpeed = Mathf.Max(maxTailTangentSpeed, tangent.magnitude);
+                                                }
                                                 // This is a mathematical extrapolation diagnostic, not an engine-rendered pose.
                                                 float remainder = (float)(time - lastPhysics);
                                                 Vector3 omega = body.angularVelocity;
@@ -137,7 +146,7 @@ namespace ChromaGLS.FerrofluidBundle
                                             previousError = error;
                                         }
 
-                                        Debug.Log($"[FerrofluidOrbitValidation] {label}: lateGap={maxLateError:F5} lateTangent={maxLateTangentSpeed:F4} modeledRenderGap={maxModeledRenderError:F5} winding={winding:F1} force={peakForce:F1}");
+                                        Debug.Log($"[FerrofluidOrbitValidation] {label}: lateGap={maxLateError:F5} lateTangent={maxLateTangentSpeed:F4} tailGap={maxTailError:F5} tailTangent={maxTailTangentSpeed:F4} modeledRenderGap={maxModeledRenderError:F5} winding={winding:F1} force={peakForce:F1}");
                                         if (maxLateError > 0.005f || maxLateTangentSpeed > 0.05f)
                                             failures.Add($"{label}: grabbed point continues orbiting/lagging after stop (gap={maxLateError:F5}, tangent={maxLateTangentSpeed:F4})");
                                     }

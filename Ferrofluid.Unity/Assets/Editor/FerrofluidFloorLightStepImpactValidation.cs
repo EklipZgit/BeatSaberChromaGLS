@@ -684,6 +684,8 @@ namespace ChromaGLS.FerrofluidBundle
                 DestroyBody(held);
                 AssertHeldSwingInterpolation(world, dt, ref time);
                 AssertFlickInducesSwing(world, dt);
+                AssertFastHeldSphereKeepsGrip(world, dt, ref time);
+                AssertUprightCubeKeepsCentered(world, dt, ref time);
                 foreach (bool sphere in new[] { true, false })
                 {
                     Component resting = MakeBody(world, new Vector3(.2f, .4f, .4f), null, null, sphere, size: .55f);
@@ -754,6 +756,54 @@ namespace ChromaGLS.FerrofluidBundle
             StepWorld(world, dt, ref time);
             Assert(body.angularVelocity.z < -.05f, $"a rightward flick must swing the cube behind its grip at dt={dt:R}; omegaZ={body.angularVelocity.z:R}");
             DestroyBody(held);
+        }
+
+        private static void AssertFastHeldSphereKeepsGrip(object world, float dt, ref float time)
+        {
+            Component held = MakeBody(world, new Vector3(0f, 2f, .8f), null, null, sphere: true, size: .55f);
+            Rigidbody body = (Rigidbody)Ctx.BodyField.GetValue(held)!;
+            GameObject hand = new("fast spinning sphere grip");
+            Resources.Add(hand);
+            Vector3 offset = Vector3.up * .275f;
+            Vector3 pivot = body.position + offset;
+            hand.transform.position = pivot;
+            Ctx.Grabbable.GetMethod("Acquire", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(held, new object[] { hand.transform, pivot });
+            Vector3 axis = Quaternion.AngleAxis(15f, Vector3.forward) * Vector3.up;
+            body.angularVelocity = axis * (28f * 2f * Mathf.PI);
+            body.linearVelocity = -Vector3.Cross(body.angularVelocity, offset);
+            float maxGap = 0f;
+            for (int i = 0; i < Mathf.CeilToInt(1f / dt); i++)
+            {
+                StepWorld(world, dt, ref time);
+                Vector3 grabbed = body.position + (body.rotation * offset);
+                maxGap = Mathf.Max(maxGap, Vector3.Distance(pivot, grabbed));
+            }
+
+            Assert(maxGap < .025f && body.angularVelocity.magnitude > 25f * 2f * Mathf.PI,
+                $"fast held sphere must retain its grip and spin at dt={dt:R}; gap={maxGap:R}, spin={body.angularVelocity.magnitude:R}");
+            DestroyBody(held);
+        }
+
+        private static void AssertUprightCubeKeepsCentered(object world, float dt, ref float time)
+        {
+            Component component = MakeBody(world, new Vector3(0f, 1f, .8f), null, null, size: .55f);
+            Rigidbody body = (Rigidbody)Ctx.BodyField.GetValue(component)!;
+            body.rotation = Quaternion.FromToRotation(Vector3.one.normalized, Vector3.up);
+            object shape = Ctx.GrabShape.GetValue(component)!;
+            body.position = new Vector3(0f, Support(shape, body.rotation, Vector3.down) + .0005f, .8f);
+            body.angularVelocity = Vector3.up * (4f * 2f * Mathf.PI);
+            Physics.SyncTransforms();
+            Vector3 origin = body.position;
+            float maxDrift = 0f;
+            for (int i = 0; i < Mathf.FloorToInt(1f / dt); i++)
+            {
+                StepWorld(world, dt, ref time);
+                maxDrift = Mathf.Max(maxDrift, Vector3.ProjectOnPlane(body.position - origin, Vector3.up).magnitude);
+            }
+
+            Assert(maxDrift < .012f, $"upright cube must stay centered in the first second at dt={dt:R}; drift={maxDrift:R}");
+            DestroyBody(component);
         }
 
         private static void AssertStationarySideGrab(object world, float dt, ref float time, Component component, Rigidbody body)

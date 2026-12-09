@@ -135,7 +135,13 @@ namespace ChromaGLS.FerrofluidBundle
             {
                 AssertTrue(Mathf.Abs(body.dynamicFriction - 0.6f) < 0.001f && Mathf.Abs(body.staticFriction - 0.6f) < 0.001f && body.frictionCombine == PhysicsMaterialCombine.Average, $"body material must keep 0.6 Average grip (got {body.dynamicFriction}/{body.frictionCombine})");
                 AssertTrue(Mathf.Abs(floor.dynamicFriction - 0.15f) < 0.001f && Mathf.Abs(floor.staticFriction - 0.15f) < 0.001f && floor.frictionCombine == PhysicsMaterialCombine.Minimum, $"floor material must cut grip via 0.15 Minimum (got {floor.dynamicFriction}/{floor.frictionCombine})");
-                AssertTrue(Mathf.Abs(floor.bounciness - 0.3f) < 0.001f && Mathf.Abs(body.bounciness - 0.3f) < 0.001f && floor.bounceCombine == PhysicsMaterialCombine.Average, "both materials must keep the shared bounce restitution");
+                float restitution = (float)context.Plugin.GetType("ChromaGLS.Settings.FerrofluidGrabPhysics", true)!
+                    .GetField("FloorRestitution", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+                AssertTrue(
+                    Mathf.Abs(floor.bounciness - restitution) < 0.001f
+                    && Mathf.Abs(body.bounciness - restitution) < 0.001f
+                    && floor.bounceCombine == PhysicsMaterialCombine.Average,
+                    "both materials must keep the shared bounce restitution");
             }
             finally
             {

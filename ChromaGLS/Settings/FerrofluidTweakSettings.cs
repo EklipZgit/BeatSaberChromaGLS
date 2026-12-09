@@ -35,6 +35,9 @@ namespace ChromaGLS.Settings
             destination.FerrofluidSpikeHeightScale = source.FerrofluidSpikeHeightScale;
             destination.FerrofluidSpikeMoundCurvature = source.FerrofluidSpikeMoundCurvature;
             destination.FerrofluidSpikeBaseCutoff = source.FerrofluidSpikeBaseCutoff;
+            destination.FerrofluidSpikeDensity = source.FerrofluidSpikeDensity;
+            destination.FerrofluidCubeSpikeDensity = source.FerrofluidCubeSpikeDensity;
+            destination.FerrofluidSphereSpikeDensity = source.FerrofluidSphereSpikeDensity;
             destination.ParticleMass = source.ParticleMass;
             destination.RestDensity = source.RestDensity;
             destination.GasConstant = source.GasConstant;
@@ -94,13 +97,17 @@ namespace ChromaGLS.Settings
         internal static void CopyPerformance(Config source, Config destination)
         {
             destination.SimulationSteps = source.SimulationSteps;
-            destination.FerrofluidSpikeDensity = source.FerrofluidSpikeDensity;
-            destination.FerrofluidCubeSpikeDensity = source.FerrofluidCubeSpikeDensity;
-            destination.FerrofluidSphereSpikeDensity = source.FerrofluidSphereSpikeDensity;
             destination.FluidMeshResolution = source.FluidMeshResolution;
             destination.FluidHeightMapSize = source.FluidHeightMapSize;
             destination.FerroMeshResolution = source.FerroMeshResolution;
+            destination.FerroAdaptiveMeshResolution = source.FerroAdaptiveMeshResolution;
+            destination.FerroAdaptiveSmoothing = source.FerroAdaptiveSmoothing;
+            destination.FerroSmoothingCloseWidth = source.FerroSmoothingCloseWidth;
+            destination.FerroSmoothingCloseDistance = source.FerroSmoothingCloseDistance;
+            destination.FerroSmoothingMediumDistance = source.FerroSmoothingMediumDistance;
+            destination.FerroSmoothingFarDistance = source.FerroSmoothingFarDistance;
             destination.FerroHeightMapSize = source.FerroHeightMapSize;
+            destination.FerrofluidSurfaceSmoothing = source.FerrofluidSurfaceSmoothing;
         }
     }
 }

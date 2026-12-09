@@ -36,6 +36,9 @@ namespace ChromaGLS.FerrofluidBundle
                 material.SetFloat("_SurfaceRoundness", 0.48f);
 
                 ValidateAffineSlope(material, owned, directory, failures);
+                ValidateSurfaceFrusta(material, failures);
+                ValidateSurfaceOcclusion(material, owned, failures);
+                ValidateMirroredEdgeSlope(material, owned, failures);
                 ValidateAlternatingBounds(material, owned, directory, failures);
                 ValidateSinusoidalNormals(material, owned, directory, failures);
                 ValidateTorusCanvasNormals(material, owned, directory, failures);
@@ -98,6 +101,21 @@ namespace ChromaGLS.FerrofluidBundle
                     float radians = yawDeg * Mathf.Deg2Rad;
                     Vector2 yawCosSin = new(Mathf.Cos(radians), Mathf.Sin(radians));
                     material.SetVector("_PrimitiveYawCosSin", yawCosSin);
+                    for (int width = 3; width <= 10; width++)
+                    {
+                        material.SetFloat("_SurfaceSmoothingWidth", width);
+                        Color[] widthPositions = FerrofluidSurfaceProbe.Sample(material, uvs, 0);
+                        for (int i = 0; i < uvs.Length; i++)
+                        {
+                            Vector3 basePosition = OraclePosition(uvs[i], yawCosSin, shape, exponent);
+                            float expectedHeight = 0.2f + (0.15f * uvs[i].x) + (0.1f * uvs[i].y);
+                            float actualHeight = widthPositions[i].g - basePosition.y;
+                            if (!float.IsFinite(actualHeight) || Mathf.Abs(actualHeight - expectedHeight) > 0.00002f)
+                                failures.Add($"{shapeName} yaw{yawDeg} width {width} uv{uvs[i]}: expected {expectedHeight:R}, got {actualHeight:R}.");
+                        }
+                    }
+
+                    material.SetFloat("_SurfaceSmoothingWidth", 4f);
                     Color[] positions = FerrofluidSurfaceProbe.Sample(material, uvs, 0);
                     var offsets = new Vector3[uvs.Length];
                     bool valid = true;
@@ -134,6 +152,126 @@ namespace ChromaGLS.FerrofluidBundle
                     }
                 }
             }
+        }
+
+        private static void ValidateSurfaceFrusta(Material material, List<string> failures)
+        {
+            material.SetFloat("_SurfaceShapeMode", 2f);
+            material.SetVector("_PrimitiveYawCosSin", new Vector4(1f, 0f, 0f, 0f));
+            material.SetFloat("_SurfaceSmoothingWidth", 7f);
+            var samples = new[] { new Vector2(0.25f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.75f, 0.5f) };
+            Color[] reference = FerrofluidSurfaceProbe.Sample(material, samples, 0);
+            var planes = new Vector4[12];
+            planes[0] = new Vector4(1f, 0f, 0f, -0.2f);
+            planes[6] = new Vector4(-1f, 0f, 0f, -0.2f);
+            material.SetVectorArray("_SurfaceFrustumPlanes", planes);
+            material.SetVector("_SurfaceFrustumCounts", new Vector4(1f, 1f, 0.03f, 1f));
+            Color[] clipped = FerrofluidSurfaceProbe.Sample(material, samples, 0);
+            material.SetVector("_SurfaceFrustumCounts", Vector4.zero);
+            material.SetFloat("_SurfaceSmoothingWidth", 4f);
+
+            if (reference[1].g < 0.7f || Mathf.Abs(clipped[1].g - 0.5f) > 0.00002f)
+                failures.Add("A sample outside both eye frustums must skip surface displacement.");
+            if (Mathf.Abs(clipped[0].g - reference[0].g) > 0.00002f || Mathf.Abs(clipped[2].g - reference[2].g) > 0.00002f)
+                failures.Add("A sample visible to either eye must keep its full displacement.");
+        }
+
+        private static void ValidateSurfaceOcclusion(Material material, List<Object> owned, List<string> failures)
+        {
+            ComputeShader shader = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/FerrofluidNeighborSlabs.compute");
+            int kernel = shader.FindKernel("MeasurePrimitiveDisplacement");
+            Texture2D springs = Fill(2, 2, (x, y) => new Color(x + y == 2 ? 100f : 0.8f + (0.4f * x), 0f, 0f, 0f));
+            Texture2D density = Fill(2, 2, (_, y) => new Color(0f, 0f, 0f, -0.012f * y));
+            owned.Add(springs);
+            owned.Add(density);
+            using var bounds = new ComputeBuffer(1, 2 * sizeof(float));
+            shader.SetInt("_ParticleTextureSize", 2);
+            shader.SetInt("_ParticleCount", 3);
+            shader.SetTexture(kernel, "_SpringStateTex", springs);
+            shader.SetTexture(kernel, "_SiteBulgeTex", density);
+            shader.SetBuffer(kernel, "_SurfaceDisplacementBounds", bounds);
+            shader.Dispatch(kernel, 1, 1, 1);
+
+            var measurement = new Vector2[1];
+            bounds.GetData(measurement);
+            if (Vector2.Distance(measurement[0], new Vector2(1.2f, 0.012f)) > 0.00001f)
+                failures.Add($"Expected the largest occupied spring and density magnitudes, got {measurement[0]}.");
+
+            material.SetFloat("_FluidHeightScale", 0.1f);
+            material.SetFloat("_SurfaceSmoothingWidth", 7f);
+            material.SetVector("_SurfaceVisibilityBody", new Vector4(0f, 0f, 0f, 1f));
+            material.SetVector("_SurfaceVisibilityLeftEye", new Vector4(0f, 0f, 1f, 2f));
+            material.SetBuffer("_SurfaceDisplacementBounds", bounds);
+            var samples = new[] { new Vector2(0.5f, 0f), new Vector2(0.5f, 1f), new Vector2(0.75f, 0.75f) };
+            Color[] reference = FerrofluidSurfaceProbe.Sample(material, samples, 0);
+            material.SetVector("_SurfaceFrustumCounts", new Vector4(0f, -1f, 0f, 2f));
+            Color[] clipped = FerrofluidSurfaceProbe.Sample(material, samples, 0);
+            material.SetVector("_SurfaceVisibilityRightEye", new Vector4(0f, 0f, -1f, 2f));
+            material.SetVector("_SurfaceFrustumCounts", new Vector4(0f, 0f, 0f, 2f));
+            Color[] stereo = FerrofluidSurfaceProbe.Sample(material, samples, 0);
+            material.SetVector("_SurfaceFrustumCounts", Vector4.zero);
+            material.SetFloat("_SurfaceSmoothingWidth", 4f);
+            material.SetFloat("_FluidHeightScale", 1f);
+
+            if (reference[1].g < 0.02f || Mathf.Abs(clipped[1].g) > 0.00002f)
+                failures.Add("The rear spike hidden by the body must skip surface displacement.");
+            if (Mathf.Abs(clipped[0].g - reference[0].g) > 0.00002f || Mathf.Abs(clipped[2].g - reference[2].g) > 0.00002f)
+                failures.Add("The front and silhouette samples must keep their full displacement.");
+            if (Mathf.Abs(stereo[1].g - reference[1].g) > 0.00002f)
+                failures.Add("A rear sample visible from the other eye must keep its full displacement.");
+        }
+
+        private static void ValidateMirroredEdgeSlope(Material material, List<Object> owned, List<string> failures)
+        {
+            const int size = 256;
+            Texture2D heightMap = Fill(size, size, (_, y) =>
+            {
+                float height = 0.2f + (0.16f * Mathf.Cos((2f * Mathf.PI * (y + 0.5f)) / size));
+                return new Color(height, 0f, 0f, height);
+            });
+            owned.Add(heightMap);
+            material.SetTexture("_HeightMapTex", heightMap);
+            material.SetVector("_PrimitiveYawCosSin", new Vector4(1f, 0f, 0f, 0f));
+
+            const float step = 1f / (8f * size);
+            foreach (int shape in new[] { 1, 2 })
+            {
+                material.SetFloat("_SurfaceShapeMode", shape);
+                float maximumAngle = 0f;
+                foreach (int width in new[] { 4, 8, 10 })
+                {
+                    material.SetFloat("_SurfaceSmoothingWidth", width);
+                    foreach (float v in new[] { 0.16f, 0.24f, 0.34f })
+                    {
+                        var uvs = new[]
+                        {
+                            new Vector2(1f, v),
+                            new Vector2(1f - step, v),
+                            new Vector2(1f - step, 1f - v),
+                            new Vector2(1f, v - step),
+                            new Vector2(1f, v + step),
+                        };
+                        Color[] positions = FerrofluidSurfaceProbe.Sample(material, uvs, 0);
+                        Vector3 center = new(positions[0].r, positions[0].g, positions[0].b);
+                        Vector3 before = new(positions[1].r, positions[1].g, positions[1].b);
+                        Vector3 after = new(positions[2].r, positions[2].g, positions[2].b);
+                        Vector3 along = new(
+                            positions[4].r - positions[3].r,
+                            positions[4].g - positions[3].g,
+                            positions[4].b - positions[3].b);
+                        Vector3 normalA = Vector3.Cross((center - before) / step, along / (2f * step)).normalized;
+                        Vector3 normalB = Vector3.Cross((after - center) / step, along / (2f * step)).normalized;
+                        float angle = Vector3.Angle(normalA, normalB);
+                        maximumAngle = Mathf.Max(maximumAngle, angle);
+                        if (!float.IsFinite(angle) || angle > 1f)
+                            failures.Add($"Shape {shape}, width {width}, mirrored edge v={v}: slopes differ by {angle:F2} degrees.");
+                    }
+                }
+
+                Debug.Log($"[FerrofluidSurfaceReconstructionValidation] Shape {shape} maximum mirrored edge slope difference: {maximumAngle:F3} degrees.");
+            }
+
+            material.SetFloat("_SurfaceSmoothingWidth", 4f);
         }
 
         // Alternating texel columns: A carries height 0.38 at spring 0.3, B carries height 0 at

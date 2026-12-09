@@ -35,6 +35,9 @@ namespace ChromaGLS.Settings
         private readonly FerrofluidSpikeShadowMask? _mask;
         private bool _visible = true;
         private Vector4 _reflectionParameters;
+        private Vector2 _maskCenter;
+        private Vector2 _maskInvExtent;
+        private float _maskSoftness;
 
         internal FerrofluidFloorShadow(
             Transform target,
@@ -53,6 +56,18 @@ namespace ChromaGLS.Settings
             Vector3 surfaceToLight,
             Shader shader,
             FerrofluidGpuSimulation? simulation)
+            : this(target, shape, floorY, surfaceToLight, shader, simulation, false)
+        {
+        }
+
+        internal FerrofluidFloorShadow(
+            Transform target,
+            FerrofluidSurfaceShape shape,
+            float floorY,
+            Vector3 surfaceToLight,
+            Shader shader,
+            FerrofluidGpuSimulation? simulation,
+            bool deferMask)
         {
             _simulation = simulation;
             _target = target;
@@ -79,10 +94,23 @@ namespace ChromaGLS.Settings
                 _simulation.SurfaceMaterial.SetTexture(ReflectionShadowMaskId, _mask.Texture);
             }
 
-            Update();
+            UpdateGeometry();
+            if (!deferMask && _simulation != null)
+                RenderMask(_simulation.SurfaceMesh);
         }
 
+        internal Bounds Bounds => _renderer.bounds;
+
+        internal int Layer => _shadowObject.layer;
+
         internal void Update()
+        {
+            UpdateGeometry();
+            if (_simulation != null)
+                RenderMask(_simulation.SurfaceMesh);
+        }
+
+        internal void UpdateGeometry()
         {
             Matrix4x4 localToWorld = _target.localToWorldMatrix;
             Vector3 halfX = localToWorld.MultiplyVector(new Vector3(0.5f, 0f, 0f));
@@ -142,8 +170,9 @@ namespace ChromaGLS.Settings
                 Vector2 maskExtent = new(
                     extent.x + (padding * Mathf.Sqrt(1f + (_slope.x * _slope.x))) + margin,
                     extent.y + (padding * Mathf.Sqrt(1f + (_slope.y * _slope.y))) + margin);
-                Vector2 maskInvExtent = new(1f / maskExtent.x, 1f / maskExtent.y);
-                _mask.Update(_simulation.SurfaceMesh, localToWorld, center, maskInvExtent, _floorY, _slope, softness);
+                _maskCenter = center;
+                _maskInvExtent = new(1f / maskExtent.x, 1f / maskExtent.y);
+                _maskSoftness = softness;
                 _block.SetFloat(UseMaskId, 1f);
                 _block.SetTexture(MaskId, _mask.Texture);
                 Vector4 maskBounds = new(
@@ -181,6 +210,9 @@ namespace ChromaGLS.Settings
                 1f,
                 2f * quadExtent.y);
         }
+
+        internal void RenderMask(Mesh mesh)
+            => _mask?.Update(mesh, _target.localToWorldMatrix, _maskCenter, _maskInvExtent, _floorY, _slope, _maskSoftness);
 
         internal void SetVisible(bool visible)
         {

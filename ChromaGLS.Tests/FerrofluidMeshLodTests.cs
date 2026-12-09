@@ -1,0 +1,76 @@
+using System;
+using System.Reflection;
+using NUnit.Framework;
+
+namespace ChromaGLS.Tests;
+
+// The primitive mesh LOD picks a coarser surface mesh from the toy's apparent screen height;
+// the hysteresis bands keep the selection stable while the height hovers near a threshold.
+[TestFixture]
+[NonParallelizable]
+internal sealed class FerrofluidMeshLodTests
+{
+    private static readonly (int Current, float RelativeHeight, int Expected)[] Cases =
+    {
+        (0, 0.9f, 0),
+        (0, 0.5f, 1),
+        (1, 0.2f, 2),
+        (2, 0.1f, 3),
+        (3, 0.17f, 3),
+        (3, 0.19f, 2),
+        (2, 0.36f, 2),
+        (2, 0.41f, 1),
+        (1, 0.8f, 1),
+        (1, 0.9f, 0),
+        (3, 2f, 0),
+        (0, 0.08f, 3),
+    };
+
+    [Test]
+    public void SelectPrimitiveMeshLodAppliesDropAndReturnHysteresis()
+    {
+        Type simulation = Assembly.Load("ChromaGLS").GetType("ChromaGLS.Settings.FerrofluidGpuSimulation", throwOnError: true)!;
+        MethodInfo select = simulation.GetMethod(
+            "SelectPrimitiveMeshLod",
+            BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
+            ?? throw new Exception("SelectPrimitiveMeshLod missing from the compiled simulation.");
+        foreach ((int current, float relativeHeight, int expected) in Cases)
+        {
+            object result = select.Invoke(null, new object[] { current, relativeHeight })!;
+            Assert.That(result, Is.EqualTo(expected), $"LOD from {current} at height {relativeHeight}");
+        }
+    }
+
+    [TestCase(3, 3)]
+    [TestCase(4, 3)]
+    [TestCase(5, 4)]
+    [TestCase(6, 4)]
+    [TestCase(7, 5)]
+    [TestCase(8, 5)]
+    [TestCase(9, 6)]
+    [TestCase(10, 6)]
+    public void SelectSurfaceSmoothingWidthUsesEveryBucketBetweenTheDistanceAnchors(int closeWidth, int mediumWidth)
+    {
+        Type simulation = Assembly.Load("ChromaGLS").GetType("ChromaGLS.Settings.FerrofluidGpuSimulation", throwOnError: true)!;
+        MethodInfo method = simulation.GetMethod("SelectSurfaceSmoothingWidth", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var select = (Func<float, float, float, float, int, int>)method.CreateDelegate(typeof(Func<float, float, float, float, int, int>));
+
+        const float close = 0.4f;
+        const float medium = 1.6f;
+        const float far = 2.1f;
+        Assert.That(select(far + 1f, close, medium, far, closeWidth), Is.EqualTo(3));
+        Assert.That(select(far, close, medium, far, closeWidth), Is.EqualTo(3));
+        Assert.That(select(medium, close, medium, far, closeWidth), Is.EqualTo(mediumWidth));
+        Assert.That(select(close, close, medium, far, closeWidth), Is.EqualTo(closeWidth));
+        Assert.That(select(0f, close, medium, far, closeWidth), Is.EqualTo(closeWidth));
+
+        int previous = 3;
+        for (int sample = 1; sample <= 200; sample++)
+        {
+            float distance = far + ((close - far) * (sample / 200f));
+            int width = select(distance, close, medium, far, closeWidth);
+            Assert.That(width, Is.InRange(previous, previous + 1), $"Width at {distance:F3} m on the way to {closeWidth}");
+            previous = width;
+        }
+    }
+}

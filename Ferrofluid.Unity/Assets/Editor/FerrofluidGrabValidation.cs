@@ -509,9 +509,9 @@ namespace ChromaGLS.FerrofluidBundle
                         new[] { typeof(Vector3), typeof(float), typeof(Vector3), typeof(Vector3), typeof(float) },
                         null)!
                     .Invoke(new object[] { Vector3.zero, 3f, new Vector3(0f, 0f, -2f), Vector3.forward, 0f });
-                float floorRestitution = (float)plugin.GetType("ChromaGLS.Settings.FerrofluidGrabPhysics", true)!
-                    .GetField("FloorRestitution", BindingFlags.Static | BindingFlags.NonPublic)!
-                    .GetValue(null)!;
+                Type grabPhysics = plugin.GetType("ChromaGLS.Settings.FerrofluidGrabPhysics", true)!;
+                float floorRestitution = (float)grabPhysics.GetField("FloorRestitution", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+                float sphereRestitution = (float)grabPhysics.GetField("SphereRestitution", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
                 PhysicsMaterial material = new() { bounciness = floorRestitution, dynamicFriction = 0.6f, staticFriction = 0.6f };
                 resources.Add(material);
 
@@ -728,7 +728,7 @@ namespace ChromaGLS.FerrofluidBundle
                     sampleGrabTarget,
                     sphereDrop.GetComponent<Rigidbody>(),
                     bodyVelocity,
-                    floorRestitution,
+                    sphereRestitution,
                     isSphere: true,
                     Quaternion.identity,
                     exactRestitution: true,

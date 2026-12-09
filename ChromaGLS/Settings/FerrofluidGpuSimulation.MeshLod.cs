@@ -1,0 +1,139 @@
+#nullable enable
+
+using UnityEngine;
+
+namespace ChromaGLS.Settings
+{
+    internal sealed partial class FerrofluidGpuSimulation
+    {
+        private const float PrimitiveLodReturnMargin = 1.15f;
+        private const float PrimitivePrototypeWidth = 0.9f;
+        private static readonly int[] PrimitiveLodResolutions = { 352, 256, 128 };
+        private static readonly float[] PrimitiveLodDropHeights = { 0.75f, 0.35f, 0.16f };
+
+        private Mesh _configuredSurfaceMesh;
+        private Mesh[]? _primitiveLodMeshes;
+        private int _primitiveLod;
+        private float _presentationHalfExtent;
+        private bool _deferPrimitiveNormals;
+
+        internal Bounds PresentationBounds => _renderer.bounds;
+
+        internal Mesh ShadowOnlyMesh
+            => _primitiveLodMeshes != null && PrimitiveLodResolutions[PrimitiveLodResolutions.Length - 1] < _surfaceResolution
+                ? _primitiveLodMeshes[_primitiveLodMeshes.Length - 1]
+                : _configuredSurfaceMesh;
+
+        // LOD meshes are built once when the session toggle enables them; the configured
+        // resolution stays the owner of the exact mesh used when adaptive is off.
+        internal void SetPrimitiveMeshLodEnabled(bool enabled)
+        {
+            if (enabled == (_primitiveLodMeshes != null))
+                return;
+            if (enabled)
+            {
+                _primitiveLodMeshes = new Mesh[PrimitiveLodResolutions.Length];
+                for (int i = 0; i < _primitiveLodMeshes.Length; i++)
+                    _primitiveLodMeshes[i] = CreateSurfaceMesh(PrimitiveLodResolutions[i]);
+                if (_deferPrimitiveNormals)
+                    RefreshPresentationBounds();
+                return;
+            }
+
+            _primitiveLod = 0;
+            SetPresentationMesh(_configuredSurfaceMesh);
+            ReleasePrimitiveLodMeshes();
+        }
+
+        private void ReleasePrimitiveLodMeshes()
+        {
+            if (_primitiveLodMeshes == null)
+                return;
+
+            foreach (Mesh mesh in _primitiveLodMeshes)
+                UnityEngine.Object.Destroy(mesh);
+            _primitiveLodMeshes = null;
+        }
+
+        private Mesh ResolvePrimitivePresentationMesh()
+            => _primitiveLod > 0
+                && PrimitiveLodResolutions[_primitiveLod - 1] < _surfaceResolution
+                    ? _primitiveLodMeshes![_primitiveLod - 1]
+                    : _configuredSurfaceMesh;
+
+        private void SetPresentationMesh(Mesh mesh)
+        {
+            if (_surfaceMesh == mesh)
+                return;
+
+            _surfaceMesh = mesh;
+            _meshFilter.sharedMesh = mesh;
+        }
+
+        internal static int SelectPrimitiveMeshLod(int current, float relativeHeight)
+        {
+            while (current > 0 && relativeHeight >= PrimitiveLodDropHeights[current - 1] * PrimitiveLodReturnMargin)
+                current--;
+            while (current < PrimitiveLodDropHeights.Length && relativeHeight < PrimitiveLodDropHeights[current])
+                current++;
+            return current;
+        }
+
+        internal float CalculatePrimitiveScreenHeight(Camera camera)
+        {
+            Transform body = _renderer.transform;
+            Transform view = camera.transform;
+            Vector3 scale = body.lossyScale;
+            float diameter = Mathf.Max(Mathf.Abs(scale.x), Mathf.Max(Mathf.Abs(scale.y), Mathf.Abs(scale.z)));
+            float radius = diameter * (_shape == FerrofluidSurfaceShape.RoundedCube ? 0.7f : 0.5f);
+            float depth = Vector3.Dot(body.position - view.position, view.forward);
+            float projectionY = Mathf.Abs(camera.projectionMatrix.m11);
+            if (camera.stereoEnabled)
+            {
+                projectionY = Mathf.Max(
+                    projectionY,
+                    Mathf.Max(
+                        Mathf.Abs(camera.GetStereoProjectionMatrix(Camera.StereoscopicEye.Left).m11),
+                        Mathf.Abs(camera.GetStereoProjectionMatrix(Camera.StereoscopicEye.Right).m11)));
+            }
+
+            return camera.orthographic
+                ? radius * projectionY
+                : (depth <= radius ? float.PositiveInfinity : radius * projectionY / Mathf.Sqrt((depth * depth) - (radius * radius)));
+        }
+
+        internal void UpdatePrimitiveMeshLod(float relativeHeight)
+        {
+            int lod = SelectPrimitiveMeshLod(_primitiveLod, relativeHeight);
+            if (lod == _primitiveLod)
+                return;
+
+            _primitiveLod = lod;
+            SetPresentationMesh(ResolvePrimitivePresentationMesh());
+        }
+
+        internal void EnableCameraPresentation()
+        {
+            _deferPrimitiveNormals = true;
+            ConfigureSurfaceSmoothing(_config);
+            if (_adaptiveSurfaceSmoothing)
+                ConfigureSurfaceNormals(true);
+            RefreshPresentationBounds();
+            InitializeMeshPositions();
+            InitializeSurfaceVisibility();
+        }
+
+        private void RefreshPresentationBounds()
+        {
+            // The toy scales uniformly. Leave twice the existing shadow deformation envelope for spike overshoot.
+            _presentationHalfExtent = Mathf.Max(_presentationHalfExtent, 0.5f + ((2f * _shadowDeformationPerScale) / PrimitivePrototypeWidth));
+            Bounds bounds = new(Vector3.zero, Vector3.one * (2f * _presentationHalfExtent));
+            _configuredSurfaceMesh.bounds = bounds;
+            if (_primitiveLodMeshes != null)
+            {
+                foreach (Mesh mesh in _primitiveLodMeshes)
+                    mesh.bounds = bounds;
+            }
+        }
+    }
+}

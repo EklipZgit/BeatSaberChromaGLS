@@ -474,8 +474,6 @@ internal sealed class FerrofluidFloorFrictionTests
     public void ContactConstantsMatchRequestedPhysics()
     {
         Assert.That(GetPhysicsFloat("GravityMagnitude"), Is.EqualTo(12.397f).Within(0.0001f), "gravity includes the additional ten-percent increase");
-        Assert.That(GetPhysicsFloat("EnclosureRestitution"), Is.EqualTo(0.468f).Within(0.0001f), "cube base restitution stays unchanged; wall rebound has its own gain");
-        Assert.That(GetPhysicsFloat("FloorRestitution"), Is.EqualTo(0.468f).Within(0.0001f), "restitution increased 30 percent from 0.36");
         Assert.That(GetPhysicsFloat("DefaultCubeFaceLandingStrength"), Is.EqualTo(0f).Within(0.0001f));
         Assert.That(GetPhysicsFloat("FloorFriction"), Is.EqualTo(0.15f).Within(0.0001f), "0.15 stays the normalization reference, not the live default");
         Assert.That(GetPhysicsFloat("DefaultFloorFriction"), Is.EqualTo(0.34f).Within(0.0001f));

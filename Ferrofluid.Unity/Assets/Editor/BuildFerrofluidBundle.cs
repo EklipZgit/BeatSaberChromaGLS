@@ -17,6 +17,7 @@ namespace ChromaGLS.FerrofluidBundle
         private const string MenuLightCoreOcclusionShaderPath = "Assets/MenuLightCoreOcclusion.shader";
         private const string MenuLightCubeSpillShaderPath = "Assets/MenuLightCubeSpill.shader";
         private const string SnapshotReadbackShaderPath = "Assets/FerrofluidSnapshotReadback.shader";
+        private const string NeighborSlabComputePath = "Assets/FerrofluidNeighborSlabs.compute";
         private const string ThinFilmPath = GeneratedAssetDirectory + "/FerroLUT.png";
         private const string EnvironmentPath = GeneratedAssetDirectory + "/env-map-01.jpg";
 
@@ -68,6 +69,7 @@ namespace ChromaGLS.FerrofluidBundle
                     MenuLightCoreOcclusionShaderPath,
                     MenuLightCubeSpillShaderPath,
                     SnapshotReadbackShaderPath,
+                    NeighborSlabComputePath,
                     ThinFilmPath,
                     EnvironmentPath,
                 },

@@ -287,7 +287,28 @@ namespace ChromaGLS.Settings
         public virtual int FerroMeshResolution { get; set; } = FerrofluidGpuSimulation.PrimitiveSurfaceResolution;
 
         [Ignore]
+        public virtual bool FerroAdaptiveMeshResolution { get; set; } = true;
+
+        [Ignore]
+        public virtual bool FerroAdaptiveSmoothing { get; set; } = true;
+
+        [Ignore]
+        public virtual int FerroSmoothingCloseWidth { get; set; } = 8;
+
+        [Ignore]
+        public virtual float FerroSmoothingCloseDistance { get; set; } = 0.3f;
+
+        [Ignore]
+        public virtual float FerroSmoothingMediumDistance { get; set; } = 0.9f;
+
+        [Ignore]
+        public virtual float FerroSmoothingFarDistance { get; set; } = 2f;
+
+        [Ignore]
         public virtual int FerroHeightMapSize { get; set; } = FerrofluidGpuSimulation.PrimitiveHeightMapSize;
+
+        [Ignore]
+        public virtual int FerrofluidSurfaceSmoothing { get; set; } = 4;
 
         public virtual bool ParabolicFloorLightEnabled { get; set; } = true;
 

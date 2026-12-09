@@ -1,0 +1,65 @@
+#pragma kernel BuildNeighborSlabs
+#pragma kernel MeasurePrimitiveDisplacement
+#include "FerrofluidNeighborSlabs.hlsl"
+Texture2D<float4> _SiteSurfaceTex;
+RWStructuredBuffer<uint> _NeighborSlabs;
+uint _ParticleCount;
+uint _ParticleTextureSize;
+groupshared uint slabs[FERROFLUID_SLABS_PER_WORD];
+[numthreads(32, 1, 1)]
+void BuildNeighborSlabs(uint3 tid : SV_DispatchThreadID, uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
+{
+    slabs[lane] = 0;
+    if (lane + 32 < FERROFLUID_SLABS_PER_WORD)
+        slabs[lane + 32] = 0;
+    GroupMemoryBarrierWithGroupSync();
+    if (tid.x < _ParticleCount)
+    {
+        uint2 texel = uint2(tid.x % _ParticleTextureSize, tid.x / _ParticleTextureSize);
+        uint3 first, last;
+        FerrofluidSlabRange(_SiteSurfaceTex.Load(int3(texel, 0)), first, last);
+        uint bit = 1u << lane;
+        [unroll]
+        for (uint axis = 0; axis < 3; axis++)
+        {
+            [loop]
+            for (uint slab = first[axis]; slab <= last[axis]; slab++)
+                InterlockedOr(slabs[axis * FERROFLUID_SLAB_COUNT + slab], bit);
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    uint start = group.x * FERROFLUID_SLABS_PER_WORD;
+    _NeighborSlabs[start + lane] = slabs[lane];
+    if (lane + 32 < FERROFLUID_SLABS_PER_WORD)
+        _NeighborSlabs[start + lane + 32] = slabs[lane + 32];
+}
+
+Texture2D<float4> _SpringStateTex;
+Texture2D<float4> _SiteBulgeTex;
+RWStructuredBuffer<float2> _SurfaceDisplacementBounds;
+groupshared float2 displacementBounds[64];
+
+[numthreads(64, 1, 1)]
+void MeasurePrimitiveDisplacement(uint lane : SV_GroupIndex)
+{
+    float2 maximum = 0.0;
+    for (uint site = lane; site < _ParticleCount; site += 64)
+    {
+        uint2 texel = uint2(site % _ParticleTextureSize, site / _ParticleTextureSize);
+        float2 displacement = float2(_SpringStateTex.Load(int3(texel, 0)).x, _SiteBulgeTex.Load(int3(texel, 0)).w);
+        maximum = max(maximum, abs(displacement));
+    }
+
+    displacementBounds[lane] = maximum;
+    GroupMemoryBarrierWithGroupSync();
+    [unroll]
+    for (uint stride = 32; stride > 0; stride >>= 1)
+    {
+        if (lane < stride)
+            displacementBounds[lane] = max(displacementBounds[lane], displacementBounds[lane + stride]);
+        GroupMemoryBarrierWithGroupSync();
+    }
+
+    if (lane == 0)
+        _SurfaceDisplacementBounds[0] = displacementBounds[0];
+}

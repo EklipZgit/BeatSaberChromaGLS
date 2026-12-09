@@ -62,6 +62,9 @@ namespace ChromaGLS.FerrofluidBundle
                     Texture2D.whiteTexture,
                     Texture2D.whiteTexture,
                 });
+            resourceType.GetProperty("NeighborSlabShader", Instance)!.SetValue(
+                resources,
+                AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/FerrofluidNeighborSlabs.compute"));
             object shape = Enum.Parse(shapeType, shapeName);
             Simulation = spikesAllowed
                 ? _type.GetConstructor(
@@ -218,6 +221,9 @@ namespace ChromaGLS.FerrofluidBundle
 
         public void Dispose()
         {
+            Invoke("ReleasePrimitiveCandidates");
+            Invoke("ReleasePrimitiveNeighbors");
+            Invoke("ReleasePrimitiveLodMeshes");
             CaptureResources();
             foreach (Object resource in _owned)
             {

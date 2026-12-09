@@ -1088,11 +1088,11 @@ namespace ChromaGLS.Settings
                 grabbable.SetGrabDepthInput(
                     spinHand is VRController holder && grabbable.IsHeld
                         ? _grabInput.SampleGrabDepthInput(holder)
-                        : 0);
+                        : 0f);
                 grabbable.SetSecondaryGrabDepthInput(
                     secondaryOwner is VRController secondDepth && grabbable.IsHeld
                         ? _grabInput.SampleGrabDepthInput(secondDepth)
-                        : 0);
+                        : 0f);
             }
 
             private void ReleaseDroppedGrip(FerrofluidGrabbable? grabbable)
@@ -1194,6 +1194,7 @@ namespace ChromaGLS.Settings
                     grabbable.ConfigureCubeRoundness(FerrofluidEnvironmentObjects.EvaluateRoundness(FerrofluidSurfaceShape.RoundedCube, config));
 
                 grabbable.ConfigureContactPhysics(config);
+                grabbable.WarmUpGrab();
 
                 return grabbable;
             }
@@ -1471,6 +1472,7 @@ namespace ChromaGLS.Settings
         private float _magneticFieldStrength;
         private bool _hasPointer;
         private bool _hasHand;
+        private bool _useMeshLod;
 
         internal FerrofluidGrabbable? Grabbable { get; set; }
 
@@ -1523,6 +1525,9 @@ namespace ChromaGLS.Settings
                 return null;
             }
 
+            if (!fluid)
+                effect.EnableCameraPresentation();
+            effect.ConfigureMeshLod(config);
             effect._lastUpdateAt = Time.unscaledTime;
             primitiveObject.AddComponent<FerrofluidPrimitiveRaycaster>().Initialize(effect);
             Plugin.Log.Info($"[ChromaGLS Ferrofluid Environment] attached shape={shape} worldPosition={primitiveTransform.position} scale={primitiveTransform.localScale} rig={playerAnchor.name} scene={primitiveObject.scene.name} parent={(primitiveTransform.parent == null ? "<root>" : primitiveTransform.parent.name)} root={primitiveTransform.root.name}.");
@@ -1538,7 +1543,7 @@ namespace ChromaGLS.Settings
                 return;
             }
 
-            _floorShadow = new FerrofluidFloorShadow(transform, _shape, floorY, surfaceToLight, resources.FloorShadowShader, _simulation);
+            _floorShadow = new FerrofluidFloorShadow(transform, _shape, floorY, surfaceToLight, resources.FloorShadowShader, _simulation, deferMask: _presentationPlanes != null);
         }
 
         internal void ApplyConfiguration(Config config)
@@ -1548,11 +1553,19 @@ namespace ChromaGLS.Settings
             _chartYawDegrees = FerrofluidEnvironmentObjects.EvaluateChartYawDegrees(_shape, config);
             _magnetSurfaceGap = FerrofluidEnvironmentObjects.EvaluatePrimitiveSurfaceGap(config);
             _simulation?.ApplyConfiguration(config);
+            if (_simulation != null)
+                ConfigureMeshLod(config);
             if (Grabbable != null)
             {
                 Grabbable.ConfigureCubeRoundness(_roundness);
                 Grabbable.ConfigureContactPhysics(config);
             }
+        }
+
+        private void ConfigureMeshLod(Config config)
+        {
+            _useMeshLod = _presentationPlanes != null && config.FerroAdaptiveMeshResolution;
+            _simulation!.SetPrimitiveMeshLodEnabled(_useMeshLod);
         }
 
         internal bool TryRaycast(Vector3 origin, Vector3 direction, out Vector3 position, out Vector3 normal)
@@ -1653,12 +1666,22 @@ namespace ChromaGLS.Settings
                 Grabbable != null ? Grabbable.RenderedBodyAngularVelocity : Vector3.zero,
                 Grabbable != null ? Grabbable.MagnetHeightAmplification : 1f);
 
-            _floorShadow?.Update();
+            UpdatePresentation();
         }
 
-        private void OnEnable() => _floorShadow?.SetVisible(true);
+        private void OnEnable()
+        {
+            _floorShadow?.SetVisible(true);
+            if (_presentationPlanes != null)
+                Camera.onPreCull += PrepareCameraPresentation;
+        }
 
-        private void OnDisable() => _floorShadow?.SetVisible(false);
+        private void OnDisable()
+        {
+            if (_presentationPlanes != null)
+                Camera.onPreCull -= PrepareCameraPresentation;
+            _floorShadow?.SetVisible(false);
+        }
 
         private void OnDestroy()
         {

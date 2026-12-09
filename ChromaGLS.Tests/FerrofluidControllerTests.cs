@@ -291,7 +291,7 @@ internal sealed class FerrofluidControllerTests
     }
 
     [Test]
-    public void HeldSpinInputMapsButtonsToVerticalAndKeepsHorizontal()
+    public void HeldSpinInputMapsButtonsToVerticalAndScalesHorizontal()
     {
         MethodInfo held = GetPhysicsMethod("EvaluateHeldSpinInput");
         Assert.That(held, Is.Not.Null, "Held spin must combine the processed stick X with face-button vertical input.");
@@ -305,13 +305,29 @@ internal sealed class FerrofluidControllerTests
         Assert.That((Vector2)held.Invoke(null, [Vector2.zero, 1])!, Is.EqualTo(new Vector2(0f, 1f)));
 
         // Opposite face buttons already cancel before this combine.
-        Assert.That((Vector2)held.Invoke(null, [new Vector2(0.4f, 0.3f), 0])!, Is.EqualTo(new Vector2(0.4f, 0f)), "No button keeps only the processed horizontal spin.");
+        Assert.That(((Vector2)held.Invoke(null, [new Vector2(0.4f, 0.3f), 0])!).x, Is.EqualTo(0.16f).Within(0.000001f));
+        Assert.That(((Vector2)held.Invoke(null, [new Vector2(-0.4f, 0.3f), 0])!).x, Is.EqualTo(-0.16f).Within(0.000001f));
+        Assert.That((Vector2)held.Invoke(null, [Vector2.right, 0])!, Is.EqualTo(Vector2.right));
+        Assert.That((Vector2)held.Invoke(null, [Vector2.left, 0])!, Is.EqualTo(Vector2.left));
 
         // Horizontal spin survives alongside a button and the pair cannot exceed one stick.
         Vector2 combined = (Vector2)held.Invoke(null, [new Vector2(1f, -1f), 1])!;
         Assert.That(combined.magnitude, Is.LessThanOrEqualTo(1f + 0.000001f));
         Assert.That(Mathf.Sign(combined.x), Is.EqualTo(1f));
         Assert.That(Mathf.Sign(combined.y), Is.EqualTo(1f));
+    }
+
+    [TestCase(0.5f, 0.25f)]
+    [TestCase(-0.5f, -0.25f)]
+    [TestCase(1f, 1f)]
+    [TestCase(-1f, -1f)]
+    public void HoverSpinInputScalesHorizontalWithoutChangingVertical(float axis, float expectedYaw)
+    {
+        MethodInfo hover = GetPhysicsMethod("EvaluateHoverSpinInput");
+        float pitch = Mathf.Abs(axis) < 1f ? 0.3f : 0f;
+        Vector2 spin = (Vector2)hover.Invoke(null, [new Vector2(axis, pitch)])!;
+        Assert.That(spin.x, Is.EqualTo(expectedYaw).Within(0.000001f));
+        Assert.That(spin.y, Is.EqualTo(pitch));
     }
 
     [Test]

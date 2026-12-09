@@ -16,7 +16,7 @@ namespace ChromaGLS.Settings
         private Vector3 _secondaryPreviousPivotTargetVelocity;
         private float _secondarySampleTime;
         private float _secondarySampleDeltaTime;
-        private int _secondaryDepthInput;
+        private float _secondaryDepthInput;
         private float _secondaryDepthHeldTime;
         private Vector3 _sharedPrimaryOffset;
         private Vector3 _sharedSecondaryOffset;
@@ -47,25 +47,18 @@ namespace ChromaGLS.Settings
             _secondaryPreviousPivotTargetVelocity = Vector3.zero;
             _secondarySampleTime = Time.unscaledTime;
             _secondarySampleDeltaTime = 0f;
-            _secondaryDepthInput = 0;
+            _secondaryDepthInput = 0f;
             _secondaryDepthHeldTime = 0f;
             _secondaryHistory.Clear();
         }
 
-        internal void SetSecondaryGrabDepthInput(int direction)
-        {
-            direction = Mathf.Clamp(direction, -1, 1);
-            if (direction != _secondaryDepthInput)
-            {
-                _secondaryDepthInput = direction;
-                _secondaryDepthHeldTime = 0f;
-            }
-        }
+        internal void SetSecondaryGrabDepthInput(float input)
+            => FerrofluidGrabPhysics.UpdateGrabDepthInput(input, ref _secondaryDepthInput, ref _secondaryDepthHeldTime);
 
         private void ClearSecondaryGrip()
         {
             _secondaryAttachTransform = null;
-            _secondaryDepthInput = 0;
+            _secondaryDepthInput = 0f;
             _secondaryDepthHeldTime = 0f;
             _sharedPrimaryOffset = Vector3.zero;
             _sharedSecondaryOffset = Vector3.zero;
@@ -101,7 +94,7 @@ namespace ChromaGLS.Settings
             Vector3 rawTarget = _secondaryRawTarget;
             float sampleTime = _secondarySampleTime;
             float sampleDeltaTime = _secondarySampleDeltaTime;
-            int depthInput = _secondaryDepthInput;
+            float depthInput = _secondaryDepthInput;
             float depthHeldTime = _secondaryDepthHeldTime;
             Vector3 previousPivotTarget = _secondaryPreviousPivotTarget;
             Vector3 previousPivotTargetVelocity = _secondaryPreviousPivotTargetVelocity;
@@ -154,7 +147,7 @@ namespace ChromaGLS.Settings
 
         private void AdvanceSecondaryGrabDepth(float deltaTime)
         {
-            if (_secondaryAttachTransform == null || _secondaryDepthInput == 0)
+            if (_secondaryAttachTransform == null || _secondaryDepthInput == 0f)
                 return;
 
             Vector3 forward = _secondaryAttachTransform.forward;
