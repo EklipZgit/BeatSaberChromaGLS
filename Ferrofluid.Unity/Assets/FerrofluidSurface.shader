@@ -70,7 +70,12 @@ Shader "ChromaGLS/FerrofluidSurface"
         float _SurfaceSmoothingWidth;
         float _ShadowSmoothingWidth;
         float _PrimitivePhysicsImpulse;
+        float _PrimitiveManualHold;
         float _PrimitiveInverseMaxSpinSquared;
+        float _PrimitiveTipStateValid;
+        float4 _PrimitiveTipHomeSpring;
+        float _PrimitiveTipHomeLimit;
+        float4x4 _PrimitiveTipFrameRotation;
         float3 _PrimitiveLinearVelocityDelta;
         float3 _PrimitiveAngularVelocityDelta;
         float4 _SurfaceFrustumPlanes[12];
@@ -90,6 +95,7 @@ Shader "ChromaGLS/FerrofluidSurface"
         sampler2D _StateTex;
         sampler2D _SiteSurfaceTex;
         sampler2D _SiteVelocityTex;
+        sampler2D _TipVelocityTex;
         sampler2D _SiteDeformationTex;
         sampler2D _SiteBulgeTex;
         int _ParticleCount;
@@ -776,14 +782,10 @@ Shader "ChromaGLS/FerrofluidSurface"
                 * (_SurfaceShapeMode > 1.5 ? _SphereBulgeScale : 1.0);
         }
 
-        void CalculateSpikeDeformation(float2 siteParticleUv, float4x4 objectToWorld, out float3 spikeDirection, out float magneticHeightScale, out float apexSharpening)
+        float3 FerrofluidMagneticSpikeAxis(FerrofluidSiteField field, out float influence)
         {
-            FerrofluidSiteField field;
-            FerrofluidSiteFrame(siteParticleUv, objectToWorld, field);
-            float frontFieldResponse;
-            magneticHeightScale = FerrofluidMagneticHeightTarget(field, frontFieldResponse);
-            apexSharpening = smoothstep(0.25, 0.6, frontFieldResponse);
-            spikeDirection = FerrofluidSingleSpikeDirection(field);
+            float3 spikeDirection = FerrofluidSingleSpikeDirection(field);
+            influence = field.coherentFieldFalloff;
             if (_SecondaryMagneticFieldStrength > 0.0)
             {
                 FerrofluidSiteField second = field;
@@ -791,9 +793,22 @@ Shader "ChromaGLS/FerrofluidSurface"
                 float3 secondDirection = FerrofluidSingleSpikeDirection(second);
                 float firstWeight = field.coherentFieldFalloff;
                 float secondWeight = second.coherentFieldFalloff;
-                float totalWeight = firstWeight + secondWeight;
-                spikeDirection = normalize(lerp(spikeDirection, secondDirection, secondWeight / max(totalWeight, 0.000001)));
+                influence = firstWeight + secondWeight;
+                spikeDirection = normalize(lerp(spikeDirection, secondDirection, secondWeight / max(influence, 0.000001)));
             }
+
+            return spikeDirection;
+        }
+
+        void CalculateSpikeDeformation(float2 siteParticleUv, float4x4 objectToWorld, out float3 spikeDirection, out float magneticHeightScale, out float apexSharpening)
+        {
+            FerrofluidSiteField field;
+            FerrofluidSiteFrame(siteParticleUv, objectToWorld, field);
+            float frontFieldResponse;
+            magneticHeightScale = FerrofluidMagneticHeightTarget(field, frontFieldResponse);
+            apexSharpening = smoothstep(0.25, 0.6, frontFieldResponse);
+            float magnetInfluence;
+            spikeDirection = FerrofluidMagneticSpikeAxis(field, magnetInfluence);
         }
 
         void SpikeDeformation(float2 siteParticleUv, out float3 spikeDirection, out float magneticHeightScale, out float apexSharpening)
@@ -812,6 +827,14 @@ Shader "ChromaGLS/FerrofluidSurface"
         // Each site has one magnet response shared by all vertices and normal samples that refer to it.
         float4 FerrofluidSiteDeformationFragment(FerrofluidSpringVaryings input) : SV_Target
         {
+            if (_PrimitiveTipStateValid > 0.5)
+            {
+                float4 uv = float4(input.uv, 0.0, 0.0);
+                float3 offset = tex2Dlod(_SpringStateTex, uv).yzw;
+                float3 shaft = mul((float3x3)_FerrofluidObjectToWorld, offset);
+                return float4(normalize(shaft), tex2Dlod(_TipVelocityTex, uv).w);
+            }
+
             float3 direction;
             float height;
             float sharpening;
@@ -838,6 +861,165 @@ Shader "ChromaGLS/FerrofluidSurface"
             }
 
             return float4(0.0, 0.0, 0.0, densityHeight);
+        }
+
+        float FerrofluidPrimitiveSteadyHeight(float target, float3 position, float3 normal, float load, float springUnits,
+            out float3 centrifugal, out float radialFacing, out float speedFractionSquared, out float spinHeightWeight)
+        {
+            // The rotating film stretches even when sliding partly cancels the outward load.
+            float omegaSquared = dot(_PrimitiveAngularVelocity, _PrimitiveAngularVelocity);
+            speedFractionSquared = omegaSquared * _PrimitiveInverseMaxSpinSquared;
+            centrifugal = (omegaSquared * position) - (_PrimitiveAngularVelocity * dot(_PrimitiveAngularVelocity, position));
+            float spinLoad = dot(centrifugal, normal);
+            bool cube = _SurfaceShapeMode < 1.5;
+            float radialShare = saturate(spinLoad / max(omegaSquared * dot(position, normal), 0.000001));
+            radialFacing = saturate(2.0 * radialShare);
+            float spinWeight = smoothstep(0.25, 1.0, speedFractionSquared);
+            // At high spin the sphere's steady height follows its distance from the spin axis.
+            // Retain the flow-dependent load during the transition into sustained spin.
+            load = lerp(load, cube ? max(load, spinLoad) : spinLoad, spinWeight);
+            spinHeightWeight = spinWeight * (cube ? radialFacing : radialShare);
+            load = 0.5 * load * springUnits / _SpikeSpringStrength;
+            float offset = FerrofluidSolveProgressiveSpring(load, load < 0.0 ? 2.0 : 20.0, cube ? 200.0 : 400.0, cube);
+            return target + offset + ((cube ? 0.8 : 1.1) * spinHeightWeight * (0.44 + max(offset, 0.0)));
+        }
+
+        float FerrofluidRenderTipLength(float lengthScale, float knee)
+        {
+            // Match the ordinary height response through the knee, then grow without a ceiling.
+            float excess = max(lengthScale - knee, 0.0);
+            return min(lengthScale, knee) + (2.0 * excess / (1.0 + sqrt(1.0 + 4.0 * excess)));
+        }
+
+        struct FerrofluidTipState
+        {
+            float4 spring : SV_Target0;
+            float4 velocity : SV_Target1;
+        };
+
+        FerrofluidTipState FerrofluidTipMomentumFragment(FerrofluidSpringVaryings input)
+        {
+            FerrofluidTipState next = (FerrofluidTipState)0;
+            if (FerrofluidParticleId(input.uv) >= _ParticleCount)
+                return next;
+
+            float4 uv = float4(input.uv, 0.0, 0.0);
+            FerrofluidSiteField field;
+            FerrofluidSiteFrame(input.uv, _FerrofluidObjectToWorld, field);
+            float3 n = field.localNormal;
+            float objectScale = length(mul((float3x3)_FerrofluidObjectToWorld, float3(1.0, 0.0, 0.0)));
+            float heightUnit = max(_FluidHeightScale * _HeightFactor, 0.000001) / objectScale;
+            float frontFieldResponse;
+            float height = FerrofluidMagneticHeightTarget(field, frontFieldResponse);
+            float heightKnee = max(1.37, height);
+            float3 relativeBaseVelocity = tex2Dlod(_SiteVelocityTex, uv).xyz;
+            float normalLoad = FerrofluidPrimitiveNormalInertialAcceleration(field.localPosition, n, relativeBaseVelocity,
+                0.0, _PrimitiveAngularVelocity, 0.0, _SurfaceShapeMode, _SurfaceRoundness);
+            float3 centrifugal;
+            float radialFacing;
+            float speedFractionSquared;
+            float spinHeightWeight;
+            height = FerrofluidPrimitiveSteadyHeight(height, field.localPosition, n, normalLoad, rcp(heightUnit),
+                centrifugal, radialFacing, speedFractionSquared, spinHeightWeight);
+            bool sphere = _SurfaceShapeMode > 1.5;
+            // Leave room for the sphere's steady spin lift before compressing exceptional impacts.
+            if (sphere)
+                heightKnee += 0.85 * spinHeightWeight;
+
+            float magnetInfluence;
+            float3 magnetAxis = FerrofluidMagneticSpikeAxis(field, magnetInfluence);
+            float3 localMagnetAxis = mul(magnetAxis, (float3x3)_FerrofluidObjectToWorld) / objectScale;
+            // Outward steering starts with spin. The high-speed height boost has its own ramp.
+            float spinWeight = smoothstep(0.0, 0.28, sqrt(speedFractionSquared)) * radialFacing;
+            float spinAcceleration = length(centrifugal);
+            float3 axis = normalize(lerp(localMagnetAxis, centrifugal / max(spinAcceleration, 0.000001), spinWeight));
+            float3 target = axis * height * heightUnit;
+
+            bool initialized = _PrimitiveTipStateValid > 0.5;
+            float3 offset = initialized ? tex2Dlod(_SpringStateTex, uv).yzw : n * 0.44 * heightUnit;
+            float3 velocity = initialized ? mul((float3x3)_PrimitiveTipFrameRotation, tex2Dlod(_TipVelocityTex, uv).xyz) : 0.0;
+            float dt = _DeltaTimeMilliseconds * 0.001;
+            if (sphere && initialized && spinWeight < 1.0)
+            {
+                // As a base slides around the sphere, carry its normal and tangent components
+                // with it. Otherwise the changing surface normal turns leftover lean into height.
+                float3 previousNormal = normalize(field.localPosition - (relativeBaseVelocity * dt * (1.0 - spinWeight)));
+                float3 midpoint = previousNormal + n;
+                float3 scaledMidpoint = midpoint / dot(n, midpoint);
+                offset += (2.0 * n * dot(previousNormal, offset)) - (midpoint * dot(scaledMidpoint, offset));
+                velocity += (2.0 * n * dot(previousNormal, velocity)) - (midpoint * dot(scaledMidpoint, velocity));
+            }
+
+            // Manual grabs limit the kick at the shell. Free motion still uses the tip's lever arm.
+            float3 lever = field.localPosition + (_PrimitiveManualHold > 0.5 ? 0.0 : offset);
+            velocity += 0.5 * FerrofluidPrimitiveVelocityKick(lever,
+                _PrimitiveLinearVelocityDelta, _PrimitiveAngularVelocityDelta);
+
+            float3 error = target - offset;
+            float3 axialError = axis * dot(axis, error);
+            float3 tangentError = error - axialError;
+            float3 axialVelocity = axis * dot(axis, velocity);
+            float stretch = max(length(tangentError) / _PrimitiveTipHomeLimit - _PrimitiveTipHomeSpring.z, 0.0);
+            float farStretch = max(stretch - 0.16, 0.0);
+            float homeStrength = _PrimitiveTipHomeSpring.x * (3.0 + _PrimitiveTipHomeSpring.w
+                * (stretch * stretch + 64.0 * farStretch * farStretch));
+            // A stretched shaft pulls sideways in proportion to its tension divided by its length.
+            // At fast spin this keeps the tip radial while its base crosses the rotating cube faces.
+            float spinStiffness = spinWeight * spinAcceleration / (heightUnit * max(height, 0.44));
+            // Implicit spring step preserves the separate axial height and transverse home stiffness.
+            // https://box2d.org/files/ErinCatto_SoftConstraints_GDC2011.pdf#page=32
+            float axialStep = dt * _SpikeSpringStrength;
+            float tangentStep = dt * (homeStrength + spinStiffness);
+            float3 tangentVelocity = velocity - axialVelocity;
+            float tangentDamping = _PrimitiveTipHomeSpring.y;
+            if (sphere && dot(tangentError, tangentVelocity) > 0.0)
+            {
+                // A sphere's tips should relax after the initial bend. Dampen the return toward
+                // the target, leaving the outward part of the impact response free to move.
+                float returnDamping = 3.0 * sqrt(homeStrength);
+                tangentDamping += (1.0 - spinWeight) * max(returnDamping - tangentDamping, 0.0);
+            }
+
+            velocity = (axialVelocity + (axialError * axialStep)) / (1.0 + dt * (_SpikeSpringDamping + axialStep))
+                + (tangentVelocity + (tangentError * tangentStep)) / (1.0 + dt * (tangentDamping + tangentStep));
+            offset += velocity * dt;
+
+            // During compression, a smaller axial height also leaves less room for lateral motion.
+            // Clip sideways displacement and velocity without transferring them into extension.
+            float axialLength = dot(axis, offset);
+            float3 lateral = offset - axis * axialLength;
+            float clearance = 0.03 * heightUnit;
+            float normalFacing = dot(n, axis);
+            float minimumLength = clearance / normalFacing;
+            if (axialLength < minimumLength)
+            {
+                axialLength = minimumLength;
+                velocity -= axis * min(dot(axis, velocity), 0.0);
+            }
+
+            float lateralSquared = dot(lateral, lateral);
+            if (lateralSquared > axialLength * axialLength)
+            {
+                float3 lateralDirection = lateral * rsqrt(lateralSquared);
+                lateral = lateralDirection * axialLength;
+                velocity -= lateralDirection * max(dot(lateralDirection, velocity), 0.0);
+            }
+
+            // A tilted desired axis can be close to the surface. Shorten the lateral component
+            // again if it would cross the tangent plane, preserving the axial compression.
+            float lateralClearance = max(0.0, normalFacing * axialLength - clearance);
+            float intoSurface = -dot(n, lateral);
+            if (intoSurface > lateralClearance)
+            {
+                lateral *= lateralClearance / intoSurface;
+                velocity -= n * min(dot(n, velocity), 0.0);
+            }
+
+            offset = axis * axialLength + lateral;
+            // Visible height follows compression along the desired axis, even as the tip leans.
+            next.spring = float4(FerrofluidRenderTipLength(axialLength / heightUnit, heightKnee), offset);
+            next.velocity = float4(velocity, smoothstep(0.25, 0.6, frontFieldResponse));
+            return next;
         }
 
         // Keep spring state per particle so moving spikes cannot inherit a neighbor's height and velocity.
@@ -891,25 +1073,14 @@ Shader "ChromaGLS/FerrofluidSurface"
                     float3 kick = FerrofluidPrimitiveVelocityKick(localPosition, _PrimitiveLinearVelocityDelta, _PrimitiveAngularVelocityDelta);
                     float objectScale = length(mul((float3x3)_FerrofluidObjectToWorld, float3(1.0, 0.0, 0.0)));
                     float springUnits = objectScale / max(_FluidHeightScale * _HeightFactor, 0.000001);
-                    float heightKick = dot(kick, localNormal) * springUnits;
+                    float heightKick = 0.5 * dot(kick, localNormal) * springUnits;
 
-                    // At high spin the film still stretches with the body even when sliding partly
-                    // cancels the outward load. The projected centrifugal term goes to zero at the poles.
-                    float omegaSquared = dot(_PrimitiveAngularVelocity, _PrimitiveAngularVelocity);
-                    float spinWeight = smoothstep(0.25, 1.0, omegaSquared * _PrimitiveInverseMaxSpinSquared);
-                    if (spinWeight > 0.0)
-                    {
-                        float3 centrifugal = (omegaSquared * localPosition)
-                            - (_PrimitiveAngularVelocity * dot(_PrimitiveAngularVelocity, localPosition));
-                        float spinLoad = dot(centrifugal, localNormal);
-                        normalLoad = lerp(normalLoad, max(normalLoad, spinLoad), spinWeight);
-                        spinWeight *= saturate(2.0 * spinLoad / (omegaSquared * dot(localPosition, localNormal)));
-                    }
-
-                    bool cube = _SurfaceShapeMode < 1.5;
-                    float load = 0.5 * normalLoad * springUnits / _SpikeSpringStrength;
-                    float offset = FerrofluidSolveProgressiveSpring(load, load < 0.0 ? 2.0 : 20.0, cube ? 200.0 : 400.0, cube);
-                    target += offset + (0.8 * spinWeight * (0.44 + max(offset, 0.0)));
+                    float3 centrifugal;
+                    float radialFacing;
+                    float speedFractionSquared;
+                    float spinHeightWeight;
+                    target = FerrofluidPrimitiveSteadyHeight(target, localPosition, localNormal, normalLoad, springUnits,
+                        centrifugal, radialFacing, speedFractionSquared, spinHeightWeight);
 
                     // The progressive curve sets equilibrium. A single spring follows it and the
                     // magnet target without applying impact-recovery damping to ordinary hover.
@@ -2117,6 +2288,19 @@ Shader "ChromaGLS/FerrofluidSurface"
             #pragma multi_compile_local_fragment _ FERROFLUID_PRIMITIVE_ATLAS
             #pragma fragment FerrofluidBakeMeshPosition
             #pragma multi_compile_local _ FERROFLUID_CACHED_DEFORMATION
+            ENDCG
+        }
+
+        Pass
+        {
+            Name "FERROFLUID_TIP_MOMENTUM"
+            Tags { "LightMode"="FerrofluidTipMomentum" }
+            Cull Off
+            ZWrite Off
+            ZTest Always
+            CGPROGRAM
+            #pragma vertex FerrofluidNormalCacheVertex
+            #pragma fragment FerrofluidTipMomentumFragment
             ENDCG
         }
     }

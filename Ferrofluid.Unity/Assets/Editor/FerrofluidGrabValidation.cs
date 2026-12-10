@@ -14,6 +14,81 @@ namespace ChromaGLS.FerrofluidBundle
     {
         private const float FixedDelta = 0.02f;
 
+        public static void RunSurfaceMotion()
+        {
+            var resources = new List<UnityEngine.Object>();
+            try
+            {
+                string repository = Directory.GetParent(Application.dataPath).Parent.FullName;
+                Assembly plugin = Assembly.LoadFrom(Path.Combine(repository, "ChromaGLS/bin/Release-1.44.1/net48/ChromaGLS.dll"));
+                const BindingFlags Instance = BindingFlags.Instance | BindingFlags.NonPublic;
+                Type grabbableType = plugin.GetType("ChromaGLS.Settings.FerrofluidGrabbable", true);
+                Type enclosureType = plugin.GetType("ChromaGLS.Settings.FerrofluidGrabEnclosure", true);
+                object enclosure = Activator.CreateInstance(enclosureType, Instance, null,
+                    new object[] { Vector3.zero, 3f, new Vector3(0f, 0f, -2f), Vector3.forward, 0f }, null);
+                var material = new PhysicsMaterial();
+                resources.Add(material);
+                Component cube = CreateBody(grabbableType, grabbableType.GetMethod("Initialize", Instance), resources,
+                    Vector3.up, false, enclosure, material, null);
+                Rigidbody body = cube.GetComponent<Rigidbody>();
+                GameObject anchor = new("validation grip");
+                resources.Add(anchor);
+                anchor.transform.position = body.position;
+                grabbableType.GetMethod("Acquire", Instance).Invoke(cube, new object[] { anchor.transform, body.position });
+
+                MethodInfo begin = grabbableType.GetMethod("CapturePreviousPhysicsPose", Instance);
+                MethodInfo capture = grabbableType.GetMethod("CaptureCurrentPhysicsPose", Instance);
+                MethodInfo complete = grabbableType.GetMethod("CompleteSurfaceMotion", Instance);
+                MethodInfo take = grabbableType.GetMethod("TryTakeSurfaceImpulse", Instance);
+
+                Sample(Vector3.zero, 0f, Vector3.zero, Vector3.zero);
+                var (stationaryLinear, stationaryAngular) = Sample(Vector3.zero, 0f, new Vector3(-14f, -2f, -18f), new Vector3(27f, -138f, 8f));
+                AssertClose(0f, new Vector2(stationaryLinear.x, stationaryLinear.z).magnitude, 0.01f,
+                    "a stationary grip with a solver velocity spike should not kick the liquid");
+                AssertClose(Vector3.zero, stationaryAngular, 0.01f, "a stationary grip with a solver spin spike should not twist the liquid");
+                var (movingLinear, movingAngular) = Sample(Vector3.right * FixedDelta, 9f, Vector3.zero, Vector3.zero);
+                float response = 1f - Mathf.Exp(-FixedDelta / 0.045f);
+                AssertClose(-response, movingLinear.x, 0.01f, "measured held translation reaches the liquid through the filter");
+                AssertClose(-7.854f * response, movingAngular.y, 0.02f, "measured held rotation reaches the liquid through the filter");
+
+                var (joltedLinear, joltedAngular) = Sample(Vector3.right, 120f, Vector3.zero, Vector3.zero);
+                float radius = (float)grabbableType.GetField("_spinRadius", Instance).GetValue(cube);
+                float shellKick = joltedLinear.magnitude + (radius * joltedAngular.magnitude);
+                AssertClose(2.5f, shellKick, 0.01f, "an abrupt manual grab is capped at the shell");
+                Debug.Log($"[FerrofluidGrabValidation] Abrupt held shell kick={shellKick:F3} m/s.");
+
+                grabbableType.GetMethod("Release", Instance).Invoke(cube, null);
+                var (freeLinear, _) = Sample(Vector3.zero, 0f, Vector3.up * 3f, Vector3.zero);
+                AssertClose(-3.005f, freeLinear.y, 0.02f, "a free rebound still sends its resolved velocity impulse");
+                Debug.Log("[FerrofluidGrabValidation] PASS: held motion follows resolved poses and a free rebound follows its physics impulse.");
+                EditorApplication.Exit(0);
+
+                (Vector3 linear, Vector3 angular) Sample(Vector3 travel, float turn, Vector3 endpointVelocity, Vector3 endpointSpin)
+                {
+                    begin.Invoke(cube, null);
+                    body.position += travel;
+                    body.rotation = Quaternion.AngleAxis(turn, Vector3.up) * body.rotation;
+                    body.linearVelocity = endpointVelocity;
+                    body.angularVelocity = endpointSpin;
+                    capture.Invoke(cube, new object[] { FixedDelta });
+                    complete?.Invoke(cube, new object[] { FixedDelta });
+                    object[] kicks = { Vector3.zero, Vector3.zero };
+                    take.Invoke(cube, kicks);
+                    return ((Vector3)kicks[0], (Vector3)kicks[1]);
+                }
+            }
+            catch (Exception exception)
+            {
+                Debug.LogException(exception);
+                EditorApplication.Exit(1);
+            }
+            finally
+            {
+                foreach (UnityEngine.Object resource in resources)
+                    UnityEngine.Object.DestroyImmediate(resource);
+            }
+        }
+
         public static void Run()
         {
             try

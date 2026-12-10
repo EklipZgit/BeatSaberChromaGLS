@@ -139,6 +139,7 @@ namespace ChromaGLS.Settings
             Color[]? state,
             Color[]? rest,
             Color[]? spring,
+            Color[]? tipVelocity,
             Color[]? siteSurface,
             Color[]? siteDeformation,
             Color[]? siteBulge,
@@ -163,12 +164,24 @@ namespace ChromaGLS.Settings
                 // _springCurrent.x is a dimensionless scale applied to the spike displacement, not
                 // an additive world height; use surfaceDisplacementHeightWorld for metres.
                 spike["springHeightScale"] = ReadScalar(spring, index, c => c.r);
-                spike["springHeightScaleVelocityPerSecond"] = ReadScalar(spring, index, c => c.g);
-
                 Vector3? liveBase = ReadVector3(siteSurface, index);
                 Vector3? basePosition = liveBase ?? (chart.HasValue
                     ? EvaluateBasePosition(shape, chart.Value, roundness, chartYawDegrees, torusChart)
                     : (Vector3?)null);
+                if (tipVelocity != null && spring != null && index < spring.Length)
+                {
+                    Color tip = spring[index];
+                    Vector3 offset = new(tip.g, tip.b, tip.a);
+                    spike["localTipOffset"] = ToToken(offset);
+                    spike["localTipPosition"] = basePosition.HasValue ? ToToken(basePosition.Value + offset) : JValue.CreateNull();
+                    Vector3? localTipVelocity = ReadVector3(tipVelocity, index);
+                    spike["localTipOffsetVelocityPerSecond"] = localTipVelocity.HasValue ? ToToken(localTipVelocity.Value) : JValue.CreateNull();
+                }
+                else
+                {
+                    spike["springHeightScaleVelocityPerSecond"] = ReadScalar(spring, index, c => c.g);
+                }
+
                 Vector3? homePosition = home.HasValue
                     ? EvaluateBasePosition(shape, home.Value, roundness, chartYawDegrees, torusChart)
                     : (Vector3?)null;

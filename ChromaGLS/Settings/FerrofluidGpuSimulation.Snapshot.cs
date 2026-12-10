@@ -120,6 +120,12 @@ namespace ChromaGLS.Settings
             [Shader.PropertyToID("_PrimitiveLinearVelocityDelta")] = "_PrimitiveLinearVelocityDelta",
             [Shader.PropertyToID("_PrimitiveAngularVelocityDelta")] = "_PrimitiveAngularVelocityDelta",
             [Shader.PropertyToID("_PrimitivePhysicsImpulse")] = "_PrimitivePhysicsImpulse",
+            [Shader.PropertyToID("_PrimitiveManualHold")] = "_PrimitiveManualHold",
+            [Shader.PropertyToID("_PrimitiveTipStateValid")] = "_PrimitiveTipStateValid",
+            [Shader.PropertyToID("_PrimitiveTipHomeSpring")] = "_PrimitiveTipHomeSpring",
+            [Shader.PropertyToID("_PrimitiveTipHomeLimit")] = "_PrimitiveTipHomeLimit",
+            [Shader.PropertyToID("_PrimitiveTipFrameRotation")] = "_PrimitiveTipFrameRotation",
+            [Shader.PropertyToID("_TipVelocityTex")] = "_TipVelocityTex",
             [Shader.PropertyToID("_PrimitivePreviousAngularVelocity")] = "_PrimitivePreviousAngularVelocity",
             [Shader.PropertyToID("_PrimitiveAngularVelocity")] = "_PrimitiveAngularVelocity",
             [Shader.PropertyToID("_PrimitiveLinearAcceleration")] = "_PrimitiveLinearAcceleration",
@@ -161,7 +167,8 @@ namespace ChromaGLS.Settings
         {
             ("_currentState", "_StateTex", "RGBA per particle: xy=chart position -1..1, zw=chart velocity units per second"),
             ("_restPositionTexture", "_RestPositionTex", "RGBA per particle: xy=home chart position -1..1, z=baked rest density, w=unused"),
-            ("_springCurrent", "_SpringStateTex", "RGBA per particle: x=dimensionless combined render height scale (magnetic + inertial; multiplies spikeDirection*selectedHeight*_FluidHeightScale*(1-globalSpikeFlatten) in DistortSurface; not additive height), y=magnetic height velocity per second, z=inertial height offset, w=inertial height velocity per second"),
+            ("_springCurrent", "_SpringStateTex", "RGBA per particle: x=dimensionless rendered shaft length scale. With tip momentum, yzw=tip offset from its base in object space before height compression. Otherwise y=magnetic height velocity, z=inertial height offset, w=inertial height velocity."),
+            ("_tipVelocityCurrent", "_TipVelocityTex", "RGBA per particle: xyz=tip offset velocity per second in object space, w=apex sharpening."),
             ("_heightMap", "_HeightMapTex", "RGBA per texel: x=smooth spike height * _HeightFactor, y=nearest site particle id, z=density support alpha, w=sharpened spike height * _HeightFactor"),
             ("_densityPressure", "_DensityPressureTex", "RGBA per particle: x=density, y=pressure, zw=unused"),
             ("_force", "_ForceTex", "RGBA per particle: xy=chart-space force (primitive: surface tangent force through FerrofluidTangentToChart(surfaceForce/scale); torus: chart tangent force), zw=unused"),
@@ -309,6 +316,7 @@ namespace ChromaGLS.Settings
                 statePixels,
                 ReadStoredPixels(pixels, "_restPositionTexture"),
                 ReadStoredPixels(pixels, "_springCurrent"),
+                _tipStateValid ? ReadStoredPixels(pixels, "_tipVelocityCurrent") : null,
                 ReadStoredPixels(pixels, "_siteSurface"),
                 ReadStoredPixels(pixels, "_siteDeformation"),
                 ReadStoredPixels(pixels, "_siteBulge"),
@@ -393,6 +401,8 @@ namespace ChromaGLS.Settings
                 return "_restPositionTexture";
             if (ReferenceEquals(texture, _springCurrent))
                 return "_springCurrent";
+            if (ReferenceEquals(texture, _tipVelocityCurrent))
+                return "_tipVelocityCurrent";
             if (ReferenceEquals(texture, _heightMap))
                 return "_heightMap";
             if (ReferenceEquals(texture, _densityPressure))
@@ -432,6 +442,7 @@ namespace ChromaGLS.Settings
                 "_currentState" => _currentState,
                 "_restPositionTexture" => _restPositionTexture,
                 "_springCurrent" => _springCurrent,
+                "_tipVelocityCurrent" => _tipVelocityCurrent,
                 "_heightMap" => _heightMap,
                 "_densityPressure" => _densityPressure,
                 "_force" => _force,

@@ -1655,6 +1655,7 @@ namespace ChromaGLS.Settings
 
             _handStrength = Mathf.Lerp(_handStrength, hasHand ? 1f : 0f, strengthBlend);
 
+            _simulation!.SetPrimitiveManualHold(Grabbable != null && Grabbable.UseHeldSurfaceMotion);
             if (Grabbable != null && Grabbable.TryTakeSurfaceImpulse(out Vector3 linearKick, out Vector3 angularKick))
                 _simulation!.RecordPrimitivePhysicsImpulse(linearKick, angularKick);
 
@@ -1665,8 +1666,8 @@ namespace ChromaGLS.Settings
                 _magneticFieldStrength,
                 _handPosition,
                 _handStrength,
-                Grabbable != null ? Grabbable.RenderedBodyVelocity : Vector3.zero,
-                Grabbable != null ? Grabbable.RenderedBodyAngularVelocity : Vector3.zero,
+                Grabbable != null ? Grabbable.SurfaceBodyVelocity : Vector3.zero,
+                Grabbable != null ? Grabbable.SurfaceBodyAngularVelocity : Vector3.zero,
                 Grabbable != null ? Grabbable.MagnetHeightAmplification : 1f);
 
             UpdatePresentation();

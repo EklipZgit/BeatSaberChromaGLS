@@ -29,6 +29,8 @@ namespace ChromaGLS.Settings
         private const float FloorRestDuration = .25f;
         private const float FloorRestMaximumSpeed = .001f;
         private const float FloorRestMaximumSpin = .005f;
+        private const float HeldSurfaceResponseSeconds = 0.045f;
+        private const float MaxHeldSurfaceAcceleration = FerrofluidGrabPhysics.MaximumHeldSurfaceKick * 60f;
 
         private Rigidbody _body = null!;
         private FerrofluidGrabEnclosure _enclosure;
@@ -107,6 +109,10 @@ namespace ChromaGLS.Settings
         private Vector3 _renderedBodyAngularVelocity;
         private Vector3 _surfaceLinearKick;
         private Vector3 _surfaceAngularKick;
+        private Vector3 _heldSurfaceTurn;
+        private Vector3 _heldSurfaceVelocity;
+        private Vector3 _heldSurfaceAngularVelocity;
+        private bool _heldSurfaceMotionValid;
 
         private enum SpinPhase : byte
         {
@@ -117,6 +123,8 @@ namespace ChromaGLS.Settings
         internal bool IsHeld => _attachTransform != null;
 
         internal bool IsSpinTesting => _spinTestPhase != SpinPhase.Idle;
+
+        internal bool UseHeldSurfaceMotion => IsHeld && !IsSpinTesting;
 
         private bool CanAssistSphereRebound => _floorAssistanceEnabled && _attachTransform == null && _spinTestPhase == SpinPhase.Idle;
 
@@ -138,6 +146,10 @@ namespace ChromaGLS.Settings
         internal Vector3 RenderedBodyVelocity => _world != null ? _renderedBodyVelocity : BodyVelocity;
 
         internal Vector3 RenderedBodyAngularVelocity => _world != null ? _renderedBodyAngularVelocity : BodyAngularVelocity;
+
+        internal Vector3 SurfaceBodyVelocity => UseHeldSurfaceMotion ? _heldSurfaceVelocity : RenderedBodyVelocity;
+
+        internal Vector3 SurfaceBodyAngularVelocity => UseHeldSurfaceMotion ? _heldSurfaceAngularVelocity : RenderedBodyAngularVelocity;
 
         internal Rigidbody PhysicsBody => _body;
 
@@ -216,15 +228,25 @@ namespace ChromaGLS.Settings
             _physicsPoseHistory.Clear();
             _physicsPoseHistory.Add(previous);
             _physicsPoseStepSnapped = false;
+            _heldSurfaceTurn = Vector3.zero;
         }
 
         internal void CaptureCurrentPhysicsPose(float stepSeconds)
         {
             PhysicsRenderPose current = new(_body);
             PhysicsRenderPose previous = _physicsPoseHistory[_physicsPoseHistory.Count - 1];
-            Vector3 acceleration = (current.LinearVelocity - previous.LinearVelocity) / stepSeconds;
-            _surfaceLinearKick -= FerrofluidGpuSimulation.EvaluatePrimitiveFluidAcceleration(acceleration) * stepSeconds;
-            _surfaceAngularKick += previous.AngularVelocity - current.AngularVelocity;
+            if (UseHeldSurfaceMotion)
+            {
+                // Accumulate actual rotation across substeps so a fast held turn cannot wrap at half a revolution.
+                _heldSurfaceTurn += FerrofluidGrabPhysics.EvaluateAngularVelocity(previous.Rotation, current.Rotation, 1f);
+            }
+            else
+            {
+                Vector3 acceleration = (current.LinearVelocity - previous.LinearVelocity) / stepSeconds;
+                _surfaceLinearKick -= FerrofluidGpuSimulation.EvaluatePrimitiveFluidAcceleration(acceleration) * stepSeconds;
+                _surfaceAngularKick += previous.AngularVelocity - current.AngularVelocity;
+            }
+
             if (_suspendInterpolation)
             {
                 // A floor snap teleports the body, so the renderer must jump and not glide.
@@ -233,6 +255,40 @@ namespace ChromaGLS.Settings
             }
 
             _physicsPoseHistory.Add(current);
+        }
+
+        internal void CompleteSurfaceMotion(float stepSeconds)
+        {
+            if (!UseHeldSurfaceMotion || _physicsPoseStepSnapped)
+            {
+                _heldSurfaceMotionValid = false;
+                _heldSurfaceVelocity = Vector3.zero;
+                _heldSurfaceAngularVelocity = Vector3.zero;
+                return;
+            }
+
+            // A held joint can briefly fight floor contact or another grip. Use the displacement
+            // over the resolved step to distinguish a real swing from opposing solver impulses.
+            Vector3 velocity = (_physicsPoseHistory[_physicsPoseHistory.Count - 1].Position - _physicsPoseHistory[0].Position) / stepSeconds;
+            Vector3 angularVelocity = _heldSurfaceTurn / stepSeconds;
+            if (!_heldSurfaceMotionValid)
+            {
+                _heldSurfaceVelocity = Vector3.zero;
+                _heldSurfaceAngularVelocity = Vector3.zero;
+                _heldSurfaceMotionValid = true;
+            }
+
+            float response = 1f - Mathf.Exp(-stepSeconds / HeldSurfaceResponseSeconds);
+            Vector3 linearChange = (velocity - _heldSurfaceVelocity) * response;
+            Vector3 angularChange = (angularVelocity - _heldSurfaceAngularVelocity) * response;
+            FerrofluidGrabPhysics.LimitSurfaceVelocityChange(ref linearChange, ref angularChange, _spinRadius, MaxHeldSurfaceAcceleration * stepSeconds);
+            _heldSurfaceVelocity += linearChange;
+            _heldSurfaceAngularVelocity += angularChange;
+            _surfaceLinearKick -= FerrofluidGpuSimulation.EvaluatePrimitiveFluidAcceleration(linearChange / stepSeconds) * stepSeconds;
+            _surfaceAngularKick -= angularChange;
+
+            // Physics can run more than one step before the surface consumes the batch.
+            FerrofluidGrabPhysics.LimitSurfaceVelocityChange(ref _surfaceLinearKick, ref _surfaceAngularKick, _spinRadius, FerrofluidGrabPhysics.MaximumHeldSurfaceKick);
         }
 
         internal bool TryTakeSurfaceImpulse(out Vector3 linear, out Vector3 angular)
@@ -987,6 +1043,9 @@ namespace ChromaGLS.Settings
         private void AcquirePivot(Transform attachTransform, Vector3 localAnchor)
         {
             _attachTransform = attachTransform;
+            _heldSurfaceMotionValid = false;
+            _heldSurfaceVelocity = Vector3.zero;
+            _heldSurfaceAngularVelocity = Vector3.zero;
             _bodyAnchor = localAnchor;
             Vector3 scaledLocalAnchor = Vector3.Scale(_bodyAnchor, _body.transform.lossyScale);
 
