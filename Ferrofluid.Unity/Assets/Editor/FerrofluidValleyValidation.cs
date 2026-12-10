@@ -27,7 +27,8 @@ namespace ChromaGLS.FerrofluidBundle
         private static void Validate(string shapeName, List<string> failures)
         {
             object config = FerrofluidValidationRuntime.CreateConfig();
-            FerrofluidValidationRuntime.SetConfig(config, $"Ferrofluid{(shapeName == "RoundedCube" ? "Cube" : "Sphere")}ChartYaw", 0f);
+            if (shapeName == "Sphere")
+                FerrofluidValidationRuntime.SetConfig(config, "FerrofluidSphereChartYaw", 0f);
             using FerrofluidValidationRuntime runtime = new(shapeName, config);
             Assembly plugin = runtime.Simulation.GetType().Assembly;
             Type environment = plugin.GetType("ChromaGLS.Settings.FerrofluidEnvironmentObjects", true);
@@ -49,16 +50,18 @@ namespace ChromaGLS.FerrofluidBundle
 
             runtime.Invoke("RenderPrimitiveDeformation");
             Material material = (Material)runtime.Get("_surfaceMaterial");
-            Texture heightMap = (Texture)runtime.Get("_heightMap");
-            float epsilon = 0.08f / heightMap.width;
+            // Keep the same mesh UV footprint when the sphere's atlas dimensions change.
+            int probeSize = (int)config.GetType().GetProperty("FerroHeightMapSize")!.GetValue(config)!;
+            float epsilon = 0.08f / probeSize;
             List<Vector2> centers = new();
             List<Vector2> samples = new();
-            int first = Mathf.FloorToInt(center.x * heightMap.width) - 20;
-            for (int y = first; y < first + 40; y++)
+            int firstX = Mathf.FloorToInt(center.x * probeSize) - 20;
+            int firstY = Mathf.FloorToInt(center.y * probeSize) - 20;
+            for (int y = firstY; y < firstY + 40; y++)
             {
-                for (int x = first; x < first + 40; x++)
+                for (int x = firstX; x < firstX + 40; x++)
                 {
-                    Vector2 uv = new((x + 0.5f) / heightMap.width, (y + 0.5f) / heightMap.height);
+                    Vector2 uv = new((x + 0.5f) / probeSize, (y + 0.5f) / probeSize);
                     centers.Add(uv);
                     samples.Add(uv);
                     samples.Add(uv - Vector2.right * epsilon);

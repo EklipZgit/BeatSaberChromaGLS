@@ -132,9 +132,13 @@ namespace ChromaGLS.Settings
         private static readonly int MagnetOpeningStrengthId = Shader.PropertyToID("_MagnetOpeningStrength");
 
         private static readonly int SurfaceShapeModeId = Shader.PropertyToID("_SurfaceShapeMode");
+        private static readonly int PrimitiveFieldAtlasId = Shader.PropertyToID("_PrimitiveFieldAtlas");
+        private static readonly int PrimitiveInverseMaxSpinSquaredId = Shader.PropertyToID("_PrimitiveInverseMaxSpinSquared");
         private static readonly int SurfaceRoundnessId = Shader.PropertyToID("_SurfaceRoundness");
         private static readonly int PrimitiveFrameRotationId = Shader.PropertyToID("_PrimitiveFrameRotation");
         private static readonly int PrimitiveLinearVelocityDeltaId = Shader.PropertyToID("_PrimitiveLinearVelocityDelta");
+        private static readonly int PrimitiveAngularVelocityDeltaId = Shader.PropertyToID("_PrimitiveAngularVelocityDelta");
+        private static readonly int PrimitivePhysicsImpulseId = Shader.PropertyToID("_PrimitivePhysicsImpulse");
         private static readonly int PrimitivePreviousAngularVelocityId = Shader.PropertyToID("_PrimitivePreviousAngularVelocity");
         private static readonly int PrimitiveAngularVelocityId = Shader.PropertyToID("_PrimitiveAngularVelocity");
         private static readonly int PrimitiveLinearAccelerationId = Shader.PropertyToID("_PrimitiveLinearAcceleration");
@@ -233,6 +237,9 @@ namespace ChromaGLS.Settings
         private Vector3 _previousPrimitiveAngularVelocity;
         private Vector3 _pendingPrimitiveLinearVelocity;
         private Vector3 _pendingPrimitiveAngularVelocity;
+        private Vector3 _pendingLinearKick;
+        private Vector3 _pendingAngularKick;
+        private bool _usesPhysicsImpulse;
         private bool _primitiveHistoryValid;
         private float _primitiveMotionElapsedSeconds;
         private bool _renderEnabled;
@@ -339,10 +346,19 @@ namespace ChromaGLS.Settings
             _densityPressure = CreateRenderTexture("ChromaGLS Ferrofluid Density Pressure", _particleTextureSize, FilterMode.Point, TextureWrapMode.Clamp);
             _force = CreateRenderTexture("ChromaGLS Ferrofluid Force", _particleTextureSize, FilterMode.Point, TextureWrapMode.Clamp);
 
-            // The primitive chart does not wrap. Repeat would sample the opposite edge's spikes at the seam.
-            TextureWrapMode heightWrap = _shape == FerrofluidSurfaceShape.Torus ? TextureWrapMode.Repeat : TextureWrapMode.Clamp;
-            int heightMapSize = EvaluateHeightMapSize(initialConfig);
-            _heightMap = CreateRenderTexture("ChromaGLS Ferrofluid Height Map", heightMapSize, FilterMode.Bilinear, heightWrap);
+            if (shape != FerrofluidSurfaceShape.Torus)
+            {
+                _simulationMaterial.SetFloat(PrimitiveFieldAtlasId, 1f);
+                _surfaceMaterial.SetFloat(PrimitiveFieldAtlasId, 1f);
+                _surfaceMaterial.EnableKeyword("FERROFLUID_PRIMITIVE_ATLAS");
+                RecordSnapshotFloat(_simulationMaterial, PrimitiveFieldAtlasId, 1f);
+                RecordSnapshotFloat(_surfaceMaterial, PrimitiveFieldAtlasId, 1f);
+                const float inverseMaxSpinSquared = 1f / (FerrofluidGrabPhysics.MaximumAngularSpeed * FerrofluidGrabPhysics.MaximumAngularSpeed);
+                _surfaceMaterial.SetFloat(PrimitiveInverseMaxSpinSquaredId, inverseMaxSpinSquared);
+                RecordSnapshotFloat(_surfaceMaterial, PrimitiveInverseMaxSpinSquaredId, inverseMaxSpinSquared);
+            }
+
+            _heightMap = CreateHeightMap(EvaluateHeightMapSize(initialConfig));
 
             // Point filtering preserves candidate IDs. The shader handles torus wrapping explicitly.
             int candidateMapSize = shape == FerrofluidSurfaceShape.Torus ? CoarseCandidateMapSize : PrimitiveCandidateMapSize;
@@ -366,6 +382,7 @@ namespace ChromaGLS.Settings
             {
                 _siteSurface = CreateRenderTexture("ChromaGLS Ferrofluid Site Surface", _particleTextureSize, FilterMode.Point, TextureWrapMode.Clamp);
                 _restSurface = CreateRenderTexture("ChromaGLS Ferrofluid Rest Surface", _particleTextureSize, FilterMode.Point, TextureWrapMode.Clamp);
+                InitializeSiteKinematics();
                 CreatePrimitiveDeformationTextures();
                 if (spikesAllowed)
                     _surfaceMaterial.EnableKeyword("FERROFLUID_CACHED_DEFORMATION");
@@ -400,7 +417,7 @@ namespace ChromaGLS.Settings
                 RecordSnapshotTexture(_surfaceMaterial, RestPositionTextureId, _restPositionTexture);
                 _surfaceMaterial.SetTexture(DensityPressureTextureId, _densityPressure);
                 RecordSnapshotTexture(_surfaceMaterial, DensityPressureTextureId, _densityPressure);
-                Graphics.Blit(Texture2D.blackTexture, _siteSurface, _simulationMaterial, 4);
+                RenderSiteKinematics();
                 _simulationMaterial.SetTexture(SiteSurfaceTextureId, _siteSurface);
                 RecordSnapshotTexture(_simulationMaterial, SiteSurfaceTextureId, _siteSurface);
             }
@@ -1113,8 +1130,23 @@ namespace ChromaGLS.Settings
             AdvancePrimitiveSimulation(elapsed);
         }
 
-        // Every substep uploads its own interpolated momentum slice immediately before Simulate so
-        // the impulse spreads across the measured elapsed time instead of one repeated uniform.
+        internal void RecordPrimitivePhysicsImpulse(Vector3 linear, Vector3 angular)
+        {
+            if (!_renderEnabled)
+                return;
+
+            if (!_usesPhysicsImpulse)
+            {
+                _usesPhysicsImpulse = true;
+                _surfaceMaterial.SetFloat(PrimitivePhysicsImpulseId, 1f);
+                RecordSnapshotFloat(_surfaceMaterial, PrimitivePhysicsImpulseId, 1f);
+            }
+
+            _pendingLinearKick += linear;
+            _pendingAngularKick += angular;
+        }
+
+        // Pose transport advances every substep. Resolved contact impulses are consumed once.
         internal void AdvancePrimitiveSimulation(float elapsedSeconds)
         {
             // The spring blit uses a fullscreen quad, so pass the ferrofluid renderer's world matrix explicitly.
@@ -1147,20 +1179,25 @@ namespace ChromaGLS.Settings
             float motionSeconds = _primitiveMotionElapsedSeconds + elapsedSeconds;
             _primitiveMotionElapsedSeconds = 0f;
 
-            // The fluid acceleration is the specific force after weak quasi-static support:
-            // at rest only a small fraction of the support acceleration feeds the material,
-            // free fall reports zero, and an impact loads the contact direction beyond gravity.
-            // The remainder flows into the per-step velocity delta as flowGravity so tangent
-            // transport still feels real body acceleration instead of the full static support.
-            Vector3 bodyAcceleration = (_pendingPrimitiveLinearVelocity - _previousPrimitiveLinearVelocity) / motionSeconds;
-            Vector3 fluidAcceleration = EvaluatePrimitiveFluidAcceleration(bodyAcceleration);
-            Vector3 flowGravity = bodyAcceleration - fluidAcceleration;
-            Vector3 linearAcceleration = fluidAcceleration / uniformScale;
-            Vector3 angularAcceleration = (_pendingPrimitiveAngularVelocity - _previousPrimitiveAngularVelocity) / motionSeconds;
-
             // The physical substep consumes the same sampled motion interval the interpolation
             // uses, capped at the authored integration budget so hitches keep the old limit.
             float primitiveStepSeconds = Mathf.Min(motionSeconds / totalSteps, FerrofluidSimulationTiming.IntervalSeconds);
+            Vector3 sampledLinearKick = Vector3.zero;
+            Vector3 linearAcceleration = Vector3.zero;
+            Vector3 angularAcceleration = Vector3.zero;
+            if (primitive && !_usesPhysicsImpulse)
+            {
+                Vector3 linearDelta = _pendingPrimitiveLinearVelocity - _previousPrimitiveLinearVelocity;
+                Vector3 bodyAcceleration = linearDelta / motionSeconds;
+                Vector3 fluidAcceleration = EvaluatePrimitiveFluidAcceleration(bodyAcceleration);
+                sampledLinearKick = ((bodyAcceleration - fluidAcceleration) * primitiveStepSeconds) - (linearDelta / totalSteps);
+                linearAcceleration = fluidAcceleration / uniformScale;
+                angularAcceleration = (_pendingPrimitiveAngularVelocity - _previousPrimitiveAngularVelocity) / motionSeconds;
+            }
+
+            Quaternion previous = _previousPrimitiveRotation;
+            Vector3 previousAngular = _previousPrimitiveAngularVelocity;
+            float inverseScale = 1f / uniformScale;
             int globalStep = 0;
             for (int tick = 0; tick < tickCount; tick++)
             {
@@ -1168,50 +1205,65 @@ namespace ChromaGLS.Settings
                 {
                     if (primitive)
                     {
-                        Quaternion previous = FerrofluidGrabPhysics.InterpolateSpinRotation(
-                            _previousPrimitiveRotation,
-                            rotationNow,
-                            _previousPrimitiveAngularVelocity,
-                            _pendingPrimitiveAngularVelocity,
-                            motionSeconds,
-                            (float)globalStep / totalSteps);
+                        float intervalFraction = (globalStep + 1f) / totalSteps;
                         Quaternion next = FerrofluidGrabPhysics.InterpolateSpinRotation(
                             _previousPrimitiveRotation,
                             rotationNow,
                             _previousPrimitiveAngularVelocity,
                             _pendingPrimitiveAngularVelocity,
                             motionSeconds,
-                            (globalStep + 1f) / totalSteps);
-                        Vector3 previousLinear = Vector3.Lerp(_previousPrimitiveLinearVelocity, _pendingPrimitiveLinearVelocity, (float)globalStep / totalSteps);
-                        Vector3 nextLinear = Vector3.Lerp(_previousPrimitiveLinearVelocity, _pendingPrimitiveLinearVelocity, (globalStep + 1f) / totalSteps);
-                        Vector3 previousAngular = Vector3.Lerp(_previousPrimitiveAngularVelocity, _pendingPrimitiveAngularVelocity, (float)globalStep / totalSteps);
-                        Vector3 nextAngular = Vector3.Lerp(_previousPrimitiveAngularVelocity, _pendingPrimitiveAngularVelocity, (globalStep + 1f) / totalSteps);
+                            intervalFraction);
+                        Vector3 nextAngular = Vector3.Lerp(_previousPrimitiveAngularVelocity, _pendingPrimitiveAngularVelocity, intervalFraction);
                         Quaternion inversePrevious = Quaternion.Inverse(previous);
                         Quaternion inverseNext = Quaternion.Inverse(next);
-                        _simulationMaterial.SetMatrix(PrimitiveFrameRotationId, Matrix4x4.Rotate(inverseNext * previous));
-                        RecordSnapshotMatrix(_simulationMaterial, PrimitiveFrameRotationId, Matrix4x4.Rotate(inverseNext * previous));
-                        _simulationMaterial.SetVector(
-                            PrimitiveLinearVelocityDeltaId,
-                            inverseNext * ((previousLinear - nextLinear + (flowGravity * primitiveStepSeconds)) / uniformScale));
-                        RecordSnapshotVector(
-                            _simulationMaterial,
-                            PrimitiveLinearVelocityDeltaId,
-                            inverseNext * ((previousLinear - nextLinear + (flowGravity * primitiveStepSeconds)) / uniformScale));
-                        _simulationMaterial.SetVector(PrimitivePreviousAngularVelocityId, inversePrevious * previousAngular);
-                        RecordSnapshotVector(_simulationMaterial, PrimitivePreviousAngularVelocityId, inversePrevious * previousAngular);
-                        _simulationMaterial.SetVector(PrimitiveAngularVelocityId, inverseNext * nextAngular);
-                        RecordSnapshotVector(_simulationMaterial, PrimitiveAngularVelocityId, inverseNext * nextAngular);
-                        if (_spikesAllowed)
+                        Matrix4x4 frameRotation = Matrix4x4.Rotate(inverseNext * previous);
+                        _simulationMaterial.SetMatrix(PrimitiveFrameRotationId, frameRotation);
+                        RecordSnapshotMatrix(_simulationMaterial, PrimitiveFrameRotationId, frameRotation);
+                        Vector3 linearKick = inverseNext * (sampledLinearKick * inverseScale);
+                        if (_usesPhysicsImpulse)
                         {
-                            _surfaceMaterial.SetVector(PrimitiveAngularVelocityId, inverseNext * nextAngular);
-                            RecordSnapshotVector(_surfaceMaterial, PrimitiveAngularVelocityId, inverseNext * nextAngular);
-                            _surfaceMaterial.SetVector(PrimitiveLinearAccelerationId, inverseNext * linearAcceleration);
-                            RecordSnapshotVector(_surfaceMaterial, PrimitiveLinearAccelerationId, inverseNext * linearAcceleration);
-                            _surfaceMaterial.SetVector(PrimitiveAngularAccelerationId, inverseNext * angularAcceleration);
-                            RecordSnapshotVector(_surfaceMaterial, PrimitiveAngularAccelerationId, inverseNext * angularAcceleration);
+                            // The velocity jump comes from the resolved physics steps. Use a common angular
+                            // speed for the frame transport so it only accounts for the continuing spin.
+                            previousAngular = nextAngular;
+                            linearKick = globalStep == 0 ? inverseNext * (_pendingLinearKick * inverseScale) : Vector3.zero;
+                            Vector3 angularKick = globalStep == 0 ? inverseNext * _pendingAngularKick : Vector3.zero;
+                            _simulationMaterial.SetVector(PrimitiveAngularVelocityDeltaId, angularKick);
+                            RecordSnapshotVector(_simulationMaterial, PrimitiveAngularVelocityDeltaId, angularKick);
+                        }
+
+                        _simulationMaterial.SetVector(PrimitiveLinearVelocityDeltaId, linearKick);
+                        RecordSnapshotVector(_simulationMaterial, PrimitiveLinearVelocityDeltaId, linearKick);
+                        Vector3 localPreviousAngular = inversePrevious * previousAngular;
+                        Vector3 localAngular = inverseNext * nextAngular;
+                        _simulationMaterial.SetVector(PrimitivePreviousAngularVelocityId, localPreviousAngular);
+                        RecordSnapshotVector(_simulationMaterial, PrimitivePreviousAngularVelocityId, localPreviousAngular);
+                        _simulationMaterial.SetVector(PrimitiveAngularVelocityId, localAngular);
+                        RecordSnapshotVector(_simulationMaterial, PrimitiveAngularVelocityId, localAngular);
+                        if (_spikesAllowed && step == stepCount - 1)
+                        {
+                            _surfaceMaterial.SetVector(PrimitiveAngularVelocityId, localAngular);
+                            RecordSnapshotVector(_surfaceMaterial, PrimitiveAngularVelocityId, localAngular);
+                            if (_usesPhysicsImpulse)
+                            {
+                                Vector3 heightLinearKick = tick == 0 ? inverseNext * (_pendingLinearKick * inverseScale) : Vector3.zero;
+                                Vector3 heightAngularKick = tick == 0 ? inverseNext * _pendingAngularKick : Vector3.zero;
+                                _surfaceMaterial.SetVector(PrimitiveLinearVelocityDeltaId, heightLinearKick);
+                                RecordSnapshotVector(_surfaceMaterial, PrimitiveLinearVelocityDeltaId, heightLinearKick);
+                                _surfaceMaterial.SetVector(PrimitiveAngularVelocityDeltaId, heightAngularKick);
+                                RecordSnapshotVector(_surfaceMaterial, PrimitiveAngularVelocityDeltaId, heightAngularKick);
+                            }
+                            else
+                            {
+                                _surfaceMaterial.SetVector(PrimitiveLinearAccelerationId, inverseNext * linearAcceleration);
+                                RecordSnapshotVector(_surfaceMaterial, PrimitiveLinearAccelerationId, inverseNext * linearAcceleration);
+                                _surfaceMaterial.SetVector(PrimitiveAngularAccelerationId, inverseNext * angularAcceleration);
+                                RecordSnapshotVector(_surfaceMaterial, PrimitiveAngularAccelerationId, inverseNext * angularAcceleration);
+                            }
                         }
 
                         Simulate(1000f * primitiveStepSeconds);
+                        previous = next;
+                        previousAngular = nextAngular;
                     }
                     else
                     {
@@ -1221,7 +1273,17 @@ namespace ChromaGLS.Settings
                     globalStep++;
                 }
 
-                RenderHeightMap(primitive ? 1000f * primitiveStepSeconds * stepCount : SimulationDeltaTimeMilliseconds);
+                float tickMilliseconds = primitive ? 1000f * primitiveStepSeconds * stepCount : SimulationDeltaTimeMilliseconds;
+                if (!primitive || tick == tickCount - 1)
+                {
+                    RenderHeightMap(tickMilliseconds);
+                }
+                else
+                {
+                    // Springs read the site positions and velocities. Only the displayed tick needs a height map.
+                    PrepareSurfaceState();
+                    AdvanceSurfaceSprings(tickMilliseconds);
+                }
             }
 
             if (primitive)
@@ -1229,6 +1291,8 @@ namespace ChromaGLS.Settings
                 _previousPrimitiveRotation = rotationNow;
                 _previousPrimitiveLinearVelocity = _pendingPrimitiveLinearVelocity;
                 _previousPrimitiveAngularVelocity = _pendingPrimitiveAngularVelocity;
+                _pendingLinearKick = Vector3.zero;
+                _pendingAngularKick = Vector3.zero;
             }
         }
 
@@ -1368,6 +1432,7 @@ namespace ChromaGLS.Settings
             _coarseCandidates.Release();
             ReleasePrimitiveCandidates();
             ReleasePrimitiveNeighbors();
+            ReleaseSiteKinematics();
             if (_spikesAllowed)
                 ReleaseSpikeSpringTextures();
 
@@ -1510,7 +1575,7 @@ namespace ChromaGLS.Settings
             if (_siteSurface != null)
             {
                 // Pressure needs the current physical positions, not the previous presentation frame.
-                Graphics.Blit(Texture2D.blackTexture, _siteSurface, _simulationMaterial, 4);
+                RenderSiteKinematics();
                 _simulationMaterial.SetTexture(SiteSurfaceTextureId, _siteSurface);
                 RecordSnapshotTexture(_simulationMaterial, SiteSurfaceTextureId, _siteSurface);
                 RenderPrimitiveNeighborSlabs();
@@ -1539,6 +1604,19 @@ namespace ChromaGLS.Settings
 
         private void RenderHeightMap(float deltaTimeMilliseconds)
         {
+            PrepareSurfaceState();
+            if (_shape != FerrofluidSurfaceShape.Torus)
+                Graphics.Blit(Texture2D.blackTexture, _siteBulge, _surfaceMaterial, 3);
+
+            RenderCoarseCandidates();
+            if (_pendingHeightMapSize != 0)
+                ResizePrimitiveHeightMap();
+            Graphics.Blit(Texture2D.blackTexture, _heightMap, _simulationMaterial, 3);
+            AdvanceSurfaceSprings(deltaTimeMilliseconds);
+        }
+
+        private void PrepareSurfaceState()
+        {
             _simulationMaterial.SetTexture(StateTextureId, _currentState);
             RecordSnapshotTexture(_simulationMaterial, StateTextureId, _currentState);
 
@@ -1549,19 +1627,14 @@ namespace ChromaGLS.Settings
             if (_siteSurface != null)
             {
                 // Only site positions move. Rest spacing was cached when the settings changed.
-                Graphics.Blit(Texture2D.blackTexture, _siteSurface, _simulationMaterial, 4);
+                RenderSiteKinematics();
                 _simulationMaterial.SetTexture(SiteSurfaceTextureId, _siteSurface);
                 RecordSnapshotTexture(_simulationMaterial, SiteSurfaceTextureId, _siteSurface);
             }
+        }
 
-            if (_shape != FerrofluidSurfaceShape.Torus)
-                Graphics.Blit(Texture2D.blackTexture, _siteBulge, _surfaceMaterial, 3);
-
-            RenderCoarseCandidates();
-            if (_pendingHeightMapSize != 0)
-                ResizePrimitiveHeightMap();
-            Graphics.Blit(Texture2D.blackTexture, _heightMap, _simulationMaterial, 3);
-
+        private void AdvanceSurfaceSprings(float deltaTimeMilliseconds)
+        {
             _surfaceMaterial.SetFloat(DeltaTimeMillisecondsId, deltaTimeMilliseconds);
             RecordSnapshotFloat(_surfaceMaterial, DeltaTimeMillisecondsId, deltaTimeMilliseconds);
 
@@ -1730,7 +1803,7 @@ namespace ChromaGLS.Settings
                     RecordSnapshotTexture(_simulationMaterial, RestPositionTextureId, _restPositionTexture);
                     _simulationMaterial.SetTexture(StateTextureId, _currentState);
                     RecordSnapshotTexture(_simulationMaterial, StateTextureId, _currentState);
-                    Graphics.Blit(Texture2D.blackTexture, _siteSurface, _simulationMaterial, 4);
+                    RenderSiteKinematics();
                     _simulationMaterial.SetTexture(SiteSurfaceTextureId, _siteSurface);
                     RecordSnapshotTexture(_simulationMaterial, SiteSurfaceTextureId, _siteSurface);
                     Graphics.Blit(Texture2D.blackTexture, _densityPressure, _simulationMaterial, 0);
@@ -1905,9 +1978,11 @@ namespace ChromaGLS.Settings
             _bulgeAmplificationVelocity = 0f;
             if (_siteSurface != null)
             {
+                ReleaseSiteKinematics();
                 _siteSurface.Release();
                 UnityEngine.Object.Destroy(_siteSurface);
                 _siteSurface = CreateRenderTexture("ChromaGLS Ferrofluid Site Surface", _particleTextureSize, FilterMode.Point, TextureWrapMode.Clamp);
+                InitializeSiteKinematics();
                 _restSurface!.Release();
                 UnityEngine.Object.Destroy(_restSurface);
                 _restSurface = CreateRenderTexture("ChromaGLS Ferrofluid Rest Surface", _particleTextureSize, FilterMode.Point, TextureWrapMode.Clamp);
@@ -2000,6 +2075,17 @@ namespace ChromaGLS.Settings
                     64,
                     PrimitiveHeightMapSize);
 
+        private int GetHeightMapTileSize(int size)
+            => _shape == FerrofluidSurfaceShape.Torus ? size : size * 3 / 4;
+
+        private RenderTexture CreateHeightMap(int size)
+        {
+            int tileSize = GetHeightMapTileSize(size);
+            int width = _shape == FerrofluidSurfaceShape.Torus ? tileSize : tileSize * 2;
+            TextureWrapMode wrap = _shape == FerrofluidSurfaceShape.Torus ? TextureWrapMode.Repeat : TextureWrapMode.Clamp;
+            return CreateRenderTexture("ChromaGLS Ferrofluid Height Map", width, FilterMode.Bilinear, wrap, tileSize);
+        }
+
         // Slider drags reapply the whole config; only rebuild the surface mesh when the
         // resolution actually changed and defer the height map until the next height pass
         // so an intermediate size never renders a partially filled target.
@@ -2016,13 +2102,13 @@ namespace ChromaGLS.Settings
             }
 
             int heightMapSize = EvaluateHeightMapSize(config);
-            _pendingHeightMapSize = heightMapSize != _heightMap.width ? heightMapSize : 0;
+            _pendingHeightMapSize = GetHeightMapTileSize(heightMapSize) != _heightMap.height ? heightMapSize : 0;
         }
 
         private void ResizePrimitiveHeightMap()
         {
             RenderTexture previous = _heightMap;
-            _heightMap = CreateRenderTexture("ChromaGLS Ferrofluid Height Map", _pendingHeightMapSize, FilterMode.Bilinear, TextureWrapMode.Clamp);
+            _heightMap = CreateHeightMap(_pendingHeightMapSize);
             _pendingHeightMapSize = 0;
             _surfaceMaterial.SetTexture(HeightMapTextureId, _heightMap);
             RecordSnapshotTexture(_surfaceMaterial, HeightMapTextureId, _heightMap);

@@ -27,6 +27,7 @@ Shader "ChromaGLS/FerrofluidSurface"
         [HideInInspector] _SpikeSpringStrength ("Spike Spring Strength", Float) = 120
         [HideInInspector] _SpikeSpringDamping ("Spike Spring Damping", Float) = 14
         [HideInInspector] _SurfaceShapeMode ("Surface Shape Mode", Float) = 0
+        [HideInInspector] _PrimitiveFieldAtlas ("Primitive Field Atlas", Float) = 0
         [HideInInspector] _SurfaceRoundness ("Surface Roundness", Float) = 0.15
         [HideInInspector] _SpikeMoundCurvature ("Spike Mound Curvature", Float) = 2
         [HideInInspector] _PrimitiveSpikeHeightRadius ("Primitive Spike Height Radius", Float) = 0.31
@@ -68,6 +69,10 @@ Shader "ChromaGLS/FerrofluidSurface"
         float _SurfaceNormalLogicalSize;
         float _SurfaceSmoothingWidth;
         float _ShadowSmoothingWidth;
+        float _PrimitivePhysicsImpulse;
+        float _PrimitiveInverseMaxSpinSquared;
+        float3 _PrimitiveLinearVelocityDelta;
+        float3 _PrimitiveAngularVelocityDelta;
         float4 _SurfaceFrustumPlanes[12];
         float4 _SurfaceFrustumCounts;
         float4 _SurfaceVisibilityLeftEye;
@@ -84,6 +89,7 @@ Shader "ChromaGLS/FerrofluidSurface"
         sampler2D _DensityPressureTex;
         sampler2D _StateTex;
         sampler2D _SiteSurfaceTex;
+        sampler2D _SiteVelocityTex;
         sampler2D _SiteDeformationTex;
         sampler2D _SiteBulgeTex;
         int _ParticleCount;
@@ -416,13 +422,16 @@ Shader "ChromaGLS/FerrofluidSurface"
 
             float exponent = RoundedCubeExponent(_SurfaceRoundness);
             surfaceNormal = normalize(sign(direction) * pow(abs(direction), exponent - 1.0));
-            basePosition = FerrofluidPrimitiveBasePosition(uv, _SurfaceShapeMode, _SurfaceRoundness, _PrimitiveYawCosSin);
+            basePosition = FerrofluidProjectPrimitive(direction, _SurfaceShapeMode, _SurfaceRoundness);
         }
 
         float2 SurfaceHeightUv(float2 uv);
 
         float2 FerrofluidPrimitiveRenderUv(float2 uv)
         {
+        #if defined(FERROFLUID_PRIMITIVE_ATLAS)
+            return uv;
+        #else
             float2 edgeDistance = min(uv, 1.0 - uv);
             float2 band = min(3.0 * _HeightMapTex_TexelSize.xy, 3.0 / 64.0);
             [branch]
@@ -436,6 +445,7 @@ Shader "ChromaGLS/FerrofluidSurface"
             float2 atEdge = 1.0 - smoothstep(0.0, band, edgeDistance);
             float2 offAxis = smoothstep(0.0, band, abs(uv - 0.5));
             return uv + (edgeDistance * atEdge).yx * offAxis * (sign(chart) - chart);
+        #endif
         }
 
         void BaseSurface(float2 uv, out float3 basePosition, out float3 surfaceNormal)
@@ -528,6 +538,8 @@ Shader "ChromaGLS/FerrofluidSurface"
 
         struct FerrofluidSiteField
         {
+            float3 localPosition;
+            float3 localNormal;
             float3 basePosition;
             float3 surfaceNormal;
             float3 ringOutward;
@@ -619,6 +631,8 @@ Shader "ChromaGLS/FerrofluidSurface"
                 localRingDirection = siteSurfaceNormal;
             }
 
+            field.localPosition = siteBasePosition;
+            field.localNormal = siteSurfaceNormal;
             field.basePosition = RenderedWorldPosition(siteBasePosition, objectToWorld);
             field.surfaceNormal = RenderedWorldDirection(siteBasePosition, siteSurfaceNormal, objectToWorld);
             field.ringOutward = RenderedWorldDirection(siteBasePosition, localRingDirection, objectToWorld);
@@ -843,18 +857,12 @@ Shader "ChromaGLS/FerrofluidSurface"
             float deltaTime = _DeltaTimeMilliseconds * 0.001;
             if (_SurfaceShapeMode > 0.5)
             {
-                // Spring channels: r is the combined render height, g the magnetic height
-                // velocity, and ba the separate inertial offset and velocity. The magnetic spring
-                // relaxes toward its own target, so force loading never retunes its equilibrium.
-                float magneticHeight = state.x - state.z;
-                float magneticVelocity = state.y + ((((target - magneticHeight) * _SpikeSpringStrength) - (state.y * _SpikeSpringDamping)) * deltaTime);
-                float magneticNext = magneticHeight + (magneticVelocity * deltaTime);
-                // Body motion adds an inertial normal load: the site's chart state gives the
-                // local point and its relative surface velocity, and the progressive material
-                // turns the load into an offset added on top of the magnetic height.
+                float3 localPosition = field.localPosition;
+                float3 localNormal = field.localNormal;
+                #if defined(FERROFLUID_SITE_VELOCITY)
+                float3 relativeVelocity = tex2Dlod(_SiteVelocityTex, float4(input.uv, 0.0, 0.0)).xyz;
+                #else
                 float4 primitiveState = tex2Dlod(_StateTex, float4(input.uv, 0.0, 0.0));
-                float3 localPosition;
-                float3 localNormal;
                 float3 jx;
                 float3 jy;
                 FerrofluidPrimitiveFrame(
@@ -867,15 +875,58 @@ Shader "ChromaGLS/FerrofluidSurface"
                     jx,
                     jy);
                 float3 relativeVelocity = (jx * primitiveState.z) + (jy * primitiveState.w);
+                #endif
+                bool physicsImpulse = _PrimitivePhysicsImpulse > 0.5;
                 float normalLoad = FerrofluidPrimitiveNormalInertialAcceleration(
                     localPosition,
                     localNormal,
                     relativeVelocity,
-                    _PrimitiveLinearAcceleration,
+                    physicsImpulse ? 0.0 : _PrimitiveLinearAcceleration,
                     _PrimitiveAngularVelocity,
-                    _PrimitiveAngularAcceleration,
+                    physicsImpulse ? 0.0 : _PrimitiveAngularAcceleration,
                     _SurfaceShapeMode,
                     _SurfaceRoundness);
+                if (physicsImpulse)
+                {
+                    float3 kick = FerrofluidPrimitiveVelocityKick(localPosition, _PrimitiveLinearVelocityDelta, _PrimitiveAngularVelocityDelta);
+                    float objectScale = length(mul((float3x3)_FerrofluidObjectToWorld, float3(1.0, 0.0, 0.0)));
+                    float springUnits = objectScale / max(_FluidHeightScale * _HeightFactor, 0.000001);
+                    float heightKick = dot(kick, localNormal) * springUnits;
+
+                    // At high spin the film still stretches with the body even when sliding partly
+                    // cancels the outward load. The projected centrifugal term goes to zero at the poles.
+                    float omegaSquared = dot(_PrimitiveAngularVelocity, _PrimitiveAngularVelocity);
+                    float spinWeight = smoothstep(0.25, 1.0, omegaSquared * _PrimitiveInverseMaxSpinSquared);
+                    if (spinWeight > 0.0)
+                    {
+                        float3 centrifugal = (omegaSquared * localPosition)
+                            - (_PrimitiveAngularVelocity * dot(_PrimitiveAngularVelocity, localPosition));
+                        float spinLoad = dot(centrifugal, localNormal);
+                        normalLoad = lerp(normalLoad, max(normalLoad, spinLoad), spinWeight);
+                        spinWeight *= saturate(2.0 * spinLoad / (omegaSquared * dot(localPosition, localNormal)));
+                    }
+
+                    bool cube = _SurfaceShapeMode < 1.5;
+                    float load = 0.5 * normalLoad * springUnits / _SpikeSpringStrength;
+                    float offset = FerrofluidSolveProgressiveSpring(load, load < 0.0 ? 2.0 : 20.0, cube ? 200.0 : 400.0, cube);
+                    target += offset + (0.8 * spinWeight * (0.44 + max(offset, 0.0)));
+
+                    // The progressive curve sets equilibrium. A single spring follows it and the
+                    // magnet target without applying impact-recovery damping to ordinary hover.
+                    // https://box2d.org/files/ErinCatto_SoftConstraints_GDC2011.pdf#page=32
+                    float stepStrength = deltaTime * _SpikeSpringStrength;
+                    float velocity = (state.y + heightKick + (stepStrength * (target - state.x)))
+                        / (1.0 + (deltaTime * (_SpikeSpringDamping + stepStrength)));
+                    float height = state.x + (velocity * deltaTime);
+                    return height >= 0.03
+                        ? float4(height, velocity, 0.0, 0.0)
+                        : float4(0.03, max(velocity, 0.0), 0.0, 0.0);
+                }
+
+                // The reference path keeps the magnetic and inertial springs separate for replay.
+                float magneticHeight = state.x - state.z;
+                float magneticVelocity = state.y + ((((target - magneticHeight) * _SpikeSpringStrength) - (state.y * _SpikeSpringDamping)) * deltaTime);
+                float magneticNext = magneticHeight + (magneticVelocity * deltaTime);
                 float2 inertial = FerrofluidPrimitiveInertialSpringStep(
                     state.z,
                     state.w,
@@ -1005,6 +1056,10 @@ Shader "ChromaGLS/FerrofluidSurface"
             float2 texelBase = floor(shiftedCoord);
             float2 texelFrac = shiftedCoord - texelBase;
             int first = -((width - 1) / 2);
+        #if !defined(FERROFLUID_PRIMITIVE_ATLAS)
+            float2 firstTexel = texelBase + first;
+            bool foldTaps = any(firstTexel < 0.0) || any(firstTexel + width > _HeightMapTex_TexelSize.zw);
+        #endif
             FerrofluidSmoothingAxis axisX = FerrofluidSurfaceAxis(texelFrac.x, width, _HeightMapTex_TexelSize.z);
             FerrofluidSmoothingAxis axisY = FerrofluidSurfaceAxis(texelFrac.y, width, _HeightMapTex_TexelSize.w);
 
@@ -1024,14 +1079,20 @@ Shader "ChromaGLS/FerrofluidSurface"
             field.densityDv = 0.0;
             field.film = 0.0;
 
+            [loop]
             for (int row = 0; row < width; row++)
             {
                 float2 y = FerrofluidSurfaceWeight(axisY, width, row);
+                [loop]
                 for (int column = 0; column < width; column++)
                 {
                     float2 x = FerrofluidSurfaceWeight(axisX, width, column);
                     // Fold each tap, not just the requested UV, so both copies of an edge share one neighborhood.
-                    float2 tapUv = SurfaceHeightUv((texelBase + float2(column + first, row + first) + 0.5) * _HeightMapTex_TexelSize.xy);
+                    float2 tapUv = (texelBase + float2(column + first, row + first) + 0.5) * _HeightMapTex_TexelSize.xy;
+                #if !defined(FERROFLUID_PRIMITIVE_ATLAS)
+                    if (foldTaps)
+                        tapUv = SurfaceHeightUv(tapUv);
+                #endif
                     float4 height = tex2Dlod(_HeightMapTex, float4(tapUv, 0.0, 0.0));
                     float tapDensity = height.b;
 #if !defined(FERROFLUID_DENSITY_ONLY)
@@ -1068,13 +1129,51 @@ Shader "ChromaGLS/FerrofluidSurface"
             return field;
         }
 
-        FerrofluidSurfaceField EvaluateSurfaceField(float2 uv, int width)
+        #if defined(FERROFLUID_PRIMITIVE_ATLAS)
+        float2 FerrofluidSphereSampleUv(float3 normal, float hemisphere, out float2 latitudinalGradient, out float2 atlasScale)
         {
-            [branch]
-            if (width == 4)
-                return FerrofluidSampleSurfaceField(uv, 4);
-            return FerrofluidSampleSurfaceField(uv, width);
+            float denominator = 1.0 + (hemisphere * normal.y);
+            float projectionScale = rsqrt(denominator) / (2.0 * FerrofluidSphereAtlasHalfSpan);
+            float2 tile = (normal.xz * projectionScale) + 0.5;
+            latitudinalGradient = normal.xz * (0.5 * hemisphere / denominator);
+            atlasScale = projectionScale * float2(0.5, 1.0);
+            return float2((tile.x * 0.5) + (hemisphere < 0.0 ? 0.5 : 0.0), tile.y);
         }
+
+        FerrofluidSurfaceField EvaluatePrimitiveField(int width, float3 radial, float3 tangent, float3 bitangent)
+        {
+            bool overlap = abs(radial.y) < FerrofluidSphereAtlasOverlap;
+            float t = saturate((radial.y + FerrofluidSphereAtlasOverlap) / (2.0 * FerrofluidSphereAtlasOverlap));
+            float north = t * t * (3.0 - (2.0 * t));
+            float2 blendGradient = (3.0 * t * (1.0 - t) / FerrofluidSphereAtlasOverlap) * float2(tangent.y, bitangent.y);
+            FerrofluidSurfaceField result = (FerrofluidSurfaceField)0;
+            int chartCount = overlap ? 2 : 1;
+            [loop]
+            for (int chart = 0; chart < chartCount; chart++)
+            {
+                float2 latitude;
+                float2 atlasScale;
+                float hemisphere = (overlap ? chart == 1 : radial.y >= 0.0) ? 1.0 : -1.0;
+                float2 chartUv = FerrofluidSphereSampleUv(radial, hemisphere, latitude, atlasScale);
+                FerrofluidSurfaceField field = FerrofluidSampleSurfaceField(chartUv, width);
+
+                // The spline derivatives already include texture size. Apply the atlas UV Jacobian.
+                float2 du = (tangent.xz - (latitude * tangent.y)) * atlasScale;
+                float2 dv = (bitangent.xz - (latitude * bitangent.y)) * atlasScale;
+                float weight = overlap ? (hemisphere > 0.0 ? north : 1.0 - north) : 1.0;
+                float2 weightGradient = hemisphere * blendGradient;
+                result.offset += field.offset * weight;
+                result.offsetDu += (((field.offsetDu * du.x) + (field.offsetDv * du.y)) * weight) + (field.offset * weightGradient.x);
+                result.offsetDv += (((field.offsetDu * dv.x) + (field.offsetDv * dv.y)) * weight) + (field.offset * weightGradient.y);
+                result.density += field.density * weight;
+                result.densityDu += (dot(float2(field.densityDu, field.densityDv), du) * weight) + (field.density * weightGradient.x);
+                result.densityDv += (dot(float2(field.densityDu, field.densityDv), dv) * weight) + (field.density * weightGradient.y);
+                result.film += field.film * weight;
+            }
+
+            return result;
+        }
+        #endif
 
         // Support follows the queried surface point, not the spike owning a height-map texel.
         float FerrofluidSupportBulge(float3 worldBasePosition, float3 worldSurfaceNormal)
@@ -1173,7 +1272,11 @@ Shader "ChromaGLS/FerrofluidSurface"
                 return worldBasePosition;
 
             int width = (int)(shadow && _ShadowSmoothingWidth > 0.0 ? _ShadowSmoothingWidth : _SurfaceSmoothingWidth);
-            FerrofluidSurfaceField field = EvaluateSurfaceField(SurfaceHeightUv(uv), width);
+        #if defined(FERROFLUID_PRIMITIVE_ATLAS)
+            FerrofluidSurfaceField field = EvaluatePrimitiveField(width, normalize(basePosition), 0.0, 0.0);
+        #else
+            FerrofluidSurfaceField field = FerrofluidSampleSurfaceField(SurfaceHeightUv(uv), width);
+        #endif
             float3 worldSurfaceNormal = RenderedWorldDirection(basePosition, baseNormal, unity_ObjectToWorld);
             float bulgeHeight = FerrofluidSupportBulge(worldBasePosition, worldSurfaceNormal);
             return worldBasePosition + field.offset + (worldSurfaceNormal * (bulgeHeight + field.density));
@@ -1188,6 +1291,20 @@ Shader "ChromaGLS/FerrofluidSurface"
         {
             return _MeshPositionTex.Load(int3(int2(round(uv * _MeshPositionResolution)), 0)).xyz;
         }
+
+        #if defined(FERROFLUID_PRIMITIVE_ATLAS) && !defined(FERROFLUID_CACHED_NORMALS)
+        float FerrofluidPrimitiveBulgeDerivative(float3 position, float3 normal, float3 dp, float3 dn)
+        {
+            float step = _HeightMapTex_TexelSize.y;
+            float3 before = position - (dp * step);
+            float3 after = position + (dp * step);
+            float beforeHeight = FerrofluidSupportBulge(RenderedWorldPosition(before, unity_ObjectToWorld),
+                RenderedWorldDirection(before, normal - (dn * step), unity_ObjectToWorld));
+            float afterHeight = FerrofluidSupportBulge(RenderedWorldPosition(after, unity_ObjectToWorld),
+                RenderedWorldDirection(after, normal + (dn * step), unity_ObjectToWorld));
+            return (afterHeight - beforeHeight) / (2.0 * step);
+        }
+        #endif
 
         FerrofluidSurfaceVaryings FerrofluidSurfaceVertex(FerrofluidSurfaceInput input)
         {
@@ -1211,7 +1328,15 @@ Shader "ChromaGLS/FerrofluidSurface"
                 return output;
             }
 
-            FerrofluidSurfaceField field = EvaluateSurfaceField(SurfaceHeightUv(uv), (int)_SurfaceSmoothingWidth);
+        #if defined(FERROFLUID_PRIMITIVE_ATLAS)
+            float3 radial = normalize(analyticBasePosition);
+            float3 reference = abs(radial.y) < 0.9 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
+            float3 tangent = normalize(cross(reference, radial));
+            float3 bitangent = cross(radial, tangent);
+            FerrofluidSurfaceField field = EvaluatePrimitiveField((int)_SurfaceSmoothingWidth, radial, tangent, bitangent);
+        #else
+            FerrofluidSurfaceField field = FerrofluidSampleSurfaceField(SurfaceHeightUv(uv), (int)_SurfaceSmoothingWidth);
+        #endif
             // Film follows the same node weights as the geometry: density adds on top before saturating.
             output.spikeHeight = saturate(field.film
                 + (field.density / (_FluidHeightScale * max(_HeightFactor * _MaximumHeight, 0.000001))));
@@ -1223,6 +1348,45 @@ Shader "ChromaGLS/FerrofluidSurface"
             #if defined(FERROFLUID_CACHED_NORMALS)
             // The beauty pixel replaces this with the baked continuous normal; skip reconstruction.
             float3 worldNormal = worldAnalyticNormal;
+            #elif defined(FERROFLUID_PRIMITIVE_ATLAS)
+                float3 baseDu = tangent * 0.5;
+                float3 baseDv = bitangent * 0.5;
+                float3 normalDu = tangent;
+                float3 normalDv = bitangent;
+                float exponent = RoundedCubeExponent(_SurfaceRoundness);
+                if (_SurfaceShapeMode < 1.5 && exponent > 2.0)
+                {
+                    // Differentiate the radial projection and the unit gradient of the cube's
+                    // implicit surface in the same directions as the height-field derivative.
+                    float radius = length(analyticBasePosition);
+                    float3 radialOverCosine = radial / dot(analyticNormal, radial);
+                    baseDu = radius * (tangent - (radialOverCosine * dot(analyticNormal, tangent)));
+                    baseDv = radius * (bitangent - (radialOverCosine * dot(analyticNormal, bitangent)));
+                    float3 a = abs(analyticBasePosition);
+                    float3 power = pow(a, exponent - 2.0);
+                    float3 normalGradient = ((exponent - 1.0) / length(a * power)) * power;
+                    normalDu = normalGradient * baseDu;
+                    normalDv = normalGradient * baseDv;
+                    normalDu -= analyticNormal * dot(analyticNormal, normalDu);
+                    normalDv -= analyticNormal * dot(analyticNormal, normalDv);
+                }
+
+                float3x3 objectToWorld = (float3x3)unity_ObjectToWorld;
+                float inverseScale = rsqrt(dot(objectToWorld[0], objectToWorld[0]));
+                float bulgeDu = 0.0;
+                float bulgeDv = 0.0;
+                if (_BulgeFieldStrength > 0.0 || _BulgeSecondaryFieldStrength > 0.0)
+                {
+                    bulgeDu = FerrofluidPrimitiveBulgeDerivative(analyticBasePosition, analyticNormal, baseDu, normalDu);
+                    bulgeDv = FerrofluidPrimitiveBulgeDerivative(analyticBasePosition, analyticNormal, baseDv, normalDv);
+                }
+
+                float support = bulgeHeight + field.density;
+                float3 surfaceDu = mul(objectToWorld, baseDu + (normalDu * support * inverseScale))
+                    + field.offsetDu + (worldAnalyticNormal * (bulgeDu + field.densityDu));
+                float3 surfaceDv = mul(objectToWorld, baseDv + (normalDv * support * inverseScale))
+                    + field.offsetDv + (worldAnalyticNormal * (bulgeDv + field.densityDv));
+                float3 worldNormal = normalize(cross(surfaceDu, surfaceDv));
             #else
             // Analytic UV derivatives of the reconstructed field replace the four displaced normal samples.
             float2 epsilon = 2.0 * _HeightMapTex_TexelSize.xy;
@@ -1782,6 +1946,7 @@ Shader "ChromaGLS/FerrofluidSurface"
             ColorMask 0
             CGPROGRAM
             #pragma vertex FerrofluidMeshVertex
+            #pragma multi_compile_local_vertex _ FERROFLUID_PRIMITIVE_ATLAS
             #pragma fragment FerrofluidDepthFragment
             #pragma multi_compile_instancing
             #pragma multi_compile_local _ FERROFLUID_CACHED_DEFORMATION
@@ -1805,6 +1970,7 @@ Shader "ChromaGLS/FerrofluidSurface"
             CGPROGRAM
             #pragma vertex FerrofluidSpringVertex
             #pragma fragment FerrofluidHeightSpringFragment
+            #pragma multi_compile_local_fragment _ FERROFLUID_SITE_VELOCITY
             ENDCG
         }
 
@@ -1848,6 +2014,7 @@ Shader "ChromaGLS/FerrofluidSurface"
 
             CGPROGRAM
             #pragma vertex FerrofluidWorldPositionVertex
+            #pragma multi_compile_local_vertex _ FERROFLUID_PRIMITIVE_ATLAS
             #pragma fragment FerrofluidWorldPositionFragment
             #pragma multi_compile_local _ FERROFLUID_CACHED_DEFORMATION
             #pragma multi_compile_local _ FERROFLUID_DENSITY_ONLY
@@ -1887,6 +2054,7 @@ Shader "ChromaGLS/FerrofluidSurface"
 
             CGPROGRAM
             #pragma vertex FerrofluidShadowMaskVertex
+            #pragma multi_compile_local_vertex _ FERROFLUID_PRIMITIVE_ATLAS
             #pragma fragment FerrofluidShadowMaskFragment
             #pragma multi_compile_local _ FERROFLUID_CACHED_DEFORMATION
             #pragma multi_compile_local _ FERROFLUID_DENSITY_ONLY
@@ -1906,6 +2074,7 @@ Shader "ChromaGLS/FerrofluidSurface"
 
             CGPROGRAM
             #pragma vertex FerrofluidNormalCacheVertex
+            #pragma multi_compile_local_fragment _ FERROFLUID_PRIMITIVE_ATLAS
             #pragma fragment FerrofluidNormalCacheFragment
             #pragma multi_compile_local _ FERROFLUID_CACHED_DEFORMATION
             ENDCG
@@ -1922,6 +2091,7 @@ Shader "ChromaGLS/FerrofluidSurface"
 
             CGPROGRAM
             #pragma vertex FerrofluidMeshVertex
+            #pragma multi_compile_local_vertex _ FERROFLUID_PRIMITIVE_ATLAS
             #pragma fragment FerrofluidSurfaceFragment
             #pragma multi_compile_instancing
             #pragma multi_compile_local _ FERROFLUID_CACHED_DEFORMATION
@@ -1944,6 +2114,7 @@ Shader "ChromaGLS/FerrofluidSurface"
             ZTest Always
             CGPROGRAM
             #pragma vertex FerrofluidNormalCacheVertex
+            #pragma multi_compile_local_fragment _ FERROFLUID_PRIMITIVE_ATLAS
             #pragma fragment FerrofluidBakeMeshPosition
             #pragma multi_compile_local _ FERROFLUID_CACHED_DEFORMATION
             ENDCG

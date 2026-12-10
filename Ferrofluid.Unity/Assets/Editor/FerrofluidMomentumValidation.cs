@@ -48,6 +48,10 @@ namespace ChromaGLS.FerrofluidBundle
                         RunCase($"shape {shape} {speed}rps coverage", () => CasePolarCoverage(simShader, shape, speed, resources));
                 }
                 RunCase("production API cadence", () => FerrofluidMomentumCadenceValidation.Validate(resources));
+                RunCase("resolved physics kick reaches base and height", CaseResolvedPhysicsKick);
+                RunCase("cube magnet sweep across chart folds", () => CasePrimitiveMagnetSweep("RoundedCube"));
+                RunCase("sphere magnet sweep across chart folds", () => CasePrimitiveMagnetSweep("Sphere"));
+                ValidateHeightResponse();
                 if (Failures.Count > 0)
                 {
                     throw new Exception(
@@ -88,6 +92,259 @@ namespace ChromaGLS.FerrofluidBundle
                 Exception failure = exception.GetBaseException();
                 Failures.Add($"{name}: {failure.GetType().Name}: {failure.Message}");
                 Debug.LogException(exception);
+            }
+        }
+
+        public static void RunHeight()
+        {
+            Failures.Clear();
+            ValidateHeightResponse();
+            foreach (string failure in Failures)
+                Debug.LogError(failure);
+            EditorApplication.Exit(Failures.Count == 0 ? 0 : 1);
+        }
+
+        private static void ValidateHeightResponse()
+        {
+            foreach (string shape in new[] { "RoundedCube", "Sphere" })
+                RunCase($"{shape} elastic hover and max-spin height", () => CaseHeightResponse(shape));
+        }
+
+        private static void CaseHeightResponse(string shape)
+        {
+            using FerrofluidValidationRuntime runtime = new(shape, FerrofluidValidationRuntime.CreateConfig());
+            Material material = (Material)runtime.Get("_surfaceMaterial");
+            bool cube = shape == "RoundedCube";
+            Vector3 corner = cube ? Vector3.one.normalized : Vector3.right;
+            Vector3 pole = cube ? new Vector3(1f, -1f, -1f).normalized : Vector3.up;
+            float radius = cube ? 0.5f * Mathf.Sqrt(3f) / Mathf.Pow(3f, 1f / 5.12f) : 0.5f;
+            Texture2D state = new(2, 2, TextureFormat.RGBAFloat, false, true) { filterMode = FilterMode.Point };
+            Texture2D sites = new(2, 2, TextureFormat.RGBAFloat, false, true) { filterMode = FilterMode.Point };
+            RenderTexture current = new(2, 2, 0, RenderTextureFormat.ARGBFloat, RenderTextureReadWrite.Linear) { filterMode = FilterMode.Point };
+            RenderTexture next = new(2, 2, 0, RenderTextureFormat.ARGBFloat, RenderTextureReadWrite.Linear) { filterMode = FilterMode.Point };
+            RenderTexture active = RenderTexture.active;
+            try
+            {
+                state.SetPixels(new[] { Encode(corner), Encode(pole), Encode(Vector3.up), Color.clear });
+                state.Apply();
+                sites.SetPixels(new[] { Site(corner * radius), Site(pole * radius), Site(Vector3.up * 0.5f), Color.clear });
+                sites.Apply();
+                material.SetInt("_ParticleTextureSize", 2);
+                material.SetInt("_ParticleCount", 3);
+                material.SetVector("_PrimitiveYawCosSin", Vector2.right);
+                material.SetMatrix("_FerrofluidObjectToWorld", Matrix4x4.identity);
+                material.SetFloat("_DeltaTimeMilliseconds", DeltaTimeSeconds * 1000f);
+                material.SetFloat("_FluidHeightScale", 0.42f);
+                material.SetFloat("_HeightFactor", 1f);
+                material.SetTexture("_StateTex", state);
+                material.SetTexture("_SiteSurfaceTex", sites);
+                material.SetTexture("_SiteVelocityTex", Texture2D.blackTexture);
+                material.SetVector("_MagneticFieldPosition", corner * (radius + 0.01f));
+                int pass = material.FindPass("FERROFLUID_HEIGHT_SPRING");
+
+                Reset(false, 1f, Vector3.zero);
+                Step(120);
+                float hoverTarget = ReadHeight()[0].r;
+                const float rest = 0.44f;
+                float rise = hoverTarget - rest;
+                Reset(true, 1f, Vector3.zero);
+                Step(26);
+                float hovered = ReadHeight()[0].r;
+                Step(94);
+                material.SetFloat("_MagneticFieldStrength", 0f);
+                Step(26);
+                float released = ReadHeight()[0].r;
+                Step(94);
+                float relaxed = ReadHeight()[0].r;
+
+                Debug.Log($"[FerrofluidMomentumValidation] {shape} hover target={hoverTarget:F4}, at .22s={hovered:F4}, released at .22s={released:F4}, relaxed={relaxed:F4}.");
+                AssertTrue(rise > 0.25f && hovered >= hoverTarget + 0.05f * rise, $"{shape} height should grow and rebound above the hover target within 0.22 seconds.");
+                AssertTrue(released <= rest - 0.05f * rise && Mathf.Abs(relaxed - rest) < 0.01f, $"{shape} height should rebound below rest on release, then settle.");
+                CheckSpin(pole, 1);
+                if (cube)
+                    CheckSpin(Vector3.up, 2);
+
+                void CheckSpin(Vector3 axis, int poleIndex)
+                {
+                    // Compare fixed sites against the original steady-state centrifugal response.
+                    Vector3 omega = axis * (30f * 2f * Mathf.PI);
+                    Reset(false, 0f, omega);
+                    Step(120);
+                    float originalSpin = ReadHeight()[0].r;
+                    Reset(true, 0f, omega);
+                    Step(120);
+                    Color[] spinning = ReadHeight();
+                    Debug.Log($"[FerrofluidMomentumValidation] {shape} max spin axis={axis}, outer height {originalSpin:F4}->{spinning[0].r:F4}, pole={spinning[poleIndex].r:F4}.");
+                    AssertTrue(spinning[0].r >= originalSpin * 1.75f, $"{shape} height at max spin must grow at least 75% at the largest radius.");
+                    AssertClose(rest, spinning[poleIndex].r, 0.002f, $"{shape} spin-axis pole height");
+                }
+
+                void Reset(bool physicsImpulse, float strength, Vector3 omega)
+                {
+                    material.SetFloat("_PrimitivePhysicsImpulse", physicsImpulse ? 1f : 0f);
+                    material.SetFloat("_MagneticFieldStrength", strength);
+                    material.SetVector("_PrimitiveAngularVelocity", omega);
+                    RenderTexture.active = current;
+                    GL.Clear(false, true, new Color(rest, 0f, 0f, 0f));
+                }
+
+                void Step(int ticks)
+                {
+                    for (int i = 0; i < ticks; i++)
+                    {
+                        material.SetTexture("_SpringStateTex", current);
+                        Graphics.Blit(Texture2D.blackTexture, next, material, pass);
+                        (current, next) = (next, current);
+                    }
+                }
+
+                Color[] ReadHeight() => FerrofluidValidationRuntime.Read(current);
+            }
+            finally
+            {
+                RenderTexture.active = active;
+                UnityEngine.Object.DestroyImmediate(current);
+                UnityEngine.Object.DestroyImmediate(next);
+                UnityEngine.Object.DestroyImmediate(state);
+                UnityEngine.Object.DestroyImmediate(sites);
+            }
+
+            static Color Site(Vector3 p) => new(p.x, p.y, p.z, 0.1f);
+
+            static Color Encode(Vector3 n)
+            {
+                Vector2 chart = new Vector2(n.x, n.z) / (Mathf.Abs(n.x) + Mathf.Abs(n.y) + Mathf.Abs(n.z));
+                if (n.y < 0f)
+                    chart = new Vector2((1f - Mathf.Abs(chart.y)) * Mathf.Sign(chart.x), (1f - Mathf.Abs(chart.x)) * Mathf.Sign(chart.y));
+                return new Color(chart.x, chart.y, 0f, 0f);
+            }
+        }
+
+        private static void CaseResolvedPhysicsKick()
+        {
+            foreach (string shape in new[] { "RoundedCube", "Sphere" })
+            {
+                var baseline = Sample(shape, 0f, 0f);
+                var small = Sample(shape, 0.2f, 0f);
+                var large = Sample(shape, 0.8f, 0f);
+                if (shape == "Sphere")
+                {
+                    var rotated = Sample(shape, 0.8f, 45f);
+                    for (int i = 0; i < large.count; i++)
+                    {
+                        AssertTrue(Vector3.Distance(Position(large.velocity[i]), Position(rotated.velocity[i])) < 0.004f,
+                            $"Sphere site {i} changes physical velocity when only the chart yaw moves.");
+                    }
+                }
+
+                float topSmall = 0f, topLarge = 0f, bottomSmall = 0f, bottomLarge = 0f;
+                float sideSmall = 0f, sideLarge = 0f;
+                for (int i = 0; i < large.count; i++)
+                {
+                    float y = baseline.home[i].g;
+                    if (y > 0.36f)
+                    {
+                        topSmall += small.height[i].r - baseline.height[i].r;
+                        topLarge += large.height[i].r - baseline.height[i].r;
+                    }
+                    else if (y < -0.36f)
+                    {
+                        bottomSmall += small.height[i].r - baseline.height[i].r;
+                        bottomLarge += large.height[i].r - baseline.height[i].r;
+                    }
+                    else if (Mathf.Abs(y) < 0.15f)
+                    {
+                        sideSmall += small.velocity[i].g - baseline.velocity[i].g;
+                        sideLarge += large.velocity[i].g - baseline.velocity[i].g;
+                    }
+                }
+
+                Debug.Log($"[FerrofluidMomentumValidation] {shape} physics kick totals: top={topSmall:F4}/{topLarge:F4}, bottom={bottomSmall:F4}/{bottomLarge:F4}, slide={sideSmall:F4}/{sideLarge:F4}");
+                AssertTrue(topSmall < 0f && topLarge < 2f * topSmall, $"{shape} top must compress farther on a larger rebound.");
+                AssertTrue(bottomSmall > 0f && bottomLarge > 2f * bottomSmall, $"{shape} underside must extend farther on a larger rebound.");
+                AssertTrue(sideSmall < 0f && sideLarge < 2f * sideSmall, $"{shape} sides must slide down faster on a larger rebound.");
+            }
+
+            static (int count, Color[] home, Color[] velocity, Color[] height) Sample(string shape, float kick, float yaw)
+            {
+                object config = FerrofluidValidationRuntime.CreateConfig();
+                FerrofluidValidationRuntime.SetConfig(config, "FerrofluidSphereChartYaw", yaw);
+                using FerrofluidValidationRuntime runtime = new(shape, config);
+                Material material = (Material)runtime.Get("_surfaceMaterial");
+                material.SetFloat("_FluidHeightScale", 1f);
+                material.SetFloat("_SpikeSpringStrength", 120f);
+                RenderTexture spring = (RenderTexture)runtime.Get("_springCurrent");
+                RenderTexture previous = RenderTexture.active;
+                try
+                {
+                    RenderTexture.active = spring;
+                    GL.Clear(false, true, new Color(0.4f, 0f, 0f, 0f));
+                }
+                finally
+                {
+                    RenderTexture.active = previous;
+                }
+
+                // The render samples have identical velocities. Only the resolved physics kick drives this frame.
+                runtime.Invoke("SetPrimitiveMotion", Vector3.zero, Vector3.zero);
+                runtime.Invoke("RecordPrimitivePhysicsImpulse", Vector3.down * kick, Vector3.zero);
+                runtime.Invoke("AdvancePrimitiveSimulation", 1.01f / 120f);
+                return (runtime.Count, FerrofluidValidationRuntime.Read((Texture)runtime.Get("_restSurface")),
+                    FerrofluidValidationRuntime.Read((Texture)runtime.Get("_siteVelocity")),
+                    FerrofluidValidationRuntime.Read((Texture)runtime.Get("_springCurrent")));
+            }
+        }
+
+        private static void CasePrimitiveMagnetSweep(string shape)
+        {
+            bool cube = shape == "RoundedCube";
+            using FerrofluidValidationRuntime reference = CreatePrimitive(0f);
+            using FerrofluidValidationRuntime shifted = CreatePrimitive(45f);
+            float maxPositionDelta = 0f;
+            for (int frame = -12; frame <= 12; frame++)
+            {
+                Vector3 direction = cube
+                    ? new Vector3(0.47f + (frame * 0.012f), 0.31f, -0.47f + (frame * 0.012f)).normalized
+                    : new Vector3(frame * 0.02f, frame * -0.014f, 1f).normalized;
+                float radius = 0.5f;
+                if (cube)
+                {
+                    const float p = 5.12f;
+                    radius /= Mathf.Pow(Mathf.Pow(Mathf.Abs(direction.x), p) + Mathf.Pow(Mathf.Abs(direction.y), p)
+                        + Mathf.Pow(Mathf.Abs(direction.z), p), 1f / p);
+                }
+
+                Step(reference, direction * radius, direction);
+                Step(shifted, direction * radius, direction);
+                Vector3[] positions = reference.ReadSitePositions();
+                Vector3[] shiftedPositions = shifted.ReadSitePositions();
+                for (int site = 0; site < reference.Count; site++)
+                    maxPositionDelta = Mathf.Max(maxPositionDelta, Vector3.Distance(positions[site], shiftedPositions[site]));
+            }
+
+            Debug.Log($"[FerrofluidMomentumValidation] {shape} magnet sweep chart-yaw position delta={maxPositionDelta:F7}");
+            AssertTrue(maxPositionDelta < 0.002f, $"Changing the chart yaw must preserve {shape} magnet response across folds.");
+
+            FerrofluidValidationRuntime CreatePrimitive(float yaw)
+            {
+                object config = FerrofluidValidationRuntime.CreateConfig();
+                FerrofluidValidationRuntime.SetConfig(config, "FerrofluidSphereChartYaw", yaw);
+                FerrofluidValidationRuntime runtime = new(shape, config);
+                if (cube && yaw == 0f)
+                {
+                    Vector2Int lattice = new((int)runtime.Get("_fieldColumns"), (int)runtime.Get("_fieldRows"));
+                    runtime.Invoke("BakePrimitiveHomes", lattice, 0.48f, yaw);
+                    ((Material)runtime.Get("_surfaceMaterial")).SetVector("_PrimitiveYawCosSin", Vector2.right);
+                }
+
+                return runtime;
+            }
+
+            static void Step(FerrofluidValidationRuntime runtime, Vector3 point, Vector3 direction)
+            {
+                runtime.Invoke("UpdatePrimitiveFrame", 1f, point + (direction * 0.14f), point, 1f,
+                    Vector3.zero, 0f, Vector3.zero, Vector3.zero, 1f);
+                runtime.Invoke("AdvancePrimitiveSimulation", 1f / 120f);
             }
         }
 
@@ -514,6 +771,7 @@ namespace ChromaGLS.FerrofluidBundle
             private readonly float _yaw;
 
             private readonly Material _material;
+            private readonly FerrofluidValidationRuntime _runtime;
             private readonly RenderTexture _siteSurface;
             private RenderTexture _current;
             private RenderTexture _next;
@@ -541,6 +799,7 @@ namespace ChromaGLS.FerrofluidBundle
                     FerrofluidValidationRuntime runtime = new(
                         shape == 1 ? "RoundedCube" : "Sphere",
                         FerrofluidValidationRuntime.CreateConfig());
+                    _runtime = runtime;
                     RuntimeFixtures.Add(runtime);
                     _count = runtime.Count;
                     Stride = (int)runtime.Get("_particleTextureSize");
@@ -732,7 +991,10 @@ namespace ChromaGLS.FerrofluidBundle
                     Graphics.Blit(Texture2D.blackTexture, _next, _material, 2);
                     ( _current, _next ) = ( _next, _current );
                     _material.SetTexture("_StateTex", _current);
-                    Graphics.Blit(Texture2D.blackTexture, _siteSurface, _material, 4);
+                    if (_runtime != null)
+                        _runtime.Invoke("RenderSiteKinematics");
+                    else
+                        Graphics.Blit(Texture2D.blackTexture, _siteSurface, _material, 4);
                 }
             }
 

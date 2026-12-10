@@ -105,6 +105,8 @@ namespace ChromaGLS.Settings
         private bool _physicsPoseStepSnapped;
         private Vector3 _renderedBodyVelocity;
         private Vector3 _renderedBodyAngularVelocity;
+        private Vector3 _surfaceLinearKick;
+        private Vector3 _surfaceAngularKick;
 
         private enum SpinPhase : byte
         {
@@ -216,9 +218,13 @@ namespace ChromaGLS.Settings
             _physicsPoseStepSnapped = false;
         }
 
-        internal void CaptureCurrentPhysicsPose()
+        internal void CaptureCurrentPhysicsPose(float stepSeconds)
         {
             PhysicsRenderPose current = new(_body);
+            PhysicsRenderPose previous = _physicsPoseHistory[_physicsPoseHistory.Count - 1];
+            Vector3 acceleration = (current.LinearVelocity - previous.LinearVelocity) / stepSeconds;
+            _surfaceLinearKick -= FerrofluidGpuSimulation.EvaluatePrimitiveFluidAcceleration(acceleration) * stepSeconds;
+            _surfaceAngularKick += previous.AngularVelocity - current.AngularVelocity;
             if (_suspendInterpolation)
             {
                 // A floor snap teleports the body, so the renderer must jump and not glide.
@@ -227,6 +233,15 @@ namespace ChromaGLS.Settings
             }
 
             _physicsPoseHistory.Add(current);
+        }
+
+        internal bool TryTakeSurfaceImpulse(out Vector3 linear, out Vector3 angular)
+        {
+            linear = _surfaceLinearKick;
+            angular = _surfaceAngularKick;
+            _surfaceLinearKick = Vector3.zero;
+            _surfaceAngularKick = Vector3.zero;
+            return _world != null;
         }
 
         internal void RenderPhysicsPose(float alpha)

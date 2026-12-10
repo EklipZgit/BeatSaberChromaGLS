@@ -345,9 +345,7 @@ namespace ChromaGLS.FerrofluidBundle
                 if (fluidMesh.vertexCount != defaultVertices || ferroMesh.vertexCount != defaultVertices)
                     failures.Add($"{shapeName}: default meshes must hold {(defaultResolution + 1)} squared vertices, got {fluidMesh.vertexCount}/{ferroMesh.vertexCount}.");
 
-                RenderTexture originalMap = (RenderTexture)fluid.Get("_heightMap");
-                if (originalMap.width != 256)
-                    failures.Add($"{shapeName} fluid: default height map must be 256 texels, got {originalMap.width}.");
+                CheckMapSize("default", 256);
 
                 Type configType = config.GetType();
                 configType.GetProperty("FluidMeshResolution")!.SetValue(config, 224);
@@ -366,14 +364,12 @@ namespace ChromaGLS.FerrofluidBundle
                     failures.Add($"{shapeName} fluid: resized mesh must reach the MeshFilter.");
                 if (ferroMesh.vertexCount != defaultVertices)
                     failures.Add($"{shapeName} ferro: mesh must not follow the fluid-only resolution.");
-                if (((RenderTexture)fluid.Get("_heightMap")).width != 256)
-                    failures.Add($"{shapeName} fluid: height map resize must defer until the next height pass.");
+                CheckMapSize("queued resize", 256);
 
                 RenderTexture pendingMap = (RenderTexture)fluid.Get("_heightMap");
                 Step(fluid);
                 RenderTexture resizedMap = (RenderTexture)fluid.Get("_heightMap");
-                if (resizedMap.width != 128)
-                    failures.Add($"{shapeName} fluid: stepped height map must be 128 texels, got {resizedMap.width}.");
+                CheckMapSize("completed resize", 128);
                 if (ReferenceEquals(resizedMap, pendingMap))
                     failures.Add($"{shapeName} fluid: height map resize must replace the texture.");
                 if (pendingMap.IsCreated())
@@ -390,8 +386,15 @@ namespace ChromaGLS.FerrofluidBundle
                 if (((Mesh)fluid.Get("_surfaceMesh")).vertexCount != defaultVertices)
                     failures.Add($"{shapeName} fluid: restored mesh must return to 449 squared vertices.");
                 Step(fluid);
-                if (((RenderTexture)fluid.Get("_heightMap")).width != 256)
-                    failures.Add($"{shapeName} fluid: restored height map must return to 256 texels.");
+                CheckMapSize("restored", 256);
+
+                void CheckMapSize(string phase, int size)
+                {
+                    RenderTexture map = (RenderTexture)fluid.Get("_heightMap");
+                    Vector2Int expected = new(size * 3 / 2, size * 3 / 4);
+                    if (map.width != expected.x || map.height != expected.y)
+                        failures.Add($"{shapeName} fluid: {phase} height map must be {expected.x}×{expected.y}, got {map.width}×{map.height}.");
+                }
             }
 
             private static void ValidateGpuParity(string shapeName, FerrofluidValidationRuntime fluid, List<string> failures)

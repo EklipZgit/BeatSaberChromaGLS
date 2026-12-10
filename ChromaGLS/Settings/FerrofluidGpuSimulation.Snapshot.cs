@@ -112,9 +112,14 @@ namespace ChromaGLS.Settings
             [Shader.PropertyToID("_MagnetOpeningDirection")] = "_MagnetOpeningDirection",
             [Shader.PropertyToID("_MagnetOpeningStrength")] = "_MagnetOpeningStrength",
             [Shader.PropertyToID("_SurfaceShapeMode")] = "_SurfaceShapeMode",
+            [Shader.PropertyToID("_PrimitiveFieldAtlas")] = "_PrimitiveFieldAtlas",
+            [Shader.PropertyToID("_PrimitiveInverseMaxSpinSquared")] = "_PrimitiveInverseMaxSpinSquared",
+            [Shader.PropertyToID("_SiteVelocityTex")] = "_SiteVelocityTex",
             [Shader.PropertyToID("_SurfaceRoundness")] = "_SurfaceRoundness",
             [Shader.PropertyToID("_PrimitiveFrameRotation")] = "_PrimitiveFrameRotation",
             [Shader.PropertyToID("_PrimitiveLinearVelocityDelta")] = "_PrimitiveLinearVelocityDelta",
+            [Shader.PropertyToID("_PrimitiveAngularVelocityDelta")] = "_PrimitiveAngularVelocityDelta",
+            [Shader.PropertyToID("_PrimitivePhysicsImpulse")] = "_PrimitivePhysicsImpulse",
             [Shader.PropertyToID("_PrimitivePreviousAngularVelocity")] = "_PrimitivePreviousAngularVelocity",
             [Shader.PropertyToID("_PrimitiveAngularVelocity")] = "_PrimitiveAngularVelocity",
             [Shader.PropertyToID("_PrimitiveLinearAcceleration")] = "_PrimitiveLinearAcceleration",
@@ -162,6 +167,7 @@ namespace ChromaGLS.Settings
             ("_force", "_ForceTex", "RGBA per particle: xy=chart-space force (primitive: surface tangent force through FerrofluidTangentToChart(surfaceForce/scale); torus: chart tangent force), zw=unused"),
             ("_coarseCandidates", "_CoarseCandidateTex", "RGBA: torus=4 nearest particle ids per cell; primitive=3x2 atlas per cell, blocks 0-3 hold four ids each sorted by particle id on the optimized candidate path, block 4 x=17th distance bound y=minimum site spacing, block 5 padding"),
             ("_siteSurface", "_SiteSurfaceTex", "RGBA per particle: xyz=live site base surface position (object-local), w=site spacing"),
+            ("_siteVelocity", "_SiteVelocityTex", "RGBA per particle: xyz=object-local tangent velocity, w=unused"),
             ("_restSurface", "_RestSurfaceTex", "RGBA per particle: xyz=rest site base surface position (object-local), w=rest spacing"),
             ("_siteDeformation", "_SiteDeformationTex", "RGBA per particle: xyz=world-space spike direction (SpikeDeformation output), w=apex sharpening"),
             ("_siteBulge", "_SiteBulgeTex", "RGBA per particle: w=density bulge height in world units (alpha only)"),
@@ -397,6 +403,8 @@ namespace ChromaGLS.Settings
                 return "_coarseCandidates";
             if (ReferenceEquals(texture, _siteSurface))
                 return "_siteSurface";
+            if (ReferenceEquals(texture, _siteVelocity))
+                return "_siteVelocity";
             if (ReferenceEquals(texture, _restSurface))
                 return "_restSurface";
             if (ReferenceEquals(texture, _siteDeformation))
@@ -429,6 +437,7 @@ namespace ChromaGLS.Settings
                 "_force" => _force,
                 "_coarseCandidates" => _coarseCandidates,
                 "_siteSurface" => _siteSurface,
+                "_siteVelocity" => _siteVelocity,
                 "_restSurface" => _restSurface,
                 "_siteDeformation" => _siteDeformation,
                 "_siteBulge" => _siteBulge,
