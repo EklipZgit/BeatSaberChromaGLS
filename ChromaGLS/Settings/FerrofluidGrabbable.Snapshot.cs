@@ -73,6 +73,8 @@ namespace ChromaGLS.Settings
             grab["angularDamping"] = _body.angularDrag;
 #pragma warning restore CS0618
             grab["originPointVelocityInterpolated"] = FerrofluidSnapshotData.ToToken(_body.GetPointVelocity(transform.position));
+            grab["surfaceMotionVelocity"] = FerrofluidSnapshotData.ToToken(SurfaceBodyVelocity);
+            grab["surfaceMotionAngularVelocity"] = FerrofluidSnapshotData.ToToken(SurfaceBodyAngularVelocity);
             grab["angularVelocityRadiansPerSecond"] = FerrofluidSnapshotData.ToToken(angular);
             grab["angularAxisNormalized"] = angularMagnitude > 0.000001f
                 ? FerrofluidSnapshotData.ToToken(angular / angularMagnitude)

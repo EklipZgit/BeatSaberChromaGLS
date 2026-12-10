@@ -139,6 +139,7 @@ namespace ChromaGLS.Settings
         private static readonly int PrimitiveLinearVelocityDeltaId = Shader.PropertyToID("_PrimitiveLinearVelocityDelta");
         private static readonly int PrimitiveAngularVelocityDeltaId = Shader.PropertyToID("_PrimitiveAngularVelocityDelta");
         private static readonly int PrimitivePhysicsImpulseId = Shader.PropertyToID("_PrimitivePhysicsImpulse");
+        private static readonly int PrimitiveManualHoldId = Shader.PropertyToID("_PrimitiveManualHold");
         private static readonly int PrimitivePreviousAngularVelocityId = Shader.PropertyToID("_PrimitivePreviousAngularVelocity");
         private static readonly int PrimitiveAngularVelocityId = Shader.PropertyToID("_PrimitiveAngularVelocity");
         private static readonly int PrimitiveLinearAccelerationId = Shader.PropertyToID("_PrimitiveLinearAcceleration");
@@ -240,6 +241,7 @@ namespace ChromaGLS.Settings
         private Vector3 _pendingLinearKick;
         private Vector3 _pendingAngularKick;
         private bool _usesPhysicsImpulse;
+        private bool _primitiveManualHold;
         private bool _primitiveHistoryValid;
         private float _primitiveMotionElapsedSeconds;
         private bool _renderEnabled;
@@ -356,6 +358,8 @@ namespace ChromaGLS.Settings
                 const float inverseMaxSpinSquared = 1f / (FerrofluidGrabPhysics.MaximumAngularSpeed * FerrofluidGrabPhysics.MaximumAngularSpeed);
                 _surfaceMaterial.SetFloat(PrimitiveInverseMaxSpinSquaredId, inverseMaxSpinSquared);
                 RecordSnapshotFloat(_surfaceMaterial, PrimitiveInverseMaxSpinSquaredId, inverseMaxSpinSquared);
+                _simulationMaterial.SetFloat(PrimitiveInverseMaxSpinSquaredId, inverseMaxSpinSquared);
+                RecordSnapshotFloat(_simulationMaterial, PrimitiveInverseMaxSpinSquaredId, inverseMaxSpinSquared);
             }
 
             _heightMap = CreateHeightMap(EvaluateHeightMapSize(initialConfig));
@@ -861,20 +865,39 @@ namespace ChromaGLS.Settings
             _simulationMaterial.SetFloat("_SlideFalloffExponent", Mathf.Clamp(config.MagnetSlideFalloffExponent, 0.25f, 6f));
             RecordSnapshotFloat(_simulationMaterial, "_SlideFalloffExponent", Mathf.Clamp(config.MagnetSlideFalloffExponent, 0.25f, 6f));
 
-            _simulationMaterial.SetFloat("_Elasticity", Mathf.Clamp(config.MagnetElasticity, 4f, 160f));
-            RecordSnapshotFloat(_simulationMaterial, "_Elasticity", Mathf.Clamp(config.MagnetElasticity, 4f, 160f));
-            _simulationMaterial.SetFloat("_Damping", Mathf.Clamp(config.MagnetDamping, 2f, 30f));
-            RecordSnapshotFloat(_simulationMaterial, "_Damping", Mathf.Clamp(config.MagnetDamping, 2f, 30f));
-            _simulationMaterial.SetFloat(PrimitiveHomeElasticityGainId, Mathf.Clamp(config.FerrofluidHomeElasticityGain, 0f, 2f));
-            RecordSnapshotFloat(_simulationMaterial, PrimitiveHomeElasticityGainId, Mathf.Clamp(config.FerrofluidHomeElasticityGain, 0f, 2f));
-            _simulationMaterial.SetFloat(PrimitiveHomeQuadraticGainId, Mathf.Pow(2f, Mathf.Clamp(config.FerrofluidHomeQuadraticPower, 0f, 16f)));
-            RecordSnapshotFloat(_simulationMaterial, PrimitiveHomeQuadraticGainId, Mathf.Pow(2f, Mathf.Clamp(config.FerrofluidHomeQuadraticPower, 0f, 16f)));
-            _simulationMaterial.SetFloat(PrimitiveHomeSoftRangeId, Mathf.Clamp(config.FerrofluidHomeSoftRange, 0f, 0.9f));
-            RecordSnapshotFloat(_simulationMaterial, PrimitiveHomeSoftRangeId, Mathf.Clamp(config.FerrofluidHomeSoftRange, 0f, 0.9f));
-            _simulationMaterial.SetFloat(PrimitiveHomeTravelLimitId, Mathf.Clamp(config.FerrofluidHomeTravelLimit, 0.05f, 0.5f));
-            RecordSnapshotFloat(_simulationMaterial, PrimitiveHomeTravelLimitId, Mathf.Clamp(config.FerrofluidHomeTravelLimit, 0.05f, 0.5f));
-            _simulationMaterial.SetFloat(PrimitiveHomeDampingGainId, Mathf.Clamp(config.FerrofluidHomeDampingGain, 0f, 4f));
-            RecordSnapshotFloat(_simulationMaterial, PrimitiveHomeDampingGainId, Mathf.Clamp(config.FerrofluidHomeDampingGain, 0f, 4f));
+            float baseElasticity = Mathf.Clamp(config.MagnetElasticity, 4f, 160f);
+            float baseDamping = Mathf.Clamp(config.MagnetDamping, 2f, 30f);
+            float homeGain = Mathf.Clamp(config.FerrofluidHomeElasticityGain, 0f, 2f);
+            float homeQuadraticGain = Mathf.Pow(2f, Mathf.Clamp(config.FerrofluidHomeQuadraticPower, 0f, 16f));
+            float homeSoftRange = Mathf.Clamp(config.FerrofluidHomeSoftRange, 0f, 0.9f);
+            float homeTravelLimit = Mathf.Clamp(config.FerrofluidHomeTravelLimit, 0.05f, 0.5f);
+            float homeDampingGain = Mathf.Clamp(config.FerrofluidHomeDampingGain, 0f, 4f);
+            _simulationMaterial.SetFloat("_Elasticity", baseElasticity);
+            RecordSnapshotFloat(_simulationMaterial, "_Elasticity", baseElasticity);
+            _simulationMaterial.SetFloat("_Damping", baseDamping);
+            RecordSnapshotFloat(_simulationMaterial, "_Damping", baseDamping);
+            _simulationMaterial.SetFloat(PrimitiveHomeElasticityGainId, homeGain);
+            RecordSnapshotFloat(_simulationMaterial, PrimitiveHomeElasticityGainId, homeGain);
+            _simulationMaterial.SetFloat(PrimitiveHomeQuadraticGainId, homeQuadraticGain);
+            RecordSnapshotFloat(_simulationMaterial, PrimitiveHomeQuadraticGainId, homeQuadraticGain);
+            _simulationMaterial.SetFloat(PrimitiveHomeSoftRangeId, homeSoftRange);
+            RecordSnapshotFloat(_simulationMaterial, PrimitiveHomeSoftRangeId, homeSoftRange);
+            _simulationMaterial.SetFloat(PrimitiveHomeTravelLimitId, homeTravelLimit);
+            RecordSnapshotFloat(_simulationMaterial, PrimitiveHomeTravelLimitId, homeTravelLimit);
+            _simulationMaterial.SetFloat(PrimitiveHomeDampingGainId, homeDampingGain);
+            RecordSnapshotFloat(_simulationMaterial, PrimitiveHomeDampingGainId, homeDampingGain);
+            if (_tipUpdateA != null)
+            {
+                // Scale the spring frequency by 2.5 while preserving the damping ratio.
+                const float tipHomeRate = 2.5f;
+                Vector4 tipHomeSpring = new(tipHomeRate * tipHomeRate * baseElasticity * homeGain,
+                    tipHomeRate * baseDamping * homeDampingGain, homeSoftRange, homeQuadraticGain);
+                _surfaceMaterial.SetVector(PrimitiveTipHomeSpringId, tipHomeSpring);
+                _surfaceMaterial.SetFloat(PrimitiveTipHomeLimitId, homeTravelLimit);
+                RecordSnapshotVector(_surfaceMaterial, PrimitiveTipHomeSpringId, tipHomeSpring);
+                RecordSnapshotFloat(_surfaceMaterial, PrimitiveTipHomeLimitId, homeTravelLimit);
+            }
+
             _surfaceMaterial.SetFloat("_HeightFalloffExponent", Mathf.Clamp(config.HeightFalloffExponent, 0.25f, 8f));
             RecordSnapshotFloat(_surfaceMaterial, "_HeightFalloffExponent", Mathf.Clamp(config.HeightFalloffExponent, 0.25f, 8f));
             _surfaceMaterial.SetFloat("_HeightGain", Mathf.Clamp(config.HeightGain, 0f, 4f));
@@ -1144,6 +1167,23 @@ namespace ChromaGLS.Settings
 
             _pendingLinearKick += linear;
             _pendingAngularKick += angular;
+            if (_primitiveManualHold)
+            {
+                // A display frame can queue an impulse without advancing a simulation tick.
+                float radius = _absSourceWorldScale * (_shape == FerrofluidSurfaceShape.Sphere ? 0.5f : 0.8660254f);
+                FerrofluidGrabPhysics.LimitSurfaceVelocityChange(ref _pendingLinearKick, ref _pendingAngularKick, radius, FerrofluidGrabPhysics.MaximumHeldSurfaceKick);
+            }
+        }
+
+        internal void SetPrimitiveManualHold(bool held)
+        {
+            if (_primitiveManualHold == held)
+                return;
+
+            _primitiveManualHold = held;
+            float value = held ? 1f : 0f;
+            _surfaceMaterial.SetFloat(PrimitiveManualHoldId, value);
+            RecordSnapshotFloat(_surfaceMaterial, PrimitiveManualHoldId, value);
         }
 
         // Pose transport advances every substep. Resolved contact impulses are consumed once.
@@ -1201,6 +1241,7 @@ namespace ChromaGLS.Settings
             int globalStep = 0;
             for (int tick = 0; tick < tickCount; tick++)
             {
+                Quaternion tipFrameStart = previous;
                 for (int step = 0; step < stepCount; step++)
                 {
                     if (primitive)
@@ -1271,6 +1312,13 @@ namespace ChromaGLS.Settings
                     }
 
                     globalStep++;
+                }
+
+                if (_usesPhysicsImpulse && _tipUpdateA != null)
+                {
+                    Matrix4x4 tipFrame = Matrix4x4.Rotate(Quaternion.Inverse(previous) * tipFrameStart);
+                    _surfaceMaterial.SetMatrix(PrimitiveTipFrameRotationId, tipFrame);
+                    RecordSnapshotMatrix(_surfaceMaterial, PrimitiveTipFrameRotationId, tipFrame);
                 }
 
                 float tickMilliseconds = primitive ? 1000f * primitiveStepSeconds * stepCount : SimulationDeltaTimeMilliseconds;
@@ -1684,7 +1732,11 @@ namespace ChromaGLS.Settings
 
             _surfaceMaterial.SetTexture(SpringStateTextureId, _springCurrent);
             RecordSnapshotTexture(_surfaceMaterial, SpringStateTextureId, _springCurrent);
-            Graphics.Blit(Texture2D.blackTexture, _springNext, _surfaceMaterial, 1);
+            if (_usesPhysicsImpulse && _tipUpdateA != null)
+                AdvanceTipMomentum();
+            else
+                Graphics.Blit(Texture2D.blackTexture, _springNext, _surfaceMaterial, 1);
+
             RenderTexture previousSpring = _springCurrent!;
             _springCurrent = _springNext;
             _springNext = previousSpring;
@@ -1698,10 +1750,12 @@ namespace ChromaGLS.Settings
             _springStateB = CreateRenderTexture("ChromaGLS Ferrofluid Spring State B", _particleTextureSize, FilterMode.Point, TextureWrapMode.Clamp);
             _springCurrent = _springStateA;
             _springNext = _springStateB;
+            InitializeTipMomentum();
         }
 
         private void ReleaseSpikeSpringTextures()
         {
+            ReleaseTipMomentum();
             _springStateA!.Release();
             _springStateB!.Release();
             UnityEngine.Object.Destroy(_springStateA);
@@ -1834,6 +1888,8 @@ namespace ChromaGLS.Settings
             _lastSimulationAt = Time.unscaledTime;
             _simulationAccumulator = 0f;
             _primitiveHistoryValid = false;
+            if (_tipStateValid)
+                SetTipStateValid(false);
         }
 
         private void InstallPrimitivePositions(Vector3[] positions, float chartYaw, float[]? densities = null)

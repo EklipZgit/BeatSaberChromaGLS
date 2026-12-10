@@ -52,6 +52,7 @@ namespace ChromaGLS.FerrofluidBundle
                 RunCase("cube magnet sweep across chart folds", () => CasePrimitiveMagnetSweep("RoundedCube"));
                 RunCase("sphere magnet sweep across chart folds", () => CasePrimitiveMagnetSweep("Sphere"));
                 ValidateHeightResponse();
+                ValidateTipMomentum();
                 if (Failures.Count > 0)
                 {
                     throw new Exception(
@@ -102,6 +103,366 @@ namespace ChromaGLS.FerrofluidBundle
             foreach (string failure in Failures)
                 Debug.LogError(failure);
             EditorApplication.Exit(Failures.Count == 0 ? 0 : 1);
+        }
+
+        public static void RunTips()
+        {
+            Failures.Clear();
+            ValidateTipMomentum();
+            foreach (string failure in Failures)
+                Debug.LogError(failure);
+            EditorApplication.Exit(Failures.Count == 0 ? 0 : 1);
+        }
+
+        private static void ValidateTipMomentum()
+        {
+            RunCase("sphere high-spin height peaks at the equator", () =>
+            {
+                using FerrofluidValidationRuntime runtime = new("Sphere", FerrofluidValidationRuntime.CreateConfig());
+                runtime.Invoke("ApplyWorldScaleParameters", 1f);
+                var renderer = (MeshRenderer)runtime.Get("_renderer");
+                Vector3 omega = Vector3.up * (30f * 2f * Mathf.PI);
+                for (int step = 0; step < 150; step++)
+                {
+                    renderer.transform.rotation = Quaternion.AngleAxis(step * 90f, Vector3.up);
+                    runtime.Invoke("SetPrimitiveMotion", Vector3.zero, omega);
+                    Step(runtime, Vector3.zero);
+                }
+
+                Vector3[] bases = runtime.ReadSitePositions();
+                Color[] state = FerrofluidValidationRuntime.Read((Texture)runtime.Get("_springCurrent"));
+                Color[] chart = FerrofluidValidationRuntime.Read((Texture)runtime.Get("_currentState"));
+                var queries = new Vector2[bases.Length];
+                for (int i = 0; i < bases.Length; i++)
+                    queries[i] = (new Vector2(chart[i].r, chart[i].g) + Vector2.one) * 0.5f;
+
+                var material = (Material)runtime.Get("_surfaceMaterial");
+                Color[] rendered = FerrofluidSurfaceProbe.Sample(material, queries, 0, renderer.localToWorldMatrix);
+                int equatorCount = 0, shoulderCount = 0;
+                float equator = 0f, shoulder = 0f;
+                float equatorRendered = 0f, shoulderRendered = 0f;
+                for (int i = 0; i < bases.Length; i++)
+                {
+                    float latitude = Mathf.Abs(bases[i].y) * 2f;
+                    Vector3 worldRadial = renderer.transform.rotation * bases[i].normalized;
+                    float shaft = Vector3.Dot(Position(rendered[i]) - renderer.transform.TransformPoint(bases[i]), worldRadial);
+                    if (latitude < 0.18f)
+                    {
+                        equator += state[i].r;
+                        equatorRendered += shaft;
+                        equatorCount++;
+                    }
+                    else if (latitude < 0.55f)
+                    {
+                        shoulder += state[i].r;
+                        shoulderRendered += shaft;
+                        shoulderCount++;
+                    }
+                }
+
+                equator /= equatorCount;
+                shoulder /= shoulderCount;
+                equatorRendered /= equatorCount;
+                shoulderRendered /= shoulderCount;
+                Debug.Log($"[FerrofluidMomentumValidation] Sphere 30 rps mean equator height={equator:F3}, shoulder height={shoulder:F3}.");
+                Debug.Log($"[FerrofluidMomentumValidation] Sphere 30 rps rendered height: equator={equatorRendered:F4} m, shoulder={shoulderRendered:F4} m.");
+                AssertTrue(equatorCount > 10 && shoulderCount > 10 && equator > 1.8f && equator > shoulder + 0.04f,
+                    "At max spin, the sphere equator should grow tall and exceed the neighboring band.");
+                AssertTrue(equatorRendered > 0.08f && equatorRendered > shoulderRendered + 0.001f,
+                    "The equator lift must show up on the displaced surface.");
+            });
+
+            RunCase("sphere rebound does not throw the side tips back upward", () =>
+            {
+                using FerrofluidValidationRuntime runtime = new("Sphere", FerrofluidValidationRuntime.CreateConfig());
+                const float scale = 0.55f;
+                ((MeshRenderer)runtime.Get("_renderer")).transform.localScale = Vector3.one * scale;
+                runtime.Invoke("ApplyWorldScaleParameters", scale);
+                runtime.Invoke("SetPrimitiveMotion", Vector3.zero, Vector3.zero);
+                for (int step = 0; step < 40; step++)
+                    Step(runtime, Vector3.zero);
+
+                Step(runtime, Vector3.down * 14f);
+                float first = MeanSideLean();
+                float rebound = float.NegativeInfinity;
+                for (int step = 0; step < 30; step++)
+                {
+                    Step(runtime, Vector3.zero);
+                    rebound = Mathf.Max(rebound, MeanSideLean());
+                }
+
+                Debug.Log($"[FerrofluidMomentumValidation] Sphere rebound side lean first={first:F4} m, upward peak={rebound:F4} m.");
+                AssertTrue(first < -0.015f && rebound < 0.025f && rebound < -first * 0.75f,
+                    "The sides should bend down first and recover without a large upward swing.");
+
+                float MeanSideLean()
+                {
+                    Vector3[] bases = runtime.ReadSitePositions();
+                    Color[] state = FerrofluidValidationRuntime.Read((Texture)runtime.Get("_springCurrent"));
+                    float sum = 0f;
+                    int count = 0;
+                    for (int i = 0; i < bases.Length; i++)
+                    {
+                        Vector3 n = bases[i].normalized;
+                        if (Mathf.Abs(n.y) >= 0.25f)
+                            continue;
+
+                        Vector3 offset = new(state[i].g, state[i].b, state[i].a);
+                        sum += Vector3.ProjectOnPlane(offset, n).y;
+                        count++;
+                    }
+
+                    return scale * sum / count;
+                }
+            });
+
+            RunCase("a manual grab limits the lever arm while free motion keeps it", () =>
+            {
+                float held = MeasureTipKick(true);
+                float free = MeasureTipKick(false);
+                Debug.Log($"[FerrofluidMomentumValidation] Stretched tip angular kick speed held={held:F3}, free={free:F3}.");
+                AssertTrue(held > 0.5f && held < 1.1f && free > held * 1.5f,
+                    "A manual grab must use the base lever, while free motion still kicks the extended tip.");
+            });
+
+            static float MeasureTipKick(bool manualHold)
+            {
+                using FerrofluidValidationRuntime runtime = new("Sphere", FerrofluidValidationRuntime.CreateConfig());
+                runtime.Invoke("ApplyWorldScaleParameters", 1f);
+                runtime.Invoke("SetPrimitiveManualHold", manualHold);
+                runtime.Invoke("SetPrimitiveMotion", Vector3.zero, Vector3.zero);
+                Step(runtime, Vector3.zero);
+                RenderTexture spring = (RenderTexture)runtime.Get("_springCurrent");
+                Color[] sites = FerrofluidValidationRuntime.Read((Texture)runtime.Get("_siteSurface"));
+                Texture2D stretched = new(spring.width, spring.height, TextureFormat.RGBAFloat, false, true);
+                int site = 0;
+                try
+                {
+                    for (int i = 0; i < runtime.Count; i++)
+                    {
+                        if (sites[i].r > sites[site].r)
+                            site = i;
+
+                        Vector3 offset = Position(sites[i]).normalized * 0.45f;
+                        stretched.SetPixel(i % spring.width, i / spring.width, new Color(3f, offset.x, offset.y, offset.z));
+                    }
+
+                    stretched.Apply();
+                    Graphics.Blit(stretched, spring);
+                    runtime.Invoke("RecordPrimitivePhysicsImpulse", Vector3.zero, Vector3.up * 4f);
+                    runtime.Invoke("AdvancePrimitiveSimulation", DeltaTimeSeconds);
+                    Color velocity = FerrofluidValidationRuntime.Read((Texture)runtime.Get("_tipVelocityCurrent"))[site];
+                    return Mathf.Abs(velocity.b);
+                }
+                finally
+                {
+                    UnityEngine.Object.DestroyImmediate(stretched);
+                }
+            }
+
+            RunCase("tip offset follows the base between spring steps", () =>
+            {
+                using FerrofluidValidationRuntime runtime = new("Sphere", FerrofluidValidationRuntime.CreateConfig());
+                runtime.Invoke("ApplyWorldScaleParameters", 1f);
+                runtime.Invoke("SetPrimitiveMotion", Vector3.zero, Vector3.zero);
+                Step(runtime, Vector3.zero);
+                Vector3 initialAxis = ReadTipAxes(runtime)[0];
+                Color[] states = FerrofluidValidationRuntime.Read((Texture)runtime.Get("_currentState"));
+                states[0].r = Mathf.Clamp(states[0].r + (states[0].r > 0.5f ? -0.15f : 0.15f), -0.99f, 0.99f);
+                runtime.WriteState(states);
+                runtime.ReadSitePositions();
+                runtime.Invoke("RenderPrimitiveDeformation");
+                float angle = Vector3.Angle(initialAxis, ReadTipAxes(runtime)[0]);
+                Debug.Log($"[FerrofluidMomentumValidation] Moving only the base changed the cached shaft angle by {angle:F3} degrees.");
+                AssertTrue(angle < 0.01f, "Carrier movement alone must preserve the simulated shaft offset.");
+            });
+
+            RunCase("cube tips point outward at the captured lower spin speed", () =>
+            {
+                using FerrofluidValidationRuntime runtime = new("RoundedCube", FerrofluidValidationRuntime.CreateConfig());
+                runtime.Invoke("ApplyWorldScaleParameters", 1f);
+                var renderer = (MeshRenderer)runtime.Get("_renderer");
+                Vector3 localAxis = new Vector3(-0.562f, -0.573f, 0.597f).normalized;
+                Quaternion tilt = Quaternion.FromToRotation(localAxis, Vector3.up);
+                const float speed = 8.56f;
+                Vector3 omega = Vector3.up * (speed * 2f * Mathf.PI);
+                for (int step = 0; step < 120; step++)
+                {
+                    renderer.transform.rotation = Quaternion.AngleAxis(step * speed * 3f, Vector3.up) * tilt;
+                    runtime.Invoke("SetPrimitiveMotion", Vector3.zero, omega);
+                    Step(runtime, Vector3.zero);
+                }
+
+                Vector3[] bases = runtime.ReadSitePositions();
+                Vector3[] axes = ReadTipAxes(runtime);
+                int outer = 0;
+                int inward = 0;
+                for (int i = 0; i < bases.Length; i++)
+                {
+                    Vector3 p = bases[i];
+                    Vector3 radial = Vector3.ProjectOnPlane(p, localAxis);
+                    Vector3 normal = new(Mathf.Sign(p.x) * Mathf.Pow(Mathf.Abs(p.x), 4.12f),
+                        Mathf.Sign(p.y) * Mathf.Pow(Mathf.Abs(p.y), 4.12f), Mathf.Sign(p.z) * Mathf.Pow(Mathf.Abs(p.z), 4.12f));
+                    if (radial.magnitude < 0.48f || Vector3.Dot(radial.normalized, normal.normalized) < 0.5f)
+                        continue;
+
+                    outer++;
+                    if (Vector3.Dot(renderer.transform.rotation * radial, axes[i]) < 0f)
+                        inward++;
+                }
+
+                Debug.Log($"[FerrofluidMomentumValidation] At {speed:F2} rps, {inward}/{outer} outer tips point inward.");
+                AssertTrue(outer > 30 && inward == 0, "Outer tips should point outward at the captured spin speed.");
+            });
+
+            RunCase("sphere underside tip momentum during a bounce", () =>
+            {
+                using FerrofluidValidationRuntime runtime = new("Sphere", FerrofluidValidationRuntime.CreateConfig());
+                runtime.Invoke("ApplyWorldScaleParameters", 1f);
+                runtime.Invoke("SetPrimitiveMotion", Vector3.zero, Vector3.zero);
+                for (int step = 0; step < 100; step++)
+                    Step(runtime, Vector3.zero);
+
+                Vector3[] before = runtime.ReadSitePositions();
+                int site = 0;
+                float best = float.PositiveInfinity;
+                for (int i = 0; i < before.Length; i++)
+                {
+                    float distance = (before[i] - new Vector3(0.8f, -0.6f, 0f) * 0.5f).sqrMagnitude;
+                    if (distance < best)
+                    {
+                        site = i;
+                        best = distance;
+                    }
+                }
+
+                Vector3 initialAxis = ReadTipAxes(runtime)[site];
+                Step(runtime, Vector3.down * 3f);
+                Vector3 baseAfter = runtime.ReadSitePositions()[site];
+                Vector3 axisAfter = ReadTipAxes(runtime)[site];
+                float baseTurn = Vector3.Angle(before[site], baseAfter);
+                float tipTurn = Vector3.Angle(initialAxis, axisAfter);
+                Debug.Log($"[FerrofluidMomentumValidation] Sphere bounce turned base normal {baseTurn:F3} degrees and tip axis {tipTurn:F3} degrees.");
+                AssertTrue(baseTurn > 0.5f && tipTurn > 0.1f,
+                    "A rebound must move the base and transfer some momentum into the tip offset.");
+
+                Color spring = FerrofluidValidationRuntime.Read((Texture)runtime.Get("_springCurrent"))[site];
+                Vector3 shaft = new(spring.g, spring.b, spring.a);
+                Color velocity = FerrofluidValidationRuntime.Read((Texture)runtime.Get("_tipVelocityCurrent"))[site];
+                AssertTrue(Vector3.Dot(shaft, baseAfter) > 0f && Vector3.Angle(shaft, axisAfter) < 0.01f,
+                    "Rendering must use the tip's simulated position above the base.");
+                Debug.Log($"[FerrofluidMomentumValidation] Sphere tip offset rebound velocity={velocity.g:F3}.");
+                AssertTrue(velocity.g < -1.1f && velocity.g > -1.6f, "The tip must receive half the collision kick, with spring damping.");
+
+                Step(runtime, Vector3.down * 200f);
+                Color strong = FerrofluidValidationRuntime.Read((Texture)runtime.Get("_springCurrent"))[site];
+                Material material = (Material)runtime.Get("_surfaceMaterial");
+                float heightUnit = material.GetFloat("_FluidHeightScale") * material.GetFloat("_HeightFactor");
+                float raw = new Vector3(strong.g, strong.b, strong.a).magnitude / heightUnit;
+                Debug.Log($"[FerrofluidMomentumValidation] Strong kick shaft scale raw={raw:F3}, rendered={strong.r:F3}.");
+                AssertTrue(raw > 4f && strong.r > 1.37f && strong.r < raw * 0.8f,
+                    "The visible shaft should keep growing sublinearly under a strong kick.");
+            });
+
+            RunCase("top tip compresses on an oblique impact", () =>
+            {
+                using FerrofluidValidationRuntime runtime = new("Sphere", FerrofluidValidationRuntime.CreateConfig());
+                runtime.Invoke("ApplyWorldScaleParameters", 1f);
+                runtime.Invoke("SetPrimitiveMotion", Vector3.zero, Vector3.zero);
+                Step(runtime, Vector3.zero);
+                Vector3[] bases = runtime.ReadSitePositions();
+                int site = 0;
+                for (int i = 1; i < bases.Length; i++)
+                {
+                    if (bases[i].y > bases[site].y)
+                        site = i;
+                }
+
+                float before = FerrofluidValidationRuntime.Read((Texture)runtime.Get("_springCurrent"))[site].r;
+                Step(runtime, new Vector3(26f, -16f, 0f));
+                Color after = FerrofluidValidationRuntime.Read((Texture)runtime.Get("_springCurrent"))[site];
+                Vector3 desired = runtime.ReadSitePositions()[site].normalized;
+                float angle = Vector3.Angle(desired, ReadTipAxes(runtime)[site]);
+                Debug.Log($"[FerrofluidMomentumValidation] Top tip oblique impact shaft scale {before:F3}->{after.r:F3}, lean {angle:F3} degrees.");
+                AssertTrue(after.r < before && angle <= 45.01f,
+                    "A top tip must shorten on compression and stay within 45 degrees of its desired axis.");
+            });
+
+            RunCase("cube corner tips extend away from the spin axis", () =>
+            {
+                using FerrofluidValidationRuntime runtime = new("RoundedCube", FerrofluidValidationRuntime.CreateConfig());
+                runtime.Invoke("ApplyWorldScaleParameters", 1f);
+                var renderer = (MeshRenderer)runtime.Get("_renderer");
+                Vector3 omega = Vector3.up * (30f * 2f * Mathf.PI);
+                for (int step = 0; step < 120; step++)
+                {
+                    renderer.transform.rotation = Quaternion.AngleAxis(step * 90f, Vector3.up);
+                    runtime.Invoke("SetPrimitiveMotion", Vector3.zero, omega);
+                    Step(runtime, Vector3.zero);
+                }
+
+                Vector3[] bases = runtime.ReadSitePositions();
+                Vector3[] axes = ReadTipAxes(runtime);
+                float sumAngle = 0f;
+                int cornerCount = 0;
+                for (int i = 0; i < bases.Length; i++)
+                {
+                    Vector3 p = bases[i];
+                    if (Mathf.Abs(p.x) < 0.32f || Mathf.Abs(p.y) < 0.32f || Mathf.Abs(p.z) < 0.32f)
+                        continue;
+
+                    Vector3 radial = renderer.transform.rotation * new Vector3(p.x, 0f, p.z);
+                    sumAngle += Vector3.Angle(radial, axes[i]);
+                    cornerCount++;
+                }
+
+                float averageAngle = sumAngle / cornerCount;
+                Debug.Log($"[FerrofluidMomentumValidation] Cube max spin {cornerCount} corner tips average {averageAngle:F3} degrees from the radial direction.");
+                AssertTrue(cornerCount >= 4 && averageAngle < 17f, "At max spin, cube corner tips should point outward from the spin axis.");
+            });
+
+            RunCase("3D tip height rebounds under the magnet", () =>
+            {
+                using FerrofluidValidationRuntime runtime = new("Sphere", FerrofluidValidationRuntime.CreateConfig());
+                runtime.Invoke("ApplyWorldScaleParameters", 1f);
+                runtime.Invoke("SetPrimitiveMotion", Vector3.zero, Vector3.zero);
+                for (int step = 0; step < 72; step++)
+                    Step(runtime, Vector3.zero);
+
+                Vector3 point = runtime.ReadSitePositions()[0];
+                Material material = (Material)runtime.Get("_surfaceMaterial");
+                material.SetVector("_MagneticFieldPosition", point + (point.normalized * 0.01f));
+                float idle = ReadHeight();
+                material.SetFloat("_MagneticFieldStrength", 1f);
+                for (int step = 0; step < 26; step++)
+                    Step(runtime, Vector3.zero);
+
+                float hoverPeak = ReadHeight();
+                for (int step = 0; step < 94; step++)
+                    Step(runtime, Vector3.zero);
+
+                float hoverTarget = ReadHeight();
+                material.SetFloat("_MagneticFieldStrength", 0f);
+                for (int step = 0; step < 26; step++)
+                    Step(runtime, Vector3.zero);
+
+                float releaseLow = ReadHeight();
+                Debug.Log($"[FerrofluidMomentumValidation] Tip hover idle={idle:F3}, after 220 ms={hoverPeak:F3}, target={hoverTarget:F3}, release={releaseLow:F3}.");
+                AssertTrue(hoverTarget > idle + 0.25f && hoverPeak > hoverTarget && releaseLow < idle,
+                    "3D tips must keep an elastic height response when the magnet engages and releases.");
+
+                float ReadHeight() => FerrofluidValidationRuntime.Read((Texture)runtime.Get("_springCurrent"))[0].r;
+            });
+
+            static void Step(FerrofluidValidationRuntime runtime, Vector3 kick)
+            {
+                runtime.Invoke("RecordPrimitivePhysicsImpulse", kick, Vector3.zero);
+                runtime.Invoke("AdvancePrimitiveSimulation", DeltaTimeSeconds);
+                runtime.Invoke("RenderPrimitiveDeformation");
+            }
+
+            static Vector3[] ReadTipAxes(FerrofluidValidationRuntime runtime)
+                => Array.ConvertAll(FerrofluidValidationRuntime.Read((Texture)runtime.Get("_siteDeformation")), Position);
         }
 
         private static void ValidateHeightResponse()

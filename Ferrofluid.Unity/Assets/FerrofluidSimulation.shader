@@ -104,6 +104,7 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
     float _PrimitiveHomeSoftRange;
     float _PrimitiveHomeTravelLimit;
     float _PrimitiveHomeDampingGain;
+    float _PrimitiveInverseMaxSpinSquared;
     float _PrimitiveRestDensityReady;
     int _PrimitiveBakePinnedCount;
     float _ValidationMode;
@@ -1342,8 +1343,18 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
         }
 
         // Zero the cell boundary so bilinear filtering cannot bridge neighboring spikes.
-        float boundaryVisibility = _SpikeBaseCutoff > 0.0
-            ? smoothstep(0.0, _SpikeBaseCutoff, secondNearestDistance - nearestDistance)
+        float cutoff = _SpikeBaseCutoff;
+        if (_SurfaceShapeMode > 1.5 && cutoff > 0.0)
+        {
+            float spin = dot(_PrimitiveAngularVelocity, _PrimitiveAngularVelocity) * _PrimitiveInverseMaxSpinSquared;
+            // The equator packs tightly at high spin. Scale the fade to the local cell so its
+            // center keeps its peak while the nearest-site boundary still fades to zero.
+            float localCutoff = min(cutoff, max(0.000001, 0.25 * (nearestDistance + secondNearestDistance)));
+            cutoff = lerp(cutoff, localCutoff, smoothstep(0.25, 1.0, spin));
+        }
+
+        float boundaryVisibility = cutoff > 0.0
+            ? smoothstep(0.0, cutoff, secondNearestDistance - nearestDistance)
             : 1.0;
         spikeHeight *= boundaryVisibility;
         sharpConeHeight *= boundaryVisibility;

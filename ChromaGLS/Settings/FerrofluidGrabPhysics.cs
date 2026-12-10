@@ -100,6 +100,7 @@ namespace ChromaGLS.Settings
         internal const float MagnetHeightBoost = 0.6f;
         internal const float GravityMagnitude = 9.8f * 1.15f * 1.1f;
         internal const float MaximumGrabAcceleration = 200f;
+        internal const float MaximumHeldSurfaceKick = 2.5f;
         internal const float HandGrabDistance = 0.08f;
         internal const float DefaultCubeFaceDampingStrength = 0f;
         internal const float DefaultCubeFaceDampingExponent = 2f;
@@ -237,6 +238,18 @@ namespace ChromaGLS.Settings
 
         internal static float EvaluateSpinRadius(FerrofluidGrabShape shape)
             => shape.IsSphere ? shape.Radius : shape.HalfExtents.magnitude;
+
+        internal static void LimitSurfaceVelocityChange(ref Vector3 linear, ref Vector3 angular, float radius, float limit)
+        {
+            // Translation plus the largest rotational change bounds the kick at every shell point.
+            float edgeChange = linear.magnitude + (radius * angular.magnitude);
+            if (edgeChange > limit)
+            {
+                float gain = limit / edgeChange;
+                linear *= gain;
+                angular *= gain;
+            }
+        }
 
         internal static Vector3 EvaluateHeldForceAcceleration(
             Vector3 pivotToCenter,

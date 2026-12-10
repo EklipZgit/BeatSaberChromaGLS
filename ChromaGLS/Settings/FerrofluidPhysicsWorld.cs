@@ -145,6 +145,9 @@ namespace ChromaGLS.Settings
                     Physics.invokeCollisionCallbacks = false;
             }
 #endif
+
+            for (int b = 0; b < _bodyCount; b++)
+                _bodies[b]!.CompleteSurfaceMotion(deltaTime);
         }
 
         internal void Render(float alpha)
