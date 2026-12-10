@@ -133,7 +133,7 @@ namespace ChromaGLS.Settings
                     for (int b = 0; b < _bodyCount; b++)
                     {
                         _bodies[b]!.CompletePhysicsContacts();
-                        _bodies[b]!.CaptureCurrentPhysicsPose();
+                        _bodies[b]!.CaptureCurrentPhysicsPose(subDt);
                     }
                 }
 #pragma warning restore SA1137

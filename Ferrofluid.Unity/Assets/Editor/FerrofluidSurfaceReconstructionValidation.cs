@@ -39,6 +39,8 @@ namespace ChromaGLS.FerrofluidBundle
                 ValidateSurfaceFrusta(material, failures);
                 ValidateSurfaceOcclusion(material, owned, failures);
                 ValidateMirroredEdgeSlope(material, owned, failures);
+                ValidatePrimitiveChartCrossings("RoundedCube", failures);
+                ValidatePrimitiveChartCrossings("Sphere", failures);
                 ValidateAlternatingBounds(material, owned, directory, failures);
                 ValidateSinusoidalNormals(material, owned, directory, failures);
                 ValidateTorusCanvasNormals(material, owned, directory, failures);
@@ -272,6 +274,101 @@ namespace ChromaGLS.FerrofluidBundle
             }
 
             material.SetFloat("_SurfaceSmoothingWidth", 4f);
+        }
+
+        private static void ValidatePrimitiveChartCrossings(string shape, List<string> failures)
+        {
+            using FerrofluidValidationRuntime runtime = new(shape, FerrofluidValidationRuntime.CreateConfig());
+            Material material = (Material)runtime.Get("_surfaceMaterial");
+            RenderTexture heightMap = (RenderTexture)runtime.Get("_heightMap");
+            Texture2D heights = new(heightMap.width, heightMap.height, TextureFormat.RGBAFloat, false, true);
+            Texture2D spring = Fill(1, 1, (_, _) => new Color(1f, 0f, 0f, 0f));
+            Texture2D deformation = Fill(1, 1, (_, _) => new Color(0f, 1f, 0f, 0f));
+            Vector2 yaw = shape == "RoundedCube" ? Vector2.one.normalized : Vector2.right;
+            try
+            {
+                material.SetVector("_PrimitiveYawCosSin", yaw);
+                material.SetFloat("_FluidHeightScale", 1f);
+                material.SetFloat("_SpikesEnabled", 1f);
+                material.SetFloat("_FadeAlpha", 1f);
+                material.SetInt("_ParticleTextureSize", 1);
+                material.SetTexture("_SpringStateTex", spring);
+                material.SetTexture("_SiteDeformationTex", deformation);
+                bool primitiveAtlas = material.HasProperty("_PrimitiveFieldAtlas") && material.GetFloat("_PrimitiveFieldAtlas") > 0.5f;
+                for (int y = 0; y < heights.height; y++)
+                {
+                    for (int x = 0; x < heights.width; x++)
+                    {
+                        Vector2 uv = new((x + 0.5f) / heights.width, (y + 0.5f) / heights.height);
+                        Vector3 n = primitiveAtlas ? SphereAtlasDirection(uv) : SphereDirection(uv, yaw);
+                        float h = 0.22f + (0.14f * Mathf.Cos(25f * Vector3.Dot(n, new Vector3(0.8f, 0.3f, 0.6f))));
+                        heights.SetPixel(x, y, new Color(h, 0f, 0f, h));
+                    }
+                }
+
+                heights.Apply();
+                material.SetTexture("_HeightMapTex", heights);
+                foreach (int width in new[] { 3, 4, 8, 10 })
+                {
+                    material.SetFloat("_SurfaceSmoothingWidth", width);
+                    float worst = 0f;
+                    foreach (Vector3 normal in new[]
+                    {
+                        new Vector3(0f, 0.56f, 0.83f), new Vector3(0.8f, 0.6f, 0f),
+                        new Vector3(-0.8f, 0f, 0.6f), new Vector3(-0.6f, 0f, -0.8f),
+                        new Vector3(0f, -0.8f, 0.6f), new Vector3(1f, 0f, 0f), Vector3.down,
+                        new Vector3(1f, 0.47f, 0f), new Vector3(0.47f, 1f, 0f),
+                    })
+                    {
+                        Vector3 n = new Vector3((normal.x * yaw.x) + (normal.z * yaw.y), normal.y,
+                            (normal.z * yaw.x) - (normal.x * yaw.y)).normalized;
+                        Vector3 tangent = Vector3.Cross(n, Mathf.Abs(n.y) > 0.9f ? Vector3.right : Vector3.up).normalized;
+                        Vector3 bitangent = Vector3.Cross(n, tangent);
+                        const float step = 0.0001f;
+                        Vector2[] uv = { Encode(n), Encode(n - (tangent * step)), Encode(n + (tangent * step)),
+                            Encode(n - (bitangent * step)), Encode(n + (bitangent * step)) };
+                        Color[] p = FerrofluidSurfaceProbe.Sample(material, uv, 0);
+                        Vector3 du0 = Point(p[0]) - Point(p[1]);
+                        Vector3 du1 = Point(p[2]) - Point(p[0]);
+                        Vector3 dv0 = Point(p[0]) - Point(p[3]);
+                        Vector3 dv1 = Point(p[4]) - Point(p[0]);
+                        Vector3 before = Vector3.Cross(du0 / step, dv0 / step);
+                        Vector3 after = Vector3.Cross(du1 / step, dv1 / step);
+                        float angle = Vector3.Angle(before, after);
+                        worst = Mathf.Max(worst, angle);
+                        if (before.sqrMagnitude < 0.000001f || after.sqrMagnitude < 0.000001f || !float.IsFinite(angle) || angle > 2f)
+                            failures.Add($"{shape} chart crossing {n}, width {width}: one-sided normals differ by {angle:F2} degrees.");
+                    }
+
+                    Debug.Log($"[FerrofluidSurfaceReconstructionValidation] {shape} width {width} maximum crossing: {worst:F3} degrees.");
+                }
+            }
+            finally
+            {
+                Object.DestroyImmediate(heights);
+                Object.DestroyImmediate(spring);
+                Object.DestroyImmediate(deformation);
+            }
+
+            static Vector3 Point(Color color) => new(color.r, color.g, color.b);
+
+            Vector2 Encode(Vector3 n)
+            {
+                n = new Vector3((n.x * yaw.x) - (n.z * yaw.y), n.y, (n.z * yaw.x) + (n.x * yaw.y));
+                Vector2 p = new Vector2(n.x, n.z) / (Mathf.Abs(n.x) + Mathf.Abs(n.y) + Mathf.Abs(n.z));
+                if (n.y < 0f)
+                    p = new Vector2((1f - Mathf.Abs(p.y)) * Mathf.Sign(p.x), (1f - Mathf.Abs(p.x)) * Mathf.Sign(p.y));
+                return (p + Vector2.one) * 0.5f;
+            }
+
+            static Vector3 SphereAtlasDirection(Vector2 uv)
+            {
+                float sign = uv.x < 0.5f ? 1f : -1f;
+                Vector2 p = (new Vector2(Mathf.Repeat(uv.x * 2f, 1f), uv.y) * 2f - Vector2.one) * 1.32f;
+                float r2 = p.sqrMagnitude;
+                float radial = Mathf.Sqrt(Mathf.Max(0f, 2f - r2));
+                return new Vector3(p.x * radial, sign * (1f - r2), p.y * radial);
+            }
         }
 
         // Alternating texel columns: A carries height 0.38 at spring 0.3, B carries height 0 at

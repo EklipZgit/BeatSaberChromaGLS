@@ -1655,6 +1655,9 @@ namespace ChromaGLS.Settings
 
             _handStrength = Mathf.Lerp(_handStrength, hasHand ? 1f : 0f, strengthBlend);
 
+            if (Grabbable != null && Grabbable.TryTakeSurfaceImpulse(out Vector3 linearKick, out Vector3 angularKick))
+                _simulation!.RecordPrimitivePhysicsImpulse(linearKick, angularKick);
+
             _simulation!.UpdatePrimitiveFrame(
                 _sourceWorldScale,
                 magnetPosition,

@@ -21,6 +21,7 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
         [HideInInspector] _PrimitiveCandidate3 ("Primitive Candidate IDs 3", 2D) = "black" {}
         [HideInInspector] _PrimitiveCandidateBounds ("Primitive Candidate Bounds", 2D) = "black" {}
         [HideInInspector] _PrimitiveCandidatesSorted ("Primitive Candidates Sorted", Float) = 0
+        [HideInInspector] _PrimitiveFieldAtlas ("Primitive Field Atlas", Float) = 0
     }
 
     CGINCLUDE
@@ -39,6 +40,7 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
     sampler2D _ForceTex;
     sampler2D _CoarseCandidateTex;
     sampler2D _SiteBulgeTex;
+    sampler2D _SiteVelocityTex;
     sampler2D _PrimitiveCandidate0;
     sampler2D _PrimitiveCandidate1;
     sampler2D _PrimitiveCandidate2;
@@ -48,6 +50,7 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
     float4 _CoarseCandidateTex_TexelSize;
     float _CoarseCandidateSize;
     float _PrimitiveCandidatesSorted;
+    float _PrimitiveFieldAtlas;
     int _ParticleCount;
     float _H;
     float _HSQ;
@@ -66,6 +69,7 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
     // Grabbed bodies slide site bases across the shape surface in local space.
     float4x4 _PrimitiveFrameRotation;
     float3 _PrimitiveLinearVelocityDelta;
+    float3 _PrimitiveAngularVelocityDelta;
     float3 _PrimitivePreviousAngularVelocity;
     float3 _PrimitiveAngularVelocity;
     float _SecondaryMagneticFieldStrength;
@@ -339,6 +343,14 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
         if (_SurfaceShapeMode > 0.5)
             FerrofluidPrimitiveFrame(state.xy, position, normal, jx, jy);
 
+        float3 physicalVelocity = 0.0;
+    #if defined(FERROFLUID_SITE_VELOCITY)
+        physicalVelocity = LoadFerrofluidTexel(_SiteVelocityTex, particleId).xyz;
+    #else
+        if (_SurfaceShapeMode > 0.5)
+            physicalVelocity = (jx * state.z) + (jy * state.w);
+    #endif
+
         uint3 first = 0, last = 0;
         uint word = 0, bits = 0;
         if (useSlabs)
@@ -392,13 +404,15 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
             float viscosityScale = _Viscosity * _Mass * viscosityWeight / neighborDensity;
             if (_SurfaceShapeMode > 0.5)
             {
+            #if defined(FERROFLUID_SITE_VELOCITY)
+                float3 neighborVelocity = LoadFerrofluidTexel(_SiteVelocityTex, neighborId).xyz;
+            #else
                 neighborState = LoadFerrofluidTexel(_StateTex, neighborId);
                 float3 neighborPosition, neighborNormal, neighborJx, neighborJy;
                 FerrofluidPrimitiveFrame(neighborState.xy, neighborPosition, neighborNormal, neighborJx, neighborJy);
-                // Each chart velocity belongs to its own Jacobian, including within a face and across folds.
-                float3 surfaceVelocityDelta = (
-                    (neighborJx * neighborState.z) + (neighborJy * neighborState.w)
-                    - (jx * state.z) - (jy * state.w)) * scale;
+                float3 neighborVelocity = (neighborJx * neighborState.z) + (neighborJy * neighborState.w);
+            #endif
+                float3 surfaceVelocityDelta = (neighborVelocity - physicalVelocity) * scale;
                 surfaceForce += (surfaceDelta * pressureScale) + (surfaceVelocityDelta * viscosityScale);
             }
             else
@@ -467,39 +481,44 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
             ((jxx * dot(physical, jy)) - (jxy * dot(physical, jx))) * inverse);
     }
 
-    // Retract a chart position to the home bound by binary search along the rest delta, folding
-    // at seams. Both primitive transports share this constraint and only differ in the fold
-    // direction they feed from their own velocity representation.
-    float2 FerrofluidPrimitiveRetractToHome(float2 restPosition, float2 position, float2 foldVelocity, float3 home, float bound, out bool capped)
+    // Constrain the physical endpoint before encoding it so a chart fold cannot redirect the correction.
+    float3 FerrofluidPrimitiveRetractToHome(float3 trialPosition, float3 home, float bound, out bool capped)
     {
-        float3 uncapped = FerrofluidPrimitiveBasePosition((position * 0.5) + 0.5, _SurfaceShapeMode, _SurfaceRoundness, _PrimitiveYawCosSin);
-        capped = length(uncapped - home) > bound;
-        if (capped)
-        {
-            float low = 0.0;
-            float high = 1.0;
-            [unroll]
-            for (int iteration = 0; iteration < 6; iteration++)
-            {
-                float middle = (low + high) * 0.5;
-                float2 candidate = restPosition + (FerrofluidPairDelta(restPosition, position) * middle);
-                float2 candidateFold = foldVelocity;
-                candidate = FerrofluidChartFold(candidate, candidateFold);
-                float3 candidateSurface = FerrofluidPrimitiveBasePosition((candidate * 0.5) + 0.5, _SurfaceShapeMode, _SurfaceRoundness, _PrimitiveYawCosSin);
-                if (length(candidateSurface - home) <= bound)
-                {
-                    low = middle;
-                }
-                else
-                {
-                    high = middle;
-                }
-            }
+        float3 offset = trialPosition - home;
+        capped = dot(offset, offset) > bound * bound;
+        if (!capped)
+            return trialPosition;
 
-            position = FerrofluidChartFold(restPosition + (FerrofluidPairDelta(restPosition, position) * low), foldVelocity);
+        if (_SurfaceShapeMode > 1.5)
+        {
+            // At radius 0.5, a chord of length b subtends cos(angle) = 1 - 2b².
+            float3 homeNormal = home * 2.0;
+            float cosine = 1.0 - (2.0 * bound * bound);
+            float3 tangent = trialPosition - (homeNormal * dot(homeNormal, trialPosition));
+            float3 tangentDirection = tangent * rsqrt(max(dot(tangent, tangent), 1e-12));
+            float sine = sqrt(1.0 - (cosine * cosine));
+            return normalize((homeNormal * cosine) + (tangentDirection * sine)) * 0.5;
         }
 
-        return position;
+        float low = 0.0;
+        float high = 1.0;
+        float3 best = home;
+        [unroll]
+        for (int iteration = 0; iteration < 6; iteration++)
+        {
+            float middle = (low + high) * 0.5;
+            float3 candidate = FerrofluidProjectPrimitive(lerp(home, trialPosition, middle), _SurfaceShapeMode, _SurfaceRoundness);
+            float3 displacement = candidate - home;
+            if (dot(displacement, displacement) <= bound * bound)
+            {
+                best = candidate;
+                low = middle;
+            }
+            else
+                high = middle;
+        }
+
+        return best;
     }
 
     float4 FerrofluidInitialStateFragment(FerrofluidBlitVaryings input) : SV_Target
@@ -565,8 +584,7 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
             float spacing = LoadFerrofluidTexel(_SiteSurfaceTex, particleId).w;
             float3 slide = FerrofluidPrimitiveSlide(home, homeNormal, spacing, _PrimitiveMagnetPosition, _PointerStrength)
                 + FerrofluidPrimitiveSlide(home, homeNormal, spacing, _PrimitiveHandPosition, _SecondaryMagneticFieldStrength);
-            targetPosition = (FerrofluidPrimitiveSurfaceUv(home + slide, _PrimitiveYawCosSin) * 2.0) - 1.0;
-            float3 targetSurface = FerrofluidPrimitiveBasePosition((targetPosition * 0.5) + 0.5, _SurfaceShapeMode, _SurfaceRoundness, _PrimitiveYawCosSin);
+            float3 targetSurface = FerrofluidProjectPrimitive(home + slide, _SurfaceShapeMode, _SurfaceRoundness);
             // The pull direction is the physical tangent, not a chart delta that deforms under folds.
             float3 homePull = home - live;
             float3 targetOffset = (targetSurface - home) + (homePull * (3.0 * _PrimitiveHomeElasticityGain));
@@ -585,8 +603,11 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
                 // The sphere follows exact great-circle transport of world momentum: build the
                 // relative velocity in the previous frame, convert to absolute next-frame
                 // velocity, advance on a geodesic, then remove the new body-surface velocity.
-                // The absolute conversion already accounts for Coriolis, so no extra term is
-                // subtracted and pure co-rotation keeps zero relative velocity.
+                // This transport already accounts for Coriolis and preserves co-rotation
+                // at the equator for steady spin.
+                // Absil et al., Example 4.1.1, gives a normalization step for small tangent moves.
+                // At large angles the normalized step undershoots the geodesic used here.
+                // https://assets.press.princeton.edu/chapters/absil/Absil_Chap4.pdf
                 float3 relative = (jx * state.z) + (jy * state.w);
                 relative += (jx * acceleration.x + jy * acceleration.y) * deltaTime;
                 relative += targetOffset * _Elasticity * deltaTime;
@@ -594,7 +615,7 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
                 relative *= exp(-_Damping * _PrimitiveHomeDampingGain * deltaTime);
                 float3 start = mul((float3x3)_PrimitiveFrameRotation, live);
                 float3 absolute = mul((float3x3)_PrimitiveFrameRotation, relative + cross(_PrimitivePreviousAngularVelocity, live))
-                    + _PrimitiveLinearVelocityDelta;
+                    + FerrofluidPrimitiveVelocityKick(start, _PrimitiveLinearVelocityDelta, _PrimitiveAngularVelocityDelta);
                 float radius = length(live);
                 float3 startNormal = start / radius;
                 absolute -= startNormal * dot(startNormal, absolute);
@@ -616,9 +637,9 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
                 }
 
                 float3 relativeNext = absoluteNext - cross(_PrimitiveAngularVelocity, nextPoint);
-                float2 position = (FerrofluidPrimitiveSurfaceUv(nextPoint, _PrimitiveYawCosSin) * 2.0) - 1.0;
                 bool capped;
-                position = FerrofluidPrimitiveRetractToHome(restPosition, position, FerrofluidTangentToChart(relativeNext, jx, jy), home, bound, capped);
+                float3 boundedSurface = FerrofluidPrimitiveRetractToHome(nextPoint, home, bound, capped);
+                float2 position = (FerrofluidPrimitiveSurfaceUv(boundedSurface, _PrimitiveYawCosSin) * 2.0) - 1.0;
 
                 float3 newSurface;
                 float3 newNormal;
@@ -648,21 +669,21 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
             // Body momentum transports the physical tangent velocity: relative-frame rotation,
             // the linear delta, and the released angular momentum each carry forward at full gain.
             // One body-surface velocity delta couples linear and angular motion at the same gain.
-            float3 bodyDelta = _PrimitiveLinearVelocityDelta
+            float3 bodyDelta = FerrofluidPrimitiveVelocityKick(live, _PrimitiveLinearVelocityDelta, _PrimitiveAngularVelocityDelta)
                 + mul((float3x3)_PrimitiveFrameRotation, cross(_PrimitivePreviousAngularVelocity, live))
                 - cross(_PrimitiveAngularVelocity, live);
             float3 u = mul((float3x3)_PrimitiveFrameRotation, (jx * state.z) + (jy * state.w))
                 + bodyDelta;
             u -= liveNormal * dot(liveNormal, u);
-            velocity = FerrofluidTangentToChart(u, jx, jy) + (acceleration * deltaTime);
-            velocity += FerrofluidTangentToChart(targetOffset, jx, jy) * _Elasticity * deltaTime;
-            velocity = (velocity + (FerrofluidTangentToChart(homePull, jx, jy) * homeImpulse)) / (1.0 + (homeImpulse * deltaTime));
-            velocity *= exp(-_Damping * _PrimitiveHomeDampingGain * deltaTime);
-            float3 physical = (jx * velocity.x) + (jy * velocity.y);
-            // A large chart Euler step can overshoot a nearby home. Retract the physical step to the surface.
-            float2 position = (FerrofluidPrimitiveSurfaceUv(live + (physical * deltaTime), _PrimitiveYawCosSin) * 2.0) - 1.0;
+            float3 physical = u + (((jx * acceleration.x) + (jy * acceleration.y)) * deltaTime);
+            float3 restoringImpulse = (targetOffset * _Elasticity * deltaTime) + (homePull * homeImpulse);
+            restoringImpulse -= liveNormal * dot(liveNormal, restoringImpulse);
+            physical = (physical + restoringImpulse) / (1.0 + (homeImpulse * deltaTime));
+            physical *= exp(-_Damping * _PrimitiveHomeDampingGain * deltaTime);
+            float3 trial = FerrofluidProjectPrimitive(live + (physical * deltaTime), _SurfaceShapeMode, _SurfaceRoundness);
             bool capped;
-            position = FerrofluidPrimitiveRetractToHome(restPosition, position, velocity, home, bound, capped);
+            float3 boundedSurface = FerrofluidPrimitiveRetractToHome(trial, home, bound, capped);
+            float2 position = (FerrofluidPrimitiveSurfaceUv(boundedSurface, _PrimitiveYawCosSin) * 2.0) - 1.0;
 
             float3 newSurface;
             float3 newNormal;
@@ -895,6 +916,29 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
         return o;
     }
 
+    struct FerrofluidSiteKinematics
+    {
+        float4 surface : SV_Target0;
+        float4 velocity : SV_Target1;
+    };
+
+    FerrofluidSiteKinematics FerrofluidSiteKinematicsFragment(FerrofluidBlitVaryings input)
+    {
+        FerrofluidSiteKinematics output;
+        output.surface = float4(0.0, 0.0, 0.0, 1.0);
+        output.velocity = 0.0;
+        int id = FerrofluidParticleId(input.uv);
+        if (id >= _ParticleCount)
+            return output;
+
+        float4 state = LoadFerrofluidTexel(_StateTex, id);
+        float3 position, normal, jx, jy;
+        FerrofluidPrimitiveFrame(state.xy, position, normal, jx, jy);
+        output.surface = float4(position, LoadFerrofluidTexel(_RestSurfaceTex, id).w);
+        output.velocity = float4((jx * state.z) + (jy * state.w), 0.0);
+        return output;
+    }
+
     struct FerrofluidPrimitiveCandidateOutputs
     {
         float4 block0 : SV_Target0;
@@ -1064,7 +1108,25 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
         float2 position;
         float2 surfaceMetric;
         float3 texelSurfacePosition;
-        FerrofluidPrepareHeightMetric(input.uv, position, surfaceMetric, texelSurfacePosition);
+        float2 candidateUv = input.uv;
+        if (_PrimitiveFieldAtlas > 0.5)
+        {
+            texelSurfacePosition = FerrofluidSphereAtlasPosition(input.uv);
+            // The outer corners lie outside the Lambert disk and cannot enter a spline footprint.
+            if (abs(texelSurfacePosition.y) > 0.5)
+                return 0.0;
+
+            if (_SurfaceShapeMode < 1.5)
+                texelSurfacePosition = FerrofluidProjectPrimitive(texelSurfacePosition, _SurfaceShapeMode, _SurfaceRoundness);
+
+            candidateUv = FerrofluidPrimitiveSurfaceUv(texelSurfacePosition, _PrimitiveYawCosSin);
+            position = 0.0;
+            surfaceMetric = 0.0;
+        }
+        else
+        {
+            FerrofluidPrepareHeightMetric(input.uv, position, surfaceMetric, texelSurfacePosition);
+        }
 
         float resultDistance = 1.0;
         float nearestDistance = 10000000000.0;
@@ -1090,7 +1152,7 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
     #else
         if (_SurfaceShapeMode > 0.5)
         {
-            int2 cell = min((int2)floor(input.uv * _CoarseCandidateSize), (int)_CoarseCandidateSize - 1);
+            int2 cell = min((int2)floor(candidateUv * _CoarseCandidateSize), (int)_CoarseCandidateSize - 1);
             int primitiveIds[16];
             [unroll]
             for (uint block = 0u; block < 4u; block++)
@@ -1317,6 +1379,7 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
             CGPROGRAM
             #pragma vertex FerrofluidBlitVertex
             #pragma fragment FerrofluidForceFragment
+            #pragma multi_compile_local _ FERROFLUID_SITE_VELOCITY
             ENDCG
         }
 
@@ -1428,6 +1491,16 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
             CGPROGRAM
             #pragma vertex FerrofluidBlitVertex
             #pragma fragment FerrofluidSlabForceFragment
+            #pragma multi_compile_local _ FERROFLUID_SITE_VELOCITY
+            ENDCG
+        }
+
+        Pass
+        {
+            Name "SITE_KINEMATICS"
+            CGPROGRAM
+            #pragma vertex FerrofluidCandidateTriangle
+            #pragma fragment FerrofluidSiteKinematicsFragment
             ENDCG
         }
 

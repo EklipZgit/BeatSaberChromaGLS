@@ -6,6 +6,10 @@ RWStructuredBuffer<uint> _NeighborSlabs;
 uint _ParticleCount;
 uint _ParticleTextureSize;
 groupshared uint slabs[FERROFLUID_SLABS_PER_WORD];
+
+// Green's Particle Simulation using CUDA describes spatial binning for neighbor searches.
+// This kernel records occupancy in per-axis bit masks. The force pass tests exact distances.
+// https://developer.download.nvidia.com/compute/DevZone/C/html_x64/5_Simulations/particles/doc/particles.pdf
 [numthreads(32, 1, 1)]
 void BuildNeighborSlabs(uint3 tid : SV_DispatchThreadID, uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 {

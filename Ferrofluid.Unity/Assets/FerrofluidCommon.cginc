@@ -52,20 +52,26 @@ float3 FerrofluidPrimitiveSphereDirection(float2 uv, float2 yawCosSin)
         (normalized.z * yawCosSin.x) - (normalized.x * yawCosSin.y));
 }
 
-float3 FerrofluidPrimitiveBasePosition(float2 uv, float shapeMode, float roundness, float2 yawCosSin)
+float3 FerrofluidProjectPrimitive(float3 direction, float shapeMode, float roundness)
 {
-    float3 sphereDirection = FerrofluidPrimitiveSphereDirection(uv, yawCosSin);
     if (shapeMode > 1.5)
-    {
-        return sphereDirection * 0.5;
-    }
+        return normalize(direction) * 0.5;
 
+    // The cube is a superellipsoid. Radial scaling puts the point on its implicit surface.
+    // See Barr, Superquadrics and Angle-Preserving Transformations.
+    // https://authors.library.caltech.edu/records/rtr62-f2882
     float exponent = lerp(8.0, 2.0, saturate(roundness));
-    float3 poweredDirection = pow(abs(sphereDirection), exponent);
+    float3 poweredDirection = pow(abs(direction), exponent);
     float radialNorm = pow(
         poweredDirection.x + poweredDirection.y + poweredDirection.z,
         1.0 / exponent);
-    return (sphereDirection / max(radialNorm, 0.000001)) * 0.5;
+    return (direction / max(radialNorm, 0.000001)) * 0.5;
+}
+
+float3 FerrofluidPrimitiveBasePosition(float2 uv, float shapeMode, float roundness, float2 yawCosSin)
+{
+    float3 direction = FerrofluidPrimitiveSphereDirection(uv, yawCosSin);
+    return shapeMode > 1.5 ? direction * 0.5 : FerrofluidProjectPrimitive(direction, shapeMode, roundness);
 }
 
 float2 FerrofluidPrimitiveSurfaceUv(float3 world, float2 yawCosSin)
@@ -82,6 +88,26 @@ float2 FerrofluidPrimitiveSurfaceUv(float3 world, float2 yawCosSin)
     }
 
     return (p * 0.5) + 0.5;
+}
+
+// Two overlapping Lambert azimuthal equal-area charts sample radial directions for both
+// primitives. The extra border covers the full spline footprint throughout the equator blend.
+// Snyder, Map Projections, section 24. https://pubs.usgs.gov/pp/1395/report.pdf#page=197
+static const float FerrofluidSphereAtlasHalfSpan = 1.32;
+static const float FerrofluidSphereAtlasOverlap = 0.08;
+
+float3 FerrofluidSphereAtlasPosition(float2 atlasUv)
+{
+    float hemisphere = atlasUv.x < 0.5 ? 1.0 : -1.0;
+    float2 p = (float2(frac(atlasUv.x * 2.0), atlasUv.y) * 2.0 - 1.0) * FerrofluidSphereAtlasHalfSpan;
+    float radiusSquared = dot(p, p);
+    float2 xz = p * sqrt(max(2.0 - radiusSquared, 0.0));
+    return 0.5 * float3(xz.x, hemisphere * (1.0 - radiusSquared), xz.y);
+}
+
+float3 FerrofluidPrimitiveVelocityKick(float3 position, float3 linearKick, float3 angularKick)
+{
+    return linearKick + cross(angularKick, position);
 }
 
 float4 LoadFerrofluidTexel(sampler2D textureSampler, int index)
@@ -149,6 +175,8 @@ float FerrofluidPrimitiveNormalInertialAcceleration(
     float shapeMode,
     float roundness)
 {
+    // Neil's Classical Mechanics notes derive the rotating-frame acceleration terms.
+    // https://etneil.github.io/class_mech_notes/part2/non_inertial.html
     float3 a = -linearAcceleration
         - cross(angularAcceleration, position)
         - cross(angularVelocity, cross(angularVelocity, position))
@@ -173,11 +201,33 @@ float FerrofluidPrimitiveNormalInertialAcceleration(
     return dot(a, normal) + curvature;
 }
 
+float FerrofluidSolveProgressiveSpring(float load, float linearCoefficient, float nonlinear, bool quadraticExtension)
+{
+    if (load <= 0.0)
+        return load / linearCoefficient;
+
+    if (quadraticExtension)
+        return (2.0 * load) / (linearCoefficient + sqrt((linearCoefficient * linearCoefficient) + (4.0 * nonlinear * load)));
+
+    // A*x + B*x^3 = C is monotone for positive C.
+    float next = min(load / linearCoefficient, pow(load / nonlinear, 1.0 / 3.0));
+    [unroll]
+    for (int iteration = 0; iteration < 4; iteration++)
+    {
+        next -= ((linearCoefficient * next) + (nonlinear * next * next * next) - load)
+            / (linearCoefficient + (3.0 * nonlinear * next * next));
+    }
+
+    return next;
+}
+
 // Progressive inertial material: compression is softer than extension, which stiffens without
 // clipping height differences (cube 200k*x^2 for a visible spin gradient, sphere 400k*x^3
 // calibration). Keep outward recovery from compression viscous even under curvature loads, but
 // let inward impacts act quickly. The step is implicit because the stiff nonlinear term needs
 // stable handling at high spin without extra substeps.
+// For the implicit spring-damper step, see Catto, Soft Constraints.
+// https://box2d.org/files/ErinCatto_SoftConstraints_GDC2011.pdf
 // Returns the next inertial offset and its velocity in spring units.
 float2 FerrofluidPrimitiveInertialSpringStep(
     float offset,
@@ -208,27 +258,7 @@ float2 FerrofluidPrimitiveInertialSpringStep(
     float linearCoefficient = 1.0 + (damping * deltaTime)
         + ((constant <= 0.0 ? 2.0 : 20.0) * springStrength * deltaTime * deltaTime);
     float nonlinear = (quadraticExtension ? 200.0 : 400.0) * springStrength * deltaTime * deltaTime;
-    float next;
-    if (constant <= 0.0)
-    {
-        next = constant / linearCoefficient;
-    }
-    else if (quadraticExtension)
-    {
-        next = (2.0 * constant) / (linearCoefficient + sqrt((linearCoefficient * linearCoefficient) + (4.0 * nonlinear * constant)));
-    }
-    else
-    {
-        // A*x + B*x^3 = C is monotone for positive C.
-        next = min(constant / linearCoefficient, pow(constant / nonlinear, 1.0 / 3.0));
-        [unroll]
-        for (int iteration = 0; iteration < 4; iteration++)
-        {
-            next -= ((linearCoefficient * next) + (nonlinear * next * next * next) - constant)
-                / (linearCoefficient + (3.0 * nonlinear * next * next));
-        }
-    }
-
+    float next = FerrofluidSolveProgressiveSpring(constant, linearCoefficient, nonlinear, quadraticExtension);
     return float2(next, (next - offset) / deltaTime);
 }
 
