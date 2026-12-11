@@ -1,10 +1,14 @@
 #pragma kernel BuildNeighborSlabs
 #pragma kernel MeasurePrimitiveDisplacement
+#pragma kernel BuildPrimitiveCandidateQueries
+#pragma kernel FindPrimitiveCandidates
+#pragma kernel SolvePrimitiveStep
+#define FERROFLUID_COMPUTE
+#include "FerrofluidCommon.cginc"
 #include "FerrofluidNeighborSlabs.hlsl"
 Texture2D<float4> _SiteSurfaceTex;
 RWStructuredBuffer<uint> _NeighborSlabs;
 uint _ParticleCount;
-uint _ParticleTextureSize;
 groupshared uint slabs[FERROFLUID_SLABS_PER_WORD];
 
 // Green's Particle Simulation using CUDA describes spatial binning for neighbor searches.
@@ -19,7 +23,8 @@ void BuildNeighborSlabs(uint3 tid : SV_DispatchThreadID, uint3 group : SV_GroupI
     GroupMemoryBarrierWithGroupSync();
     if (tid.x < _ParticleCount)
     {
-        uint2 texel = uint2(tid.x % _ParticleTextureSize, tid.x / _ParticleTextureSize);
+        uint texSize = (uint)_ParticleTextureSize;
+        uint2 texel = uint2(tid.x % texSize, tid.x / texSize);
         uint3 first, last;
         FerrofluidSlabRange(_SiteSurfaceTex.Load(int3(texel, 0)), first, last);
         uint bit = 1u << lane;
@@ -47,9 +52,10 @@ groupshared float2 displacementBounds[64];
 void MeasurePrimitiveDisplacement(uint lane : SV_GroupIndex)
 {
     float2 maximum = 0.0;
+    uint texSize = (uint)_ParticleTextureSize;
     for (uint site = lane; site < _ParticleCount; site += 64)
     {
-        uint2 texel = uint2(site % _ParticleTextureSize, site / _ParticleTextureSize);
+        uint2 texel = uint2(site % texSize, site / texSize);
         float2 displacement = float2(_SpringStateTex.Load(int3(texel, 0)).x, _SiteBulgeTex.Load(int3(texel, 0)).w);
         maximum = max(maximum, abs(displacement));
     }
@@ -66,4 +72,684 @@ void MeasurePrimitiveDisplacement(uint lane : SV_GroupIndex)
 
     if (lane == 0)
         _SurfaceDisplacementBounds[0] = displacementBounds[0];
+}
+
+uint _CoarseCandidateSize;
+float _SurfaceShapeMode;
+float _SurfaceRoundness;
+float2 _PrimitiveYawCosSin;
+float _PrimitiveCellMetric;
+float _HeightMapScale;
+RWStructuredBuffer<float3> _PrimitiveCandidateQueries;
+RWStructuredBuffer<FerrofluidPrimitiveCandidateTile> _PrimitiveCandidateBuffer;
+groupshared float4 candidateSites[256];
+groupshared float candidateMinSpacing[64];
+
+// Precompute each candidate tile's query point once per shape change instead of per dispatch.
+[numthreads(8, 8, 1)]
+void BuildPrimitiveCandidateQueries(uint3 tid : SV_DispatchThreadID)
+{
+    if (tid.x >= _CoarseCandidateSize || tid.y >= _CoarseCandidateSize)
+        return;
+
+    float2 centerUv = (float2(tid.xy) + 0.5) / (float)_CoarseCandidateSize;
+    _PrimitiveCandidateQueries[tid.y * _CoarseCandidateSize + tid.x] =
+        FerrofluidPrimitiveBasePosition(centerUv, _SurfaceShapeMode, _SurfaceRoundness, _PrimitiveYawCosSin);
+}
+
+uint PackIdPair(int a, int b)
+{
+    uint ua = a < 0 ? 0xFFFFu : (uint)a;
+    uint ub = b < 0 ? 0xFFFFu : (uint)b;
+    return ua | (ub << 16);
+}
+
+#define FERRO_CS(a, b) { int lo = min(a, b); int hi = max(a, b); a = lo; b = hi; }
+#define FERRO_INSERT_TOP(pd, pidPrev, nd, nidNext) if (dist < pd) { nd = pd; nidNext = pidPrev; pd = dist; pidPrev = pid; }
+
+// Keep the top-17 strictly in scalar registers so FXC emits no indexable temps.
+[numthreads(8, 8, 1)]
+void FindPrimitiveCandidates(uint lane : SV_GroupIndex, uint3 tid : SV_DispatchThreadID)
+{
+    uint tileIndex = tid.y * _CoarseCandidateSize + tid.x;
+    bool active = tid.x < _CoarseCandidateSize && tid.y < _CoarseCandidateSize;
+    float3 surface = active ? _PrimitiveCandidateQueries[tileIndex] : 0.0;
+
+    float d0 = 1e20, d1 = 1e20, d2 = 1e20, d3 = 1e20;
+    float d4 = 1e20, d5 = 1e20, d6 = 1e20, d7 = 1e20;
+    float d8 = 1e20, d9 = 1e20, d10 = 1e20, d11 = 1e20;
+    float d12 = 1e20, d13 = 1e20, d14 = 1e20, d15 = 1e20;
+    float d16 = 1e20;
+    int id0 = -1, id1 = -1, id2 = -1, id3 = -1;
+    int id4 = -1, id5 = -1, id6 = -1, id7 = -1;
+    int id8 = -1, id9 = -1, id10 = -1, id11 = -1;
+    int id12 = -1, id13 = -1, id14 = -1, id15 = -1;
+    int id16 = -1;
+    float localMinSpacing = 1e10;
+    [loop]
+    for (uint chunkStart = 0; chunkStart < _ParticleCount; chunkStart += 256u)
+    {
+        uint chunkCount = min(256u, _ParticleCount - chunkStart);
+        for (uint i = lane; i < chunkCount; i += 64u)
+        {
+            uint siteId = chunkStart + i;
+            uint texSize = (uint)_ParticleTextureSize;
+            uint2 texel = uint2(siteId % texSize, siteId / texSize);
+            float4 site = _SiteSurfaceTex.Load(int3(texel, 0));
+            float spacing = max(site.w, 0.0001);
+            float invSpacing = 1.0 / spacing;
+            candidateSites[i] = float4(site.xyz, invSpacing * invSpacing);
+            localMinSpacing = min(localMinSpacing, spacing);
+        }
+
+        GroupMemoryBarrierWithGroupSync();
+        if (active)
+        {
+            [loop]
+            for (uint k = 0; k < chunkCount; k++)
+            {
+                float4 site = candidateSites[k];
+                float3 delta = surface - site.xyz;
+                float dist = dot(delta, delta) * site.w;
+                if (dist < d16)
+                {
+                    int pid = (int)(chunkStart + k);
+                    d16 = dist;
+                    id16 = pid;
+                    FERRO_INSERT_TOP(d15, id15, d16, id16)
+                    FERRO_INSERT_TOP(d14, id14, d15, id15)
+                    FERRO_INSERT_TOP(d13, id13, d14, id14)
+                    FERRO_INSERT_TOP(d12, id12, d13, id13)
+                    FERRO_INSERT_TOP(d11, id11, d12, id12)
+                    FERRO_INSERT_TOP(d10, id10, d11, id11)
+                    FERRO_INSERT_TOP(d9, id9, d10, id10)
+                    FERRO_INSERT_TOP(d8, id8, d9, id9)
+                    FERRO_INSERT_TOP(d7, id7, d8, id8)
+                    FERRO_INSERT_TOP(d6, id6, d7, id7)
+                    FERRO_INSERT_TOP(d5, id5, d6, id6)
+                    FERRO_INSERT_TOP(d4, id4, d5, id5)
+                    FERRO_INSERT_TOP(d3, id3, d4, id4)
+                    FERRO_INSERT_TOP(d2, id2, d3, id3)
+                    FERRO_INSERT_TOP(d1, id1, d2, id2)
+                    FERRO_INSERT_TOP(d0, id0, d1, id1)
+                }
+            }
+        }
+
+        GroupMemoryBarrierWithGroupSync();
+    }
+
+    candidateMinSpacing[lane] = localMinSpacing;
+    GroupMemoryBarrierWithGroupSync();
+    [unroll]
+    for (uint stride = 32; stride > 0; stride >>= 1)
+    {
+        if (lane < stride)
+            candidateMinSpacing[lane] = min(candidateMinSpacing[lane], candidateMinSpacing[lane + stride]);
+        GroupMemoryBarrierWithGroupSync();
+    }
+
+    if (!active)
+        return;
+
+    // Match the raster path's ascending-ID accumulation order. Batcher odd-even mergesort,
+    // 63 comparators, pure register min/max with no indexable temps.
+    FERRO_CS(id0, id1) FERRO_CS(id2, id3) FERRO_CS(id0, id2) FERRO_CS(id1, id3)
+    FERRO_CS(id1, id2) FERRO_CS(id4, id5) FERRO_CS(id6, id7) FERRO_CS(id4, id6)
+    FERRO_CS(id5, id7) FERRO_CS(id5, id6) FERRO_CS(id0, id4) FERRO_CS(id2, id6)
+    FERRO_CS(id2, id4) FERRO_CS(id1, id5) FERRO_CS(id3, id7) FERRO_CS(id3, id5)
+    FERRO_CS(id1, id2) FERRO_CS(id3, id4) FERRO_CS(id5, id6) FERRO_CS(id8, id9)
+    FERRO_CS(id10, id11) FERRO_CS(id8, id10) FERRO_CS(id9, id11) FERRO_CS(id9, id10)
+    FERRO_CS(id12, id13) FERRO_CS(id14, id15) FERRO_CS(id12, id14) FERRO_CS(id13, id15)
+    FERRO_CS(id13, id14) FERRO_CS(id8, id12) FERRO_CS(id10, id14) FERRO_CS(id10, id12)
+    FERRO_CS(id9, id13) FERRO_CS(id11, id15) FERRO_CS(id11, id13) FERRO_CS(id9, id10)
+    FERRO_CS(id11, id12) FERRO_CS(id13, id14) FERRO_CS(id0, id8) FERRO_CS(id4, id12)
+    FERRO_CS(id4, id8) FERRO_CS(id2, id10) FERRO_CS(id6, id14) FERRO_CS(id6, id10)
+    FERRO_CS(id2, id4) FERRO_CS(id6, id8) FERRO_CS(id10, id12) FERRO_CS(id1, id9)
+    FERRO_CS(id5, id13) FERRO_CS(id5, id9) FERRO_CS(id3, id11) FERRO_CS(id7, id15)
+    FERRO_CS(id7, id11) FERRO_CS(id3, id5) FERRO_CS(id7, id9) FERRO_CS(id11, id13)
+    FERRO_CS(id1, id2) FERRO_CS(id3, id4) FERRO_CS(id5, id6) FERRO_CS(id7, id8)
+    FERRO_CS(id9, id10) FERRO_CS(id11, id12) FERRO_CS(id13, id14)
+
+    FerrofluidPrimitiveCandidateTile tile;
+    tile.packedIds0 = uint4(
+        PackIdPair(id0, id1),
+        PackIdPair(id2, id3),
+        PackIdPair(id4, id5),
+        PackIdPair(id6, id7));
+    tile.packedIds1 = uint4(
+        PackIdPair(id8, id9),
+        PackIdPair(id10, id11),
+        PackIdPair(id12, id13),
+        PackIdPair(id14, id15));
+    tile.bounds = float2((sqrt(d16) * _PrimitiveCellMetric) * _HeightMapScale, candidateMinSpacing[0]);
+    _PrimitiveCandidateBuffer[tileIndex] = tile;
+}
+
+// Single-dispatch primitive solver: kinematics, slabs, pressure + exact neighbor list,
+// force, integrate, and sphere compression all share one thread group.
+float _PrimitivePressureSpacing;
+float _PrimitiveRestDensityReady;
+float _H;
+float _HSQ;
+float _Mass;
+float _RestDensity;
+float _GasConstant;
+float _Viscosity;
+float _Poly6;
+float _SpikyGradient;
+float _ViscosityLaplacian;
+float _DeltaTimeMilliseconds;
+float _PointerStrength;
+float _SecondaryMagneticFieldStrength;
+float _PointerRadius;
+float _MaximumSlide;
+float _SlideFraction;
+float _SlideFalloffExponent;
+float _Elasticity;
+float _Damping;
+float _PrimitiveHomeElasticityGain;
+float _PrimitiveHomeQuadraticGain;
+float _PrimitiveHomeFarStretchGain;
+float _PrimitiveHomeSoftRange;
+float _PrimitiveHomeTravelLimit;
+float _PrimitiveHomeDampingGain;
+float _SphereTransportStepScale;
+float _SphereCompressionStrength;
+float _SphereCompressionEnabled;
+float3 _PrimitiveMagnetPosition;
+float3 _PrimitiveHandPosition;
+float3 _PrimitiveLinearVelocityDelta;
+float3 _PrimitiveAngularVelocityDelta;
+float3 _PrimitivePreviousAngularVelocity;
+float3 _PrimitiveAngularVelocity;
+float4x4 _PrimitiveFrameRotation;
+
+Texture2D<float4> _StateTex;
+Texture2D<float4> _RestPositionTex;
+Texture2D<float4> _RestSurfaceTex;
+RWTexture2D<float4> _NextStateOut;
+RWTexture2D<float4> _DensityPressureOut;
+RWTexture2D<float4> _ForceOut;
+RWTexture2D<float4> _SiteSurfaceOut;
+RWTexture2D<float4> _SiteVelocityOut;
+RWStructuredBuffer<uint> _ExactNeighbors;
+
+groupshared float4 solverSites[512];
+groupshared float3 solverVelocities[512];
+groupshared float2 solverDensityPressure[512];
+groupshared uint solverSlabs[16 * FERROFLUID_SLABS_PER_WORD];
+
+float2 FerrofluidComputeTangentToChart(float3 physical, float3 jx, float3 jy)
+{
+    float jxx = dot(jx, jx);
+    float jxy = dot(jx, jy);
+    float jyy = dot(jy, jy);
+    float inverse = 1.0 / max((jxx * jyy) - (jxy * jxy), 0.0000001);
+    return float2(
+        ((jyy * dot(physical, jx)) - (jxy * dot(physical, jy))) * inverse,
+        ((jxx * dot(physical, jy)) - (jxy * dot(physical, jx))) * inverse);
+}
+
+float3 FerrofluidComputePrimitiveSlide(float3 home, float3 normal, float spacing, float3 magnet, float strength)
+{
+    float3 delta = magnet - home;
+    float distance = length(delta);
+    float physicalScale = max(spacing / 0.64, 0.0001);
+    float fieldDistance = distance / physicalScale;
+    float slideProfile = strength * _SlideFraction
+        * pow(max(0.0, 1.0 - (fieldDistance / _PointerRadius)), _SlideFalloffExponent);
+    float3 tangent = delta - (normal * dot(delta, normal));
+    float tangentLength = length(tangent);
+    return tangent / max(tangentLength, 0.000001)
+        * min(tangentLength, _MaximumSlide * slideProfile * physicalScale);
+}
+
+float3 FerrofluidComputeRetractToHome(float3 trialPosition, float3 home, float bound, out bool capped)
+{
+    float3 offset = trialPosition - home;
+    capped = dot(offset, offset) > bound * bound;
+    if (!capped)
+        return trialPosition;
+
+    if (_SurfaceShapeMode > 1.5)
+    {
+        // At radius 0.5, a chord of length b subtends cos(angle) = 1 - 2b^2.
+        float3 homeNormal = home * 2.0;
+        float cosine = 1.0 - (2.0 * bound * bound);
+        float3 tangent = trialPosition - (homeNormal * dot(homeNormal, trialPosition));
+        float3 tangentDirection = tangent * rsqrt(max(dot(tangent, tangent), 1e-12));
+        float sine = sqrt(1.0 - (cosine * cosine));
+        return normalize((homeNormal * cosine) + (tangentDirection * sine)) * 0.5;
+    }
+
+    float low = 0.0;
+    float high = 1.0;
+    float3 best = home;
+    [unroll]
+    for (int iteration = 0; iteration < 6; iteration++)
+    {
+        float middle = (low + high) * 0.5;
+        float3 candidate = FerrofluidProjectPrimitive(lerp(home, trialPosition, middle), _SurfaceShapeMode, _SurfaceRoundness);
+        float3 displacement = candidate - home;
+        if (dot(displacement, displacement) <= bound * bound)
+        {
+            best = candidate;
+            low = middle;
+        }
+        else
+            high = middle;
+    }
+
+    return best;
+}
+
+uint FerrofluidComputeSlabNeighbors(uint word, uint3 first, uint3 last)
+{
+    uint mask = ~0u;
+    [unroll]
+    for (uint axis = 0; axis < 3; axis++)
+    {
+        uint axisMask = 0;
+        [loop]
+        for (uint slab = first[axis]; slab <= last[axis]; slab++)
+            axisMask |= solverSlabs[word * FERROFLUID_SLABS_PER_WORD + axis * FERROFLUID_SLAB_COUNT + slab];
+        mask &= axisMask;
+    }
+
+    return mask;
+}
+
+// Ascending IDs keep the pressure and force accumulation order identical to the raster path.
+int FerrofluidComputeNextNeighbor(int previous, uint3 first, uint3 last, inout uint word, inout uint bits)
+{
+    [loop]
+    while (bits == 0)
+    {
+        if (word >= ((uint)_ParticleCount + 31u) / 32u)
+            return _ParticleCount;
+        bits = FerrofluidComputeSlabNeighbors(word++, first, last);
+    }
+
+    int result = (int)((word - 1u) * 32u) + firstbitlow(bits);
+    bits &= bits - 1u;
+    return result;
+}
+
+void FerrofluidSolverInsertSlabs(uint id, uint3 qFirst, uint3 qLast)
+{
+    uint bit = 1u << (id & 31u);
+    uint wordBase = (id >> 5) * FERROFLUID_SLABS_PER_WORD;
+    [unroll]
+    for (uint axis = 0; axis < 3; axis++)
+    {
+        [loop]
+        for (uint slab = qFirst[axis]; slab <= qLast[axis]; slab++)
+            InterlockedOr(solverSlabs[wordBase + axis * FERROFLUID_SLAB_COUNT + slab], bit);
+    }
+}
+
+// Half contact radius per site: strict conservative superset of |A - B| < 0.4 * (w_A + w_B).
+void FerrofluidCompressionSlabRange(float4 site, out uint3 first, out uint3 last)
+{
+    float radius = 0.4 * max(site.w, 0.0001) + 0.00001;
+    first = FerrofluidSlabIndex(site.xyz - radius);
+    last = FerrofluidSlabIndex(site.xyz + radius);
+}
+
+[numthreads(512, 1, 1)]
+void SolvePrimitiveStep(uint id : SV_GroupIndex)
+{
+    bool active = id < _ParticleCount;
+    uint texSize = (uint)_ParticleTextureSize;
+    uint2 texel = uint2(id % texSize, id / texSize);
+    uint wordCount = (_ParticleCount + 31u) >> 5;
+    uint totalSlabs = wordCount * FERROFLUID_SLABS_PER_WORD;
+
+    for (uint s = id; s < totalSlabs; s += 512u)
+        solverSlabs[s] = 0;
+
+    float4 state = 0.0;
+    float3 live = 0.0;
+    float3 liveNormal = float3(0.0, 1.0, 0.0);
+    float3 jx = float3(1.0, 0.0, 0.0);
+    float3 jy = float3(0.0, 0.0, 1.0);
+    float restSpacing = 0.0001;
+    float3 home = 0.0;
+    float3 homeNormal = float3(0.0, 1.0, 0.0);
+    if (active)
+    {
+        state = _StateTex.Load(int3(texel, 0));
+        float2 restPosition = _RestPositionTex.Load(int3(texel, 0)).xy;
+        restSpacing = _RestSurfaceTex.Load(int3(texel, 0)).w;
+        FerrofluidPrimitiveFrame(state.xy, _SurfaceShapeMode, _SurfaceRoundness, _PrimitiveYawCosSin, live, liveNormal, jx, jy);
+        float3 homeJx;
+        float3 homeJy;
+        FerrofluidPrimitiveFrame(restPosition, _SurfaceShapeMode, _SurfaceRoundness, _PrimitiveYawCosSin, home, homeNormal, homeJx, homeJy);
+        solverSites[id] = float4(live, restSpacing);
+        solverVelocities[id] = (jx * state.z) + (jy * state.w);
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+    if (active)
+    {
+        uint3 insertFirst, insertLast;
+        FerrofluidSlabRange(solverSites[id], insertFirst, insertLast);
+        FerrofluidSolverInsertSlabs(id, insertFirst, insertLast);
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+
+    // Pressure + exact shared neighbor list in ascending ID order.
+    uint exactCount = 0u;
+    bool exactOverflow = false;
+    float density = 0.0;
+    float pressure = 0.0;
+    if (active)
+    {
+        float4 surface = solverSites[id];
+        uint3 first, last;
+        FerrofluidSlabRange(surface, first, last);
+        density = _Mass * _Poly6 * _HSQ * _HSQ * _HSQ;
+        uint word = 0, bits = 0;
+        int neighborId = -1;
+        [loop]
+        while (true)
+        {
+            neighborId = FerrofluidComputeNextNeighbor(neighborId, first, last, word, bits);
+            if (neighborId >= (int)_ParticleCount)
+                break;
+            if (neighborId != (int)id)
+            {
+                float4 neighborSurface = solverSites[neighborId];
+                float pairScale = _PrimitivePressureSpacing / max((surface.w + neighborSurface.w) * 0.5, 0.0001);
+                float3 delta = (neighborSurface.xyz - surface.xyz) * pairScale;
+                float radiusSquared = dot(delta, delta);
+                if (radiusSquared < _HSQ)
+                {
+                    float remainder = max(0.0, _HSQ - radiusSquared);
+                    density += _Mass * _Poly6 * remainder * remainder * remainder;
+                    if (radiusSquared >= 0.0000000001)
+                    {
+                        if (exactCount < 32u)
+                            _ExactNeighbors[(id * 32u) + exactCount] = (uint)neighborId;
+                        else
+                            exactOverflow = true;
+                        exactCount++;
+                    }
+                }
+            }
+        }
+
+        if (_PrimitiveRestDensityReady > 0.5)
+        {
+            // The baked density is the site's resting reference. A global threshold below self density cannot produce attraction.
+            float restDensity = _RestPositionTex.Load(int3(texel, 0)).z;
+            pressure = _GasConstant * (density - restDensity);
+        }
+        else
+        {
+            pressure = max(_GasConstant * (density - _RestDensity), 0.0);
+        }
+
+        solverDensityPressure[id] = float2(density, pressure);
+        _DensityPressureOut[texel] = float4(density, pressure, 0.0, 0.0);
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+
+    // Force reuses the exact list unless a site overflowed 32 entries.
+    float2 chartForce = 0.0;
+    if (active)
+    {
+        float4 surface = solverSites[id];
+        float scale = _PrimitivePressureSpacing / max(restSpacing, 0.0001);
+        float3 physicalVelocity = solverVelocities[id];
+        float2 densityPressure = solverDensityPressure[id];
+        float3 surfaceForce = 0.0;
+        uint3 first, last;
+        if (exactOverflow)
+            FerrofluidSlabRange(surface, first, last);
+        uint word = 0, bits = 0;
+        int neighborId = -1;
+        uint iterations = exactOverflow ? _ParticleCount : exactCount;
+        [loop]
+        for (uint k = 0; k < iterations; k++)
+        {
+            neighborId = exactOverflow
+                ? FerrofluidComputeNextNeighbor(neighborId, first, last, word, bits)
+                : (int)_ExactNeighbors[(id * 32u) + k];
+            if (neighborId >= (int)_ParticleCount)
+                break;
+            if (neighborId == (int)id)
+                continue;
+
+            float4 neighborSurface = solverSites[neighborId];
+            float pairScale = _PrimitivePressureSpacing / max((surface.w + neighborSurface.w) * 0.5, 0.0001);
+            float3 surfaceDelta = (neighborSurface.xyz - surface.xyz) * pairScale;
+            float radiusSquared = dot(surfaceDelta, surfaceDelta);
+            if (radiusSquared >= _HSQ || radiusSquared < 0.0000000001)
+                continue;
+
+            float radius = sqrt(radiusSquared);
+            float2 neighborDensityPressure = solverDensityPressure[neighborId];
+            float neighborDensity = max(neighborDensityPressure.x, 0.000000001);
+            float kernelRemainder = max(0.0, _H - radius);
+            float pressureWeight = (_SpikyGradient * kernelRemainder * kernelRemainder) / radius;
+            float pairPressure = (densityPressure.y + neighborDensityPressure.y) * 0.5;
+            if (_PrimitiveRestDensityReady > 0.5)
+            {
+                // Sparse neighborhoods attract stretched pairs, but compressed pairs must still separate rather than form tensile clumps.
+                float relativeStretch = (radius / _PrimitivePressureSpacing) - 1.0;
+                pairPressure = max(pairPressure, 0.0) + (min(pairPressure, 0.0) * relativeStretch);
+            }
+
+            float pressureScale = _Mass * (pairPressure / neighborDensity) * pressureWeight;
+            float viscosityWeight = _ViscosityLaplacian * (1.0 - (radius / _H));
+            float viscosityScale = _Viscosity * _Mass * viscosityWeight / neighborDensity;
+            float3 neighborVelocity = solverVelocities[neighborId];
+            float3 surfaceVelocityDelta = (neighborVelocity - physicalVelocity) * scale;
+            surfaceForce += (surfaceDelta * pressureScale) + (surfaceVelocityDelta * viscosityScale);
+        }
+
+        chartForce = FerrofluidComputeTangentToChart(surfaceForce / scale, jx, jy);
+        _ForceOut[texel] = float4(chartForce, 0.0, 0.0);
+    }
+
+    // Integrate: sphere geodesic transport or rotating-body transport, matching the raster pass.
+    float4 nextState = state;
+    float3 newSurface = live;
+    float3 newNormal = liveNormal;
+    float3 newJx = jx;
+    float3 newJy = jy;
+    if (active)
+    {
+        float deltaTime = _DeltaTimeMilliseconds * 0.001;
+        float2 acceleration = chartForce / (density + 0.000000001);
+        float2 velocity = state.zw + (acceleration * deltaTime);
+        float3 slide = FerrofluidComputePrimitiveSlide(home, homeNormal, restSpacing, _PrimitiveMagnetPosition, _PointerStrength)
+            + FerrofluidComputePrimitiveSlide(home, homeNormal, restSpacing, _PrimitiveHandPosition, _SecondaryMagneticFieldStrength);
+        float3 targetSurface = FerrofluidProjectPrimitive(home + slide, _SurfaceShapeMode, _SurfaceRoundness);
+        // The pull direction is the physical tangent, not a chart delta that deforms under folds.
+        float3 homePull = home - live;
+        float3 targetOffset = (targetSurface - home) + (homePull * (3.0 * _PrimitiveHomeElasticityGain));
+        float3 homeOffset = live - home;
+        float homeLimit = _PrimitiveHomeTravelLimit;
+        // Preserve the local spring and add stronger resistance farther beyond its soft range.
+        float stretch = max((length(homeOffset) / homeLimit) - _PrimitiveHomeSoftRange, 0.0);
+        float farStretch = max(stretch - 0.16, 0.0);
+        float extraElasticity = _Elasticity * _PrimitiveHomeElasticityGain * _PrimitiveHomeQuadraticGain
+            * ((stretch * stretch) + (_PrimitiveHomeFarStretchGain * farStretch * farStretch));
+        float homeImpulse = extraElasticity * deltaTime;
+        // The magnet target never expands the configured home limit.
+        float bound = homeLimit;
+        if (_SurfaceShapeMode > 1.5)
+        {
+            float3 relative = (jx * state.z) + (jy * state.w);
+            relative += (jx * acceleration.x + jy * acceleration.y) * deltaTime;
+            relative += targetOffset * _Elasticity * deltaTime;
+            relative = (relative + (homePull * homeImpulse)) / (1.0 + (homeImpulse * deltaTime));
+            relative *= exp(-_Damping * _PrimitiveHomeDampingGain * deltaTime);
+            float3 start = mul((float3x3)_PrimitiveFrameRotation, live);
+            float3 absolute = mul((float3x3)_PrimitiveFrameRotation, relative + cross(_PrimitivePreviousAngularVelocity, live))
+                + FerrofluidPrimitiveVelocityKick(start, _PrimitiveLinearVelocityDelta, _PrimitiveAngularVelocityDelta);
+            float radius = length(live);
+            float3 startNormal = start / radius;
+            absolute -= startNormal * dot(startNormal, absolute);
+            float speed = length(absolute);
+            float angle = speed * (deltaTime * _SphereTransportStepScale) / radius;
+            float3 nextPoint;
+            float3 absoluteNext;
+            if (speed > 0.0)
+            {
+                float cosine = cos(angle);
+                float sine = sin(angle);
+                nextPoint = (start * cosine) + (absolute * (radius * sine / speed));
+                absoluteNext = (absolute * cosine) - (start * (speed * sine / radius));
+            }
+            else
+            {
+                nextPoint = start;
+                absoluteNext = 0.0;
+            }
+
+            float3 relativeNext = absoluteNext - cross(_PrimitiveAngularVelocity, nextPoint);
+            bool capped;
+            float3 boundedSurface = FerrofluidComputeRetractToHome(nextPoint, home, bound, capped);
+            float2 position = (FerrofluidPrimitiveSurfaceUv(boundedSurface, _PrimitiveYawCosSin) * 2.0) - 1.0;
+            FerrofluidPrimitiveFrame(position, _SurfaceShapeMode, _SurfaceRoundness, _PrimitiveYawCosSin, newSurface, newNormal, newJx, newJy);
+            if (capped)
+            {
+                // The capped point belongs to a different body-surface velocity than the
+                // uncapped geodesic endpoint, and the outward constraint impulse is
+                // intentional home enforcement rather than a Coriolis correction.
+                relativeNext -= cross(_PrimitiveAngularVelocity, newSurface - nextPoint);
+                float3 outward = newSurface - home;
+                outward -= newNormal * dot(newNormal, outward);
+                float outwardLength = length(outward);
+                if (outwardLength > 0.000001)
+                {
+                    float3 outwardDirection = outward / outwardLength;
+                    relativeNext -= outwardDirection * max(0.0, dot(relativeNext, outwardDirection));
+                }
+            }
+
+            velocity = FerrofluidComputeTangentToChart(relativeNext, newJx, newJy);
+            nextState = float4(position, velocity);
+        }
+        else
+        {
+            // Body momentum transports the physical tangent velocity: relative-frame rotation,
+            // the linear delta, and the released angular momentum each carry forward at full gain.
+            float3 bodyDelta = FerrofluidPrimitiveVelocityKick(live, _PrimitiveLinearVelocityDelta, _PrimitiveAngularVelocityDelta)
+                + mul((float3x3)_PrimitiveFrameRotation, cross(_PrimitivePreviousAngularVelocity, live))
+                - cross(_PrimitiveAngularVelocity, live);
+            float3 u = mul((float3x3)_PrimitiveFrameRotation, (jx * state.z) + (jy * state.w))
+                + bodyDelta;
+            u -= liveNormal * dot(liveNormal, u);
+            float3 physical = u + (((jx * acceleration.x) + (jy * acceleration.y)) * deltaTime);
+            float3 restoringImpulse = (targetOffset * _Elasticity * deltaTime) + (homePull * homeImpulse);
+            restoringImpulse -= liveNormal * dot(liveNormal, restoringImpulse);
+            physical = (physical + restoringImpulse) / (1.0 + (homeImpulse * deltaTime));
+            physical *= exp(-_Damping * _PrimitiveHomeDampingGain * deltaTime);
+            float3 trial = FerrofluidProjectPrimitive(live + (physical * deltaTime), _SurfaceShapeMode, _SurfaceRoundness);
+            bool capped;
+            float3 boundedSurface = FerrofluidComputeRetractToHome(trial, home, bound, capped);
+            float2 position = (FerrofluidPrimitiveSurfaceUv(boundedSurface, _PrimitiveYawCosSin) * 2.0) - 1.0;
+            FerrofluidPrimitiveFrame(position, _SurfaceShapeMode, _SurfaceRoundness, _PrimitiveYawCosSin, newSurface, newNormal, newJx, newJy);
+            // A site sliding across the rotating surface leaves the body's velocity field: the
+            // Coriolis term removes the body-surface speed gained by that relative motion.
+            physical -= cross(_PrimitiveAngularVelocity, newSurface - live);
+            if (capped)
+            {
+                float3 outward = newSurface - home;
+                outward -= newNormal * dot(newNormal, outward);
+                float outwardLength = length(outward);
+                if (outwardLength > 0.000001)
+                {
+                    float3 outwardDirection = outward / outwardLength;
+                    physical -= outwardDirection * max(0.0, dot(physical, outwardDirection));
+                }
+            }
+
+            velocity = FerrofluidComputeTangentToChart(physical, newJx, newJy);
+            nextState = float4(position, velocity);
+        }
+    }
+
+    // Sphere compression resolves overlaps on the predicted sites, twice.
+    if (_SphereCompressionEnabled > 0.5)
+    {
+        for (int iter = 0; iter < 2; iter++)
+        {
+            for (uint s2 = id; s2 < totalSlabs; s2 += 512u)
+                solverSlabs[s2] = 0;
+
+            GroupMemoryBarrierWithGroupSync();
+            if (active)
+                solverSites[id] = float4(newSurface, restSpacing);
+            GroupMemoryBarrierWithGroupSync();
+            if (active)
+            {
+                uint3 insertFirst, insertLast;
+                FerrofluidCompressionSlabRange(solverSites[id], insertFirst, insertLast);
+                FerrofluidSolverInsertSlabs(id, insertFirst, insertLast);
+            }
+
+            GroupMemoryBarrierWithGroupSync();
+            if (active)
+            {
+                float4 site = solverSites[id];
+                float3 separation = 0.0;
+                uint3 first, last;
+                FerrofluidCompressionSlabRange(site, first, last);
+                uint word = 0, bits = 0;
+                int neighborId = -1;
+                [loop]
+                while (true)
+                {
+                    neighborId = FerrofluidComputeNextNeighbor(neighborId, first, last, word, bits);
+                    if (neighborId >= (int)_ParticleCount)
+                        break;
+
+                    float4 neighbor = solverSites[neighborId];
+                    float3 delta = site.xyz - neighbor.xyz;
+                    float distanceSquared = dot(delta, delta);
+                    float contactDistance = 0.4 * (site.w + neighbor.w);
+                    if (distanceSquared >= contactDistance * contactDistance || distanceSquared < 1e-10)
+                        continue;
+
+                    float distance = sqrt(distanceSquared);
+                    float overlap = contactDistance - distance;
+                    float compressionPressure = exp2(4.0 * (overlap / contactDistance)) - 1.0;
+                    separation += delta * (overlap * (0.12 + (0.032 * compressionPressure)) / distance);
+                }
+
+                if (any(separation != 0.0))
+                {
+                    // Apply the compression to the predicted sites, where the overlap occurred, without storing a stiff spring kick.
+                    float3 cLive, cNormal, cJx, cJy;
+                    FerrofluidPrimitiveFrame(nextState.xy, _SurfaceShapeMode, _SurfaceRoundness, _PrimitiveYawCosSin, cLive, cNormal, cJx, cJy);
+                    float3 cVelocity = (cJx * nextState.z) + (cJy * nextState.w);
+                    float2 restChart = _RestPositionTex.Load(int3(texel, 0)).xy;
+                    float3 cHome = FerrofluidPrimitiveBasePosition((restChart * 0.5) + 0.5, _SurfaceShapeMode, _SurfaceRoundness, _PrimitiveYawCosSin);
+                    bool capped;
+                    float3 next = FerrofluidComputeRetractToHome(
+                        normalize(site.xyz + (separation * _SphereCompressionStrength)) * 0.5, cHome, _PrimitiveHomeTravelLimit, capped);
+                    float2 chart = (FerrofluidPrimitiveSurfaceUv(next, _PrimitiveYawCosSin) * 2.0) - 1.0;
+                    FerrofluidPrimitiveFrame(chart, _SurfaceShapeMode, _SurfaceRoundness, _PrimitiveYawCosSin, newSurface, newNormal, newJx, newJy);
+                    nextState = float4(chart, FerrofluidComputeTangentToChart(cVelocity, newJx, newJy));
+                }
+            }
+
+            GroupMemoryBarrierWithGroupSync();
+        }
+    }
+
+    if (active)
+    {
+        _NextStateOut[texel] = nextState;
+        _SiteSurfaceOut[texel] = float4(newSurface, restSpacing);
+        _SiteVelocityOut[texel] = float4((newJx * nextState.z) + (newJy * nextState.w), 0.0);
+    }
 }

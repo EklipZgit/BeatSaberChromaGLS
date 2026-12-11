@@ -2,6 +2,12 @@
 #define CHROMAGLS_FERROFLUID_NEIGHBOR_SLABS_INCLUDED
 #define FERROFLUID_SLAB_COUNT 16
 #define FERROFLUID_SLABS_PER_WORD (3 * FERROFLUID_SLAB_COUNT)
+struct FerrofluidPrimitiveCandidateTile
+{
+    uint4 packedIds0;
+    uint4 packedIds1;
+    float2 bounds;
+};
 float _NeighborHalfKernelScale;
 uint3 FerrofluidSlabIndex(float3 position)
 {

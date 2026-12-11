@@ -15,7 +15,7 @@ namespace ChromaGLS.Settings
         private static readonly string[] SimulationDeclaredFloatSnapshotProperties =
         {
             "_PrimitivePressureSpacing", "_PrimitiveHomeElasticityGain", "_PrimitiveHomeQuadraticGain",
-            "_PrimitiveHomeSoftRange", "_PrimitiveHomeTravelLimit", "_PrimitiveHomeDampingGain",
+            "_PrimitiveHomeFarStretchGain", "_PrimitiveHomeSoftRange", "_PrimitiveHomeTravelLimit", "_PrimitiveHomeDampingGain",
             "_PrimitiveRestDensityReady", "_PrimitiveCandidatesSorted", "_SphereCompressionStrength", "_SphereTransportStepScale",
         };
 
@@ -46,7 +46,7 @@ namespace ChromaGLS.Settings
         {
             "_EnvironmentTex", "_ThinFilmTex", "_HeightMapTex", "_RestPositionTex",
             "_DensityPressureTex", "_SpringStateTex", "_SurfaceNormalTex", "_SurfacePositionTex",
-            "_MeshPositionTex",
+            "_MeshPositionTex", "_MeshNormalTex",
         };
 
         // Property id -> shader uniform name for every uniform this class applies through an
@@ -181,6 +181,7 @@ namespace ChromaGLS.Settings
             ("_surfaceNormalCache", "_SurfaceNormalTex", "RGBA: rgb=world-space surface normal, a=spike film alpha; only the viewport of _SurfaceNormalLogicalSize + 4 squared is populated"),
             ("_surfacePositionCache", "_SurfacePositionTex", "RGBAF: rgb=world-space position for UV correspondence; uses the same viewport as _SurfaceNormalTex"),
             ("_meshPositionTexture", "_MeshPositionTex", "RGBAF: exact world XYZ per selected mesh grid vertex; only the viewport of resolution+1 squared is populated"),
+            ("_meshNormalTexture", "_MeshNormalTex", "RGBAF per plain-fluid mesh vertex: rgb=world-space normal, a=film height"),
         };
 
         private readonly Dictionary<string, SnapshotUniformValue> _simulationUniforms = new();
@@ -276,6 +277,9 @@ namespace ChromaGLS.Settings
                 channelDescriptions[key] = description;
             snapshot["textureChannelDescriptions"] = channelDescriptions;
             snapshot["textureLayout"] = "RGBA float, row-major, origin at bottom-left texel";
+
+            // Offscreen primitives defer their height and deformation passes; refresh before readback.
+            EnsurePresentationHeightMap();
 
             // Each texture is read back once; the same pixels feed the raw dump and the spike decode.
             var textures = new JObject();
@@ -427,6 +431,8 @@ namespace ChromaGLS.Settings
                 return "_surfacePositionCache";
             if (ReferenceEquals(texture, _meshPositionTexture))
                 return "_meshPositionTexture";
+            if (ReferenceEquals(texture, _meshNormalTexture))
+                return "_meshNormalTexture";
             return JValue.CreateNull();
         }
 
@@ -455,6 +461,7 @@ namespace ChromaGLS.Settings
                 "_surfaceNormalCache" => _surfaceNormalCache,
                 "_surfacePositionCache" => _surfacePositionCache,
                 "_meshPositionTexture" => _meshPositionTexture,
+                "_meshNormalTexture" => _meshNormalTexture,
                 _ => null,
             };
         }

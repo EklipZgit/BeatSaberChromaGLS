@@ -54,8 +54,12 @@ namespace ChromaGLS.Settings
                 IncludeEye(camera, Camera.StereoscopicEye.Right, bodyBounds, shadowBounds, drawsBody, drawsShadow, ref bodyVisible, ref shadowVisible);
             }
 
-            bool shareBodyMesh = false;
+            if (!bodyVisible && !shadowVisible)
+                return;
+
+            simulation.EnsurePresentationHeightMap();
             bool spikePresentation = simulation.SupportsSpikePresentation;
+            bool shareBodyMesh = !spikePresentation;
             if (_useMeshLod && (bodyVisible || (!spikePresentation && shadowVisible)))
                 simulation.UpdatePrimitiveMeshLod(simulation.CalculatePrimitiveScreenHeight(camera));
             if (bodyVisible && spikePresentation)
@@ -73,25 +77,26 @@ namespace ChromaGLS.Settings
                 }
 
                 shareBodyMesh = !simulation.HasClippedSurface && simulation.SurfaceSmoothingWidth == simulation.ShadowSmoothingWidth;
-                if (shareBodyMesh)
-                    simulation.PrepareMeshPositions();
             }
+
+            if (bodyVisible && shareBodyMesh)
+                simulation.PrepareMeshPositions();
 
             // The mask also feeds the toy's reflections, even if its projected floor quad is off screen.
             if (shadow != null && (bodyVisible || shadowVisible))
             {
-                Mesh mesh = !spikePresentation || shareBodyMesh ? simulation.SurfaceMesh : simulation.ShadowOnlyMesh;
+                Mesh mesh = shareBodyMesh ? simulation.SurfaceMesh : simulation.ShadowOnlyMesh;
                 if (_shadowMaskMesh != mesh)
                 {
                     // A spike outside the view can still cast a visible shadow.
-                    if (spikePresentation && !shareBodyMesh)
+                    if (!bodyVisible || !shareBodyMesh)
                         simulation.DisableMeshPositions();
                     shadow.RenderMask(mesh);
                     _shadowMaskMesh = mesh;
                 }
             }
 
-            if (bodyVisible && spikePresentation && !shareBodyMesh)
+            if (bodyVisible && !shareBodyMesh)
                 simulation.PrepareMeshPositions();
         }
 

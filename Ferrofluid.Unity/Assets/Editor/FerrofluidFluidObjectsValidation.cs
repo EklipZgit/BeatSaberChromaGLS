@@ -5,6 +5,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
 using UnityEngine;
+using UnityEngine.Rendering;
 using Object = UnityEngine.Object;
 
 namespace ChromaGLS.FerrofluidBundle
@@ -288,15 +289,98 @@ namespace ChromaGLS.FerrofluidBundle
                     ValidateResources(shapeName, fluid, ferro, failures);
                     ValidateGeometryAndHeightMap(shapeName, config, fluid, ferro, failures);
                     ValidateGpuParity(shapeName, fluid, failures);
+                    ValidateCandidateParity(shapeName, "fluid", fluid, failures);
+                    ValidateCandidateParity(shapeName, "ferro", ferro, failures);
                     ValidateCameraBounds(shapeName, config, fluid, failures);
                     ValidateMeshLod(shapeName, config, fluid, failures);
+                    ValidateFluidMeshCache(shapeName, fluid, failures);
                     FerrofluidSurfaceNormalCacheValidation.ValidateAdaptiveBakes(shapeName, ferro, config, failures);
                 }
 
                 if (failures.Count != 0)
                     throw new Exception($"[FerrofluidPerformanceValidation] {string.Join("; ", failures)}");
 
-                Debug.Log("[FerrofluidPerformanceValidation] PASS: density-only resources, resolution resize, height-map parity, camera bounds, mesh LOD, and adaptive cache bakes verified.");
+                Debug.Log("[FerrofluidPerformanceValidation] PASS: density-only resources, resolution resize, height-map parity, camera bounds, mesh LOD, and mesh and surface cache bakes verified.");
+            }
+
+            private static void ValidateFluidMeshCache(string shapeName, FerrofluidValidationRuntime fluid, List<string> failures)
+            {
+                const string meshCacheKeyword = "FERROFLUID_MESH_POSITIONS";
+                if (SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Direct3D11)
+                    return;
+
+                var surface = (Material)fluid.Get("_surfaceMaterial");
+                var renderer = (MeshRenderer)fluid.Get("_renderer");
+                renderer.transform.SetPositionAndRotation(new Vector3(-0.2f, 0.6f, 1.2f), Quaternion.Euler(22f, 31f, -16f));
+
+                const int resolution = 448;
+                var queries = new Vector2[41];
+                var indices = new int[queries.Length];
+                int side = resolution + 1;
+                for (int sample = 0; sample < queries.Length; sample++)
+                {
+                    int x = sample * 103 % side;
+                    int y = sample * 71 % side;
+                    queries[sample] = new Vector2((float)x / resolution, (float)y / resolution);
+                    indices[sample] = x + y * side;
+                }
+
+                surface.SetFloat("_BulgeFieldStrength", 0f);
+                Color[] neutralPositions = FerrofluidSurfaceProbe.Sample(surface, queries, 0, renderer.localToWorldMatrix);
+                surface.SetFloat("_BulgeFieldStrength", 0.62f);
+                surface.SetFloat("_BulgeAmplification", 1f);
+                surface.SetFloat("_BulgeHeight", 0.1f);
+                surface.SetVector("_MagneticFieldPosition", renderer.transform.TransformPoint(new Vector3(0.14f, 0.08f, -0.55f)));
+                fluid.Invoke("PrepareMeshPositions");
+                if (!surface.IsKeywordEnabled(meshCacheKeyword)
+                    || fluid.Get("_meshPositionTexture") is not RenderTexture positions
+                    || fluid.Get("_meshNormalTexture") is not RenderTexture normals)
+                {
+                    failures.Add($"{shapeName} fluid: the close mesh must cache its positions and shading inputs.");
+                    return;
+                }
+
+                Color[] expectedPositions = FerrofluidSurfaceProbe.Sample(surface, queries, 0, renderer.localToWorldMatrix);
+                Color[] expectedNormals = FerrofluidSurfaceProbe.Sample(surface, queries, 1, renderer.localToWorldMatrix);
+                Color[] cachedPositions = FerrofluidValidationRuntime.Read(positions);
+                Color[] cachedNormals = FerrofluidValidationRuntime.Read(normals);
+                Matrix4x4 worldToLocal = renderer.worldToLocalMatrix;
+                Bounds sampledSurface = new(worldToLocal.MultiplyPoint3x4((Vector4)expectedPositions[0]), Vector3.zero);
+                foreach (Color position in expectedPositions)
+                    sampledSurface.Encapsulate(worldToLocal.MultiplyPoint3x4((Vector4)position));
+                if (sampledSurface.size.x < 0.5f || sampledSurface.size.y < 0.5f || sampledSurface.size.z < 0.5f)
+                    failures.Add($"{shapeName} fluid: the probe must sample the full three-dimensional surface.");
+
+                float maximumBulge = 0f;
+                for (int sample = 0; sample < queries.Length; sample++)
+                {
+                    maximumBulge = Mathf.Max(maximumBulge, Vector4.Distance(expectedPositions[sample], neutralPositions[sample]));
+                    int index = indices[sample];
+                    float positionError = Vector4.Distance(expectedPositions[sample], cachedPositions[index]);
+                    float normalError = Vector4.Distance(expectedNormals[sample], cachedNormals[index]);
+                    if (!float.IsFinite(positionError) || positionError > 0.000002f
+                        || !float.IsFinite(normalError) || normalError > 0.00002f)
+                    {
+                        failures.Add($"{shapeName} fluid: cached grid sample at {queries[sample]} differs from direct vertex shading.");
+                        break;
+                    }
+                }
+                if (maximumBulge < 0.005f)
+                    failures.Add($"{shapeName} fluid: the magnet must visibly deform the surface in sampled positions.");
+
+                fluid.Invoke("UpdatePrimitiveMeshLod", 0.05f);
+                fluid.Invoke("PrepareMeshPositions");
+                if (surface.IsKeywordEnabled(meshCacheKeyword))
+                    failures.Add($"{shapeName} fluid: small meshes must use direct displacement.");
+
+                fluid.Invoke("UpdatePrimitiveMeshLod", 0.75f);
+                fluid.Invoke("PrepareMeshPositions");
+                if (!surface.IsKeywordEnabled(meshCacheKeyword) || !ReferenceEquals(fluid.Get("_meshNormalTexture"), normals))
+                    failures.Add($"{shapeName} fluid: zooming back in must reuse the same cache textures.");
+
+                fluid.Invoke("ReleaseMeshPositions");
+                if (surface.IsKeywordEnabled(meshCacheKeyword) || positions.IsCreated() || normals.IsCreated())
+                    failures.Add($"{shapeName} fluid: releasing the mesh cache must free both targets and disable the shader variant.");
             }
 
             private static void ValidateMeshLod(string shapeName, object config, FerrofluidValidationRuntime fluid, List<string> failures)
@@ -322,6 +406,127 @@ namespace ChromaGLS.FerrofluidBundle
                 fluid.Invoke("UpdatePrimitiveMeshLod", 0.5f);
                 if (!ReferenceEquals(filter.sharedMesh, fullMesh) || !ReferenceEquals(fluid.Get("_currentState"), state))
                     failures.Add($"{shapeName} fluid: raising screen scale must restore the original mesh without replacing simulation state.");
+            }
+
+            private struct CandidateTile
+            {
+                public uint Ids01;
+                public uint Ids23;
+                public uint Ids45;
+                public uint Ids67;
+                public uint Ids89;
+                public uint Ids1011;
+                public uint Ids1213;
+                public uint Ids1415;
+                public float BoundX;
+                public float BoundY;
+            }
+
+            // The compute candidate search must reproduce the raster PRIMITIVE_CANDIDATE_TILES
+            // output exactly: all 16 ascending IDs plus the rank-17 distance bound per tile.
+            private static void ValidateCandidateParity(string shapeName, string label, FerrofluidValidationRuntime runtime, List<string> failures)
+            {
+                if (SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Direct3D11)
+                    return;
+                if (runtime.Get("_primitiveCandidateBuffer") is not ComputeBuffer buffer)
+                {
+                    failures.Add($"{shapeName} {label}: the compute candidate buffer must exist on a compute-capable device.");
+                    return;
+                }
+
+                Material simulation = (Material)runtime.Get("_simulationMaterial");
+                runtime.Invoke("RenderHeightMap", 16f);
+                int size = (int)Mathf.Sqrt(buffer.count);
+                CandidateTile[] tiles = new CandidateTile[buffer.count];
+                buffer.GetData(tiles);
+
+                RenderTexture[] references = new RenderTexture[5];
+                CommandBuffer? commands = null;
+                try
+                {
+                    RenderTargetIdentifier[] targets = new RenderTargetIdentifier[5];
+                    for (int index = 0; index < references.Length; index++)
+                    {
+                        references[index] = new RenderTexture(size, size, 0, RenderTextureFormat.ARGBFloat)
+                        {
+                            filterMode = FilterMode.Point,
+                            wrapMode = TextureWrapMode.Clamp,
+                        };
+                        references[index].Create();
+                        targets[index] = (RenderTargetIdentifier)references[index];
+                    }
+
+                    commands = new CommandBuffer { name = "Candidate parity reference" };
+                    commands.SetRenderTarget(targets, BuiltinRenderTextureType.None);
+                    commands.DrawProcedural(
+                        Matrix4x4.identity,
+                        simulation,
+                        simulation.FindPass("PRIMITIVE_CANDIDATE_TILES"),
+                        MeshTopology.Triangles,
+                        3);
+                    Graphics.ExecuteCommandBuffer(commands);
+                }
+                finally
+                {
+                    commands?.Release();
+                }
+
+                Color[][] referencePixels = new Color[5][];
+                for (int index = 0; index < references.Length; index++)
+                {
+                    referencePixels[index] = FerrofluidValidationRuntime.Read(references[index]);
+                    references[index].Release();
+                    Object.DestroyImmediate(references[index]);
+                }
+
+                int mismatches = 0;
+                float maxBoundDelta = 0f;
+                int firstMismatch = -1;
+                for (int tile = 0; tile < tiles.Length; tile++)
+                {
+                    CandidateTile actual = tiles[tile];
+                    uint[] packed =
+                    {
+                        actual.Ids01, actual.Ids23, actual.Ids45, actual.Ids67,
+                        actual.Ids89, actual.Ids1011, actual.Ids1213, actual.Ids1415,
+                    };
+                    bool mismatch = false;
+                    for (int rank = 0; rank < 16; rank++)
+                    {
+                        int expected = (int)Mathf.Round(referencePixels[rank / 4][tile][rank % 4]);
+                        uint packedId = (packed[rank / 2] >> ((rank % 2) * 16)) & 0xFFFFu;
+                        int id = packedId == 0xFFFFu ? -1 : (int)packedId;
+                        if (id != expected)
+                        {
+                            mismatch = true;
+                            break;
+                        }
+                    }
+
+                    float boundDelta = Mathf.Abs(referencePixels[4][tile].r - actual.BoundX)
+                        + Mathf.Abs(referencePixels[4][tile].g - actual.BoundY);
+                    if (boundDelta > maxBoundDelta)
+                        maxBoundDelta = boundDelta;
+                    if (boundDelta > 0.0001f)
+                        mismatch = true;
+                    if (mismatch)
+                    {
+                        mismatches++;
+                        if (firstMismatch < 0)
+                            firstMismatch = tile;
+                    }
+                }
+
+                if (mismatches != 0)
+                {
+                    CandidateTile first = tiles[firstMismatch];
+                    var expectedIds = new List<int>();
+                    for (int rank = 0; rank < 16; rank++)
+                        expectedIds.Add((int)Mathf.Round(referencePixels[rank / 4][firstMismatch][rank % 4]));
+                    failures.Add($"{shapeName} {label}: compute candidates diverge from raster tiles in {mismatches}/{tiles.Length} tiles (maxBoundDelta={maxBoundDelta:F6}, firstTile={firstMismatch}, " +
+                        $"actual=({first.Ids01:X8},{first.Ids23:X8},{first.Ids45:X8},{first.Ids67:X8},{first.Ids89:X8},{first.Ids1011:X8},{first.Ids1213:X8},{first.Ids1415:X8},b={first.BoundX:F4}/{first.BoundY:F4}), " +
+                        $"expected=({string.Join(",", expectedIds)},b={referencePixels[4][firstMismatch].r:F4}/{referencePixels[4][firstMismatch].g:F4})).");
+                }
             }
 
             private static void ValidateCameraBounds(string shapeName, object config, FerrofluidValidationRuntime fluid, List<string> failures)

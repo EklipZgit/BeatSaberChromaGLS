@@ -13,6 +13,7 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
         [HideInInspector] _SphereTransportStepScale ("Sphere Transport Step Scale", Float) = 1
         [HideInInspector] _PrimitiveHomeElasticityGain ("Primitive Home Elasticity Gain", Float) = 1
         [HideInInspector] _PrimitiveHomeQuadraticGain ("Primitive Home Quadratic Gain", Float) = 65536
+        [HideInInspector] _PrimitiveHomeFarStretchGain ("Primitive Home Far Stretch Gain", Float) = 64
         [HideInInspector] _PrimitiveHomeSoftRange ("Primitive Home Soft Range", Float) = 0.04
         [HideInInspector] _PrimitiveHomeTravelLimit ("Primitive Home Travel Limit", Float) = 0.5
         [HideInInspector] _PrimitiveHomeDampingGain ("Primitive Home Damping Gain", Float) = 1
@@ -49,6 +50,8 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
     sampler2D _PrimitiveCandidate3;
     sampler2D _PrimitiveCandidateBounds;
     StructuredBuffer<uint> _NeighborSlabs;
+    StructuredBuffer<FerrofluidPrimitiveCandidateTile> _PrimitiveCandidateBuffer;
+    StructuredBuffer<float3> _PrimitiveCandidateQueries;
     float4 _CoarseCandidateTex_TexelSize;
     float _CoarseCandidateSize;
     float _PrimitiveCandidatesSorted;
@@ -105,6 +108,7 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
     float _SphereTransportStepScale;
     float _PrimitiveHomeElasticityGain;
     float _PrimitiveHomeQuadraticGain;
+    float _PrimitiveHomeFarStretchGain;
     float _PrimitiveHomeSoftRange;
     float _PrimitiveHomeTravelLimit;
     float _PrimitiveHomeDampingGain;
@@ -599,7 +603,7 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
             float stretch = max((length(homeOffset) / homeLimit) - _PrimitiveHomeSoftRange, 0.0);
             float farStretch = max(stretch - 0.16, 0.0);
             float extraElasticity = _Elasticity * _PrimitiveHomeElasticityGain * _PrimitiveHomeQuadraticGain
-                * ((stretch * stretch) + (64.0 * farStretch * farStretch));
+                * ((stretch * stretch) + (_PrimitiveHomeFarStretchGain * farStretch * farStretch));
             float homeImpulse = extraElasticity * deltaTime;
             // The magnet target never expands the configured home limit.
             float bound = homeLimit;
@@ -1212,6 +1216,50 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
                 nearestSiteParticleUv,
                 densitySupport);
         }
+    #elif defined(FERROFLUID_PRIMITIVE_CANDIDATE_BUFFER)
+        int2 cell = min((int2)floor(candidateUv * _CoarseCandidateSize), (int)_CoarseCandidateSize - 1);
+        uint tileIndex = ((uint)cell.y * (uint)_CoarseCandidateSize) + (uint)cell.x;
+        FerrofluidPrimitiveCandidateTile tile = _PrimitiveCandidateBuffer[tileIndex];
+#define FERRO_ACCUM_PACKED(pair) \
+        { \
+            uint packedLo = (pair) & 0xFFFFu; \
+            if (packedLo != 0xFFFFu) \
+                FerrofluidAccumulateHeightParticle((int)packedLo, position, surfaceMetric, texelSurfacePosition, resultDistance, nearestDistance, secondNearestDistance, nearestSiteParticleUv, densitySupport); \
+            uint packedHi = (pair) >> 16; \
+            if (packedHi != 0xFFFFu) \
+                FerrofluidAccumulateHeightParticle((int)packedHi, position, surfaceMetric, texelSurfacePosition, resultDistance, nearestDistance, secondNearestDistance, nearestSiteParticleUv, densitySupport); \
+        }
+        FERRO_ACCUM_PACKED(tile.packedIds0.x)
+        FERRO_ACCUM_PACKED(tile.packedIds0.y)
+        FERRO_ACCUM_PACKED(tile.packedIds0.z)
+        FERRO_ACCUM_PACKED(tile.packedIds0.w)
+        FERRO_ACCUM_PACKED(tile.packedIds1.x)
+        FERRO_ACCUM_PACKED(tile.packedIds1.y)
+        FERRO_ACCUM_PACKED(tile.packedIds1.z)
+        FERRO_ACCUM_PACKED(tile.packedIds1.w)
+#undef FERRO_ACCUM_PACKED
+
+        float3 center = _PrimitiveCandidateQueries[tileIndex];
+        float omittedLowerBound = tile.bounds.x - ((length(texelSurfacePosition - center) / tile.bounds.y) * _PrimitiveCellMetric * _HeightMapScale);
+        // The pairwise smooth minimum stays within one smoothing width of its nearest input.
+        // Two widths ensure that omitted sites cannot alter an earlier accumulation before the nearest site replaces it.
+        float supportRadius = 1.5 * _PrimitiveCellMetric * _HeightMapScale;
+#if defined(FERROFLUID_DENSITY_ONLY)
+        if (omittedLowerBound <= supportRadius)
+#else
+        if (omittedLowerBound <= max(secondNearestDistance + (2.0 * _SmoothFactor), supportRadius))
+#endif
+        {
+            resultDistance = 1.0;
+            nearestDistance = 10000000000.0;
+            secondNearestDistance = 10000000000.0;
+            densitySupport = 0.0;
+            [loop]
+            for (int particleId = 0; particleId < _ParticleCount; particleId++)
+            {
+                FerrofluidAccumulateHeightParticle(particleId, position, surfaceMetric, texelSurfacePosition, resultDistance, nearestDistance, secondNearestDistance, nearestSiteParticleUv, densitySupport);
+            }
+        }
     #else
         if (_SurfaceShapeMode > 0.5)
         {
@@ -1264,7 +1312,11 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
             // The pairwise smooth minimum stays within one smoothing width of its nearest input.
             // Two widths ensure that omitted sites cannot alter an earlier accumulation before the nearest site replaces it.
             float supportRadius = 1.5 * _PrimitiveCellMetric * _HeightMapScale;
+#if defined(FERROFLUID_DENSITY_ONLY)
+            if (omittedLowerBound <= supportRadius)
+#else
             if (omittedLowerBound <= max(secondNearestDistance + (2.0 * _SmoothFactor), supportRadius))
+#endif
             {
                 resultDistance = 1.0;
                 nearestDistance = 10000000000.0;
@@ -1472,6 +1524,7 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
             #pragma vertex FerrofluidBlitVertex
             #pragma fragment FerrofluidHeightMapFragment
             #pragma multi_compile_local _ FERROFLUID_BRUTE_FORCE_HEIGHT_MAP
+            #pragma multi_compile_local _ FERROFLUID_PRIMITIVE_CANDIDATE_BUFFER
             #pragma multi_compile_local _ FERROFLUID_DENSITY_ONLY
             ENDCG
         }

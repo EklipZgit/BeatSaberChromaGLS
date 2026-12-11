@@ -110,10 +110,12 @@ float3 FerrofluidPrimitiveVelocityKick(float3 position, float3 linearKick, float
     return linearKick + cross(angularKick, position);
 }
 
+#ifndef FERROFLUID_COMPUTE
 float4 LoadFerrofluidTexel(sampler2D textureSampler, int index)
 {
     return tex2Dlod(textureSampler, float4(FerrofluidParticleUv(index), 0.0, 0.0));
 }
+#endif
 
 // Analytic octahedral chart frame shared by the simulation and surface passes: position,
 // surface normal, and the Jacobian columns that map chart velocity to physical tangent

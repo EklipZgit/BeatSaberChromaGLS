@@ -21,7 +21,7 @@ namespace ChromaGLS.Settings
             if (pass < 0)
                 throw new System.InvalidOperationException("The ferrofluid simulation shader lacks the site kinematics pass. Rebuild the shader bundle.");
 
-            _siteVelocity = CreateRenderTexture("ChromaGLS Ferrofluid Site Velocities", _particleTextureSize, FilterMode.Point, TextureWrapMode.Clamp);
+            _siteVelocity = CreateRenderTexture("ChromaGLS Ferrofluid Site Velocities", _particleTextureSize, FilterMode.Point, TextureWrapMode.Clamp, randomWrite: true);
             _siteKinematicsCommands = new CommandBuffer { name = "ChromaGLS Ferrofluid Site Kinematics" };
             _siteKinematicsCommands.SetRenderTarget(new RenderTargetIdentifier[] { _siteSurface, _siteVelocity }, BuiltinRenderTextureType.None);
             _siteKinematicsCommands.DrawProcedural(Matrix4x4.identity, _simulationMaterial, pass, MeshTopology.Triangles, 3);
