@@ -45,11 +45,21 @@ namespace ChromaGLS.Settings
         internal static int SelectSurfaceSmoothingWidth(float distance, float closeDistance, float mediumDistance, float farDistance, int closeWidth)
         {
             int mediumWidth = FarSurfaceSmoothingWidth + ((closeWidth - FarSurfaceSmoothingWidth) / 2);
-            float width = distance <= mediumDistance
-                ? Mathf.Lerp(closeWidth, mediumWidth, Mathf.InverseLerp(closeDistance, mediumDistance, distance))
-                : Mathf.Lerp(mediumWidth, FarSurfaceSmoothingWidth, Mathf.InverseLerp(mediumDistance, farDistance, distance));
+            float width = EvaluateDistanceCurve(distance, closeDistance, mediumDistance, farDistance, closeWidth, mediumWidth, FarSurfaceSmoothingWidth);
             return Mathf.FloorToInt(width + 0.5f);
         }
+
+        private static float EvaluateDistanceCurve(
+            float distance,
+            float closeDistance,
+            float mediumDistance,
+            float farDistance,
+            float closeValue,
+            float mediumValue,
+            float farValue)
+            => distance <= mediumDistance
+                ? Mathf.Lerp(closeValue, mediumValue, Mathf.InverseLerp(closeDistance, mediumDistance, distance))
+                : Mathf.Lerp(mediumValue, farValue, Mathf.InverseLerp(mediumDistance, farDistance, distance));
 
         private void ConfigureSurfaceSmoothing(Config config)
         {
@@ -109,12 +119,21 @@ namespace ChromaGLS.Settings
         internal bool PrepareCameraSmoothing(Camera camera, Bounds bounds, Plane[] planes)
         {
             Vector3 center = bounds.center;
+            float distance = _adaptiveSurfaceSmoothing || _useSurfaceNormals ? Vector3.Distance(camera.transform.position, center) : 0f;
             bool widthChanged = _adaptiveSurfaceSmoothing && SetSurfaceSmoothingWidth(SelectSurfaceSmoothingWidth(
-                Vector3.Distance(camera.transform.position, center),
+                distance,
                 _closeSurfaceSmoothingDistance,
                 _mediumSurfaceSmoothingDistance,
                 _farSurfaceSmoothingDistance,
                 _closeSurfaceSmoothingWidth));
+            bool cacheChanged = _useSurfaceNormals && SetSurfaceCacheSize(SelectSurfaceCacheSize(
+                distance,
+                _config.FerroCacheCloseDistance,
+                _config.FerroCacheMediumDistance,
+                _config.FerroCacheFarDistance,
+                _config.FerroCacheCloseSize,
+                _config.FerroCacheMediumSize,
+                _config.FerroCacheFarSize));
             bool wasClipped = _surfaceFrustumClipped;
             bool planesChanged = false;
             int firstEye = 0;
@@ -155,7 +174,7 @@ namespace ChromaGLS.Settings
             {
                 if (wasClipped)
                     _surfaceMaterial.SetVector(SurfaceFrustumCountsId, Vector4.zero);
-                return widthChanged || wasClipped;
+                return widthChanged || cacheChanged || wasClipped;
             }
 
             bool useDisplacement = _surfaceDisplacementBounds != null;
@@ -167,7 +186,7 @@ namespace ChromaGLS.Settings
             if (wasClipped && !planesChanged && counts == _surfaceFrustumCounts && body == _surfaceVisibilityBody
                 && leftEye == _surfaceVisibilityLeftEye && rightEye == _surfaceVisibilityRightEye)
             {
-                return widthChanged;
+                return widthChanged || cacheChanged;
             }
 
             _surfaceFrustumCounts = counts;

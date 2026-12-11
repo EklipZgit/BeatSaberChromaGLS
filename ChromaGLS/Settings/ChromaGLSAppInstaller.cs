@@ -25,6 +25,9 @@ namespace ChromaGLS.Settings
             Container.BindInstance(_updateCheck);
             Container.BindInstance(_updateInstaller);
             Container.BindInterfacesAndSelfTo<FerrofluidReflectionPackService>().AsSingle().NonLazy();
+#if FERROFLUID_TWEAKS
+            Container.Bind<FpfcFrameTimingOverlay>().FromNewComponentOnNewGameObject().AsSingle().NonLazy();
+#endif
         }
     }
 }

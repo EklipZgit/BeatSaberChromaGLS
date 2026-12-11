@@ -117,6 +117,7 @@ namespace ChromaGLS.Settings
         private const string RoomCapturePositionName = "_FerrofluidRoomCapturePosition";
         private const string RoomFloorYName = "_FerrofluidRoomFloorY";
         private const string RoomLogoPlaneName = "_FerrofluidRoomLogoPlane";
+        private const float RoomDepthScale = 1.15f;
         private static GameScenesManager? _sceneManager;
         private static FerrofluidRoomReflections? _host;
         private static Cubemap? _environmentOn;
@@ -338,6 +339,9 @@ namespace ChromaGLS.Settings
         {
             if (_selectedQuality == ReflectionQuality.None)
                 return;
+
+            // Pack the inverse depth scale delta so a zero W still gives the original projection.
+            capturePosition.w = (1f / RoomDepthScale) - 1f;
             Shader.SetGlobalVector(RoomCapturePositionName, capturePosition);
             Shader.SetGlobalFloat(RoomFloorYName, floorY);
             Shader.SetGlobalVector(RoomLogoPlaneName, logoPlane);

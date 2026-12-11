@@ -128,7 +128,11 @@ internal sealed class FerrofluidToggleTests
         Type uiType = pluginAssembly.GetType("ChromaGLS.Settings.ChromaGLSSettingsUI", throwOnError: true)!;
         FieldInfo? flag = uiType.GetField("FerrofluidTweakMenuEnabled", BindingFlags.Static | BindingFlags.NonPublic);
         Assert.That(flag, Is.Not.Null, "The tweak-menu flag must be observable on the shipped assembly.");
-        Assert.That(flag!.GetRawConstantValue(), Is.EqualTo(false), "This test host builds without -p:FerrofluidTweaks, so the menu flag and the mod-menu torus preview must be off; rebuild with the flag when intentionally testing tweak builds.");
+#if FERROFLUID_TWEAKS
+        Assert.That(flag!.GetRawConstantValue(), Is.EqualTo(true), "Tweak builds must enable the full settings view.");
+#else
+        Assert.That(flag!.GetRawConstantValue(), Is.EqualTo(false), "Release builds must use the minimal settings view.");
+#endif
     }
 
     // EnvironmentFerrofluidSwitchesPersistOffByDefault covers the requested optional scene objects without letting either switch inherit the enabled torus preference.

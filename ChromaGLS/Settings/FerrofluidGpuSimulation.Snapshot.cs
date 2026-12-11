@@ -178,8 +178,8 @@ namespace ChromaGLS.Settings
             ("_restSurface", "_RestSurfaceTex", "RGBA per particle: xyz=rest site base surface position (object-local), w=rest spacing"),
             ("_siteDeformation", "_SiteDeformationTex", "RGBA per particle: xyz=world-space spike direction (SpikeDeformation output), w=apex sharpening"),
             ("_siteBulge", "_SiteBulgeTex", "RGBA per particle: w=density bulge height in world units (alpha only)"),
-            ("_surfaceNormalCache", "_SurfaceNormalTex", "RGBA physical 516x516 (512 logical + 2 texel gutter): rgb=world-space continuous surface normal, a=spike film alpha"),
-            ("_surfacePositionCache", "_SurfacePositionTex", "RGBAF physical 516x516 (512 logical + 2 texel gutter): rgb=world-space field position used for UV correspondence"),
+            ("_surfaceNormalCache", "_SurfaceNormalTex", "RGBA: rgb=world-space surface normal, a=spike film alpha; only the viewport of _SurfaceNormalLogicalSize + 4 squared is populated"),
+            ("_surfacePositionCache", "_SurfacePositionTex", "RGBAF: rgb=world-space position for UV correspondence; uses the same viewport as _SurfaceNormalTex"),
             ("_meshPositionTexture", "_MeshPositionTex", "RGBAF: exact world XYZ per selected mesh grid vertex; only the viewport of resolution+1 squared is populated"),
         };
 

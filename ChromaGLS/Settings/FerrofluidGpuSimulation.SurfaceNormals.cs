@@ -7,7 +7,9 @@ namespace ChromaGLS.Settings
 {
     internal sealed partial class FerrofluidGpuSimulation
     {
-        private const int SurfaceNormalLogicalSize = 512;
+        internal const int MinSurfaceCacheSize = 128;
+        internal const int MaxSurfaceCacheSize = 512;
+        private const int SurfaceCacheSizeStep = 32;
         private const int SurfaceNormalPadding = 2;
         private static readonly int SurfaceNormalTextureId = Shader.PropertyToID("_SurfaceNormalTex");
         private static readonly int SurfacePositionTextureId = Shader.PropertyToID("_SurfacePositionTex");
@@ -18,6 +20,7 @@ namespace ChromaGLS.Settings
         private RenderTargetIdentifier[]? _surfaceCacheTargets;
         private CommandBuffer? _surfaceNormalCommands;
         private int _surfaceNormalPass = -1;
+        private int _surfaceCacheSize;
         private bool _useSurfaceNormals;
         private bool _surfaceNormalsReady;
 
@@ -43,8 +46,8 @@ namespace ChromaGLS.Settings
 
             _useSurfaceNormals = true;
             _surfaceNormalCache = new RenderTexture(
-                SurfaceNormalLogicalSize + (2 * SurfaceNormalPadding),
-                SurfaceNormalLogicalSize + (2 * SurfaceNormalPadding),
+                MaxSurfaceCacheSize + (2 * SurfaceNormalPadding),
+                MaxSurfaceCacheSize + (2 * SurfaceNormalPadding),
                 0,
                 RenderTextureFormat.ARGBHalf,
                 RenderTextureReadWrite.Linear)
@@ -56,8 +59,8 @@ namespace ChromaGLS.Settings
             };
             _surfaceNormalCache.Create();
             _surfacePositionCache = new RenderTexture(
-                SurfaceNormalLogicalSize + (2 * SurfaceNormalPadding),
-                SurfaceNormalLogicalSize + (2 * SurfaceNormalPadding),
+                MaxSurfaceCacheSize + (2 * SurfaceNormalPadding),
+                MaxSurfaceCacheSize + (2 * SurfaceNormalPadding),
                 0,
                 RenderTextureFormat.ARGBFloat,
                 RenderTextureReadWrite.Linear)
@@ -70,13 +73,37 @@ namespace ChromaGLS.Settings
             _surfacePositionCache.Create();
             _surfaceCacheTargets = new[] { (RenderTargetIdentifier)_surfaceNormalCache, (RenderTargetIdentifier)_surfacePositionCache };
             _surfaceNormalCommands = new CommandBuffer { name = "ChromaGLS Ferrofluid Surface Normals" };
-            _surfaceMaterial.SetFloat(SurfaceNormalLogicalSizeId, SurfaceNormalLogicalSize);
-            RecordSnapshotFloat(_surfaceMaterial, SurfaceNormalLogicalSizeId, SurfaceNormalLogicalSize);
+            SetSurfaceCacheSize(MaxSurfaceCacheSize);
             _surfaceMaterial.SetTexture(SurfaceNormalTextureId, _surfaceNormalCache);
             RecordSnapshotTexture(_surfaceMaterial, SurfaceNormalTextureId, _surfaceNormalCache);
             _surfaceMaterial.SetTexture(SurfacePositionTextureId, _surfacePositionCache);
             RecordSnapshotTexture(_surfaceMaterial, SurfacePositionTextureId, _surfacePositionCache);
             _surfaceNormalsReady = false;
+        }
+
+        internal static int SelectSurfaceCacheSize(
+            float distance,
+            float closeDistance,
+            float mediumDistance,
+            float farDistance,
+            int closeSize,
+            int mediumSize,
+            int farSize)
+        {
+            float size = EvaluateDistanceCurve(distance, closeDistance, mediumDistance, farDistance, closeSize, mediumSize, farSize);
+            int bucket = Mathf.FloorToInt((size / SurfaceCacheSizeStep) + 0.5f);
+            return Mathf.Clamp(bucket * SurfaceCacheSizeStep, MinSurfaceCacheSize, MaxSurfaceCacheSize);
+        }
+
+        private bool SetSurfaceCacheSize(int size)
+        {
+            if (size == _surfaceCacheSize)
+                return false;
+
+            _surfaceCacheSize = size;
+            _surfaceMaterial.SetFloat(SurfaceNormalLogicalSizeId, size);
+            RecordSnapshotFloat(_surfaceMaterial, SurfaceNormalLogicalSizeId, size);
+            return true;
         }
 
         // Rebakes the continuous field normal + film each presentation; the beauty keyword stays
@@ -93,6 +120,10 @@ namespace ChromaGLS.Settings
             {
                 _surfaceNormalCommands!.Clear();
                 _surfaceNormalCommands.SetRenderTarget(_surfaceCacheTargets!, BuiltinRenderTextureType.None);
+
+                // The targets stay allocated at full size so crossing a distance bucket only changes the bake area.
+                int side = _surfaceCacheSize + (2 * SurfaceNormalPadding);
+                _surfaceNormalCommands.SetViewport(new Rect(0f, 0f, side, side));
                 _surfaceNormalCommands.DrawProcedural(
                     _renderer.localToWorldMatrix,
                     _surfaceMaterial,
@@ -142,6 +173,7 @@ namespace ChromaGLS.Settings
             }
 
             _surfaceNormalPass = -1;
+            _surfaceCacheSize = 0;
             _useSurfaceNormals = false;
             _surfaceNormalsReady = false;
         }

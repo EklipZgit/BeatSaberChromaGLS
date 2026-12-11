@@ -165,6 +165,15 @@ internal sealed class PluginToggleTests
         if (fpfcPatch != null)
             required.Add(fpfcPatch);
 
+        var nativeFpfcLifecycle = new[] { "EnablePatch", "DisablePatch" };
+        foreach (string callback in nativeFpfcLifecycle)
+        {
+            Type? patch = pluginAssembly.GetType($"ChromaGLS.HarmonyPatches.FpfcFrameTimingPatch+{callback}");
+            Assert.That(patch != null, Is.EqualTo(tweaks), "Native FPFC tracking must only be patched in tweak builds.");
+            if (patch != null)
+                required.Add(patch);
+        }
+
         Type? keyCodePatch = pluginAssembly.GetType("ChromaGLS.HarmonyPatches.FerrofluidKeyboardKeyCodePatch", throwOnError: false);
         Assert.That(keyCodePatch != null, Is.EqualTo(tweaks), "The KeyCode input patch must exist exactly in FERROFLUID_TWEAKS builds.");
         if (keyCodePatch != null)

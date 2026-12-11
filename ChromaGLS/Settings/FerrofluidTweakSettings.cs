@@ -99,6 +99,7 @@ namespace ChromaGLS.Settings
         {
             destination.SimulationSteps = source.SimulationSteps;
             destination.FluidMeshResolution = source.FluidMeshResolution;
+            destination.FluidMeshScreenScale = source.FluidMeshScreenScale;
             destination.FluidHeightMapSize = source.FluidHeightMapSize;
             destination.FerroMeshResolution = source.FerroMeshResolution;
             destination.FerroAdaptiveMeshResolution = source.FerroAdaptiveMeshResolution;
@@ -107,6 +108,12 @@ namespace ChromaGLS.Settings
             destination.FerroSmoothingCloseDistance = source.FerroSmoothingCloseDistance;
             destination.FerroSmoothingMediumDistance = source.FerroSmoothingMediumDistance;
             destination.FerroSmoothingFarDistance = source.FerroSmoothingFarDistance;
+            destination.FerroCacheCloseDistance = source.FerroCacheCloseDistance;
+            destination.FerroCacheMediumDistance = source.FerroCacheMediumDistance;
+            destination.FerroCacheFarDistance = source.FerroCacheFarDistance;
+            destination.FerroCacheCloseSize = source.FerroCacheCloseSize;
+            destination.FerroCacheMediumSize = source.FerroCacheMediumSize;
+            destination.FerroCacheFarSize = source.FerroCacheFarSize;
             destination.FerroHeightMapSize = source.FerroHeightMapSize;
             destination.FerrofluidSurfaceSmoothing = source.FerrofluidSurfaceSmoothing;
         }

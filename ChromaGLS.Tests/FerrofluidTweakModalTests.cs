@@ -708,10 +708,17 @@ internal sealed class FerrofluidTweakModalTests
             "simulation-steps",
             "ferro-adaptive-mesh-resolution",
             "fluid-mesh-resolution",
+            "fluid-mesh-screen-scale",
             "fluid-height-map-size",
             "ferro-mesh-resolution",
             "ferro-height-map-size",
             "surface-smoothing",
+            "ferro-cache-close-distance",
+            "ferro-cache-medium-distance",
+            "ferro-cache-far-distance",
+            "ferro-cache-close-size",
+            "ferro-cache-medium-size",
+            "ferro-cache-far-size",
         };
         XElement? performanceModal = bsml.Descendants()
             .FirstOrDefault(element => element.Attribute("id")?.Value == "ferro-performance-modal");
@@ -751,6 +758,7 @@ internal sealed class FerrofluidTweakModalTests
             ("ferrofluid-cube-spike-density", "0.5", "3", "0.05"),
             ("ferrofluid-sphere-spike-density", "0.5", "3", "0.05"),
             ("fluid-mesh-resolution", "64", "448", "32"),
+            ("fluid-mesh-screen-scale", "0.25", "2", "0.05"),
             ("fluid-height-map-size", "64", "256", "32"),
             ("ferro-mesh-resolution", "64", "448", "32"),
             ("ferro-height-map-size", "64", "256", "32"),
@@ -795,6 +803,24 @@ internal sealed class FerrofluidTweakModalTests
         PropertyInfo mediumDistance = configType.GetProperty("FerroSmoothingMediumDistance")!;
         PropertyInfo farDistance = configType.GetProperty("FerroSmoothingFarDistance")!;
         object live = Activator.CreateInstance(configType, nonPublic: true)!;
+        var cacheAndScreenSettings = new (string Name, string Binding, object Default, object Edited)[]
+        {
+            ("FluidMeshScreenScale", "fluid-mesh-screen-scale", 1f, 0.6f),
+            ("FerroCacheCloseDistance", "ferro-cache-close-distance", 0.3f, 0.4f),
+            ("FerroCacheMediumDistance", "ferro-cache-medium-distance", 0.9f, 1.1f),
+            ("FerroCacheFarDistance", "ferro-cache-far-distance", 2f, 2.5f),
+            ("FerroCacheCloseSize", "ferro-cache-close-size", 512, 448),
+            ("FerroCacheMediumSize", "ferro-cache-medium-size", 384, 320),
+            ("FerroCacheFarSize", "ferro-cache-far-size", 256, 192),
+        };
+        Type ignoreType = typeof(IPA.Config.Stores.GeneratedStore).Assembly.GetType("IPA.Config.Stores.Attributes.IgnoreAttribute", true)!;
+        foreach (var setting in cacheAndScreenSettings)
+        {
+            PropertyInfo property = configType.GetProperty(setting.Name)!;
+            Assert.That(property.IsDefined(ignoreType, true), Is.True, $"{setting.Name} must be session-only");
+            Assert.That(property.GetValue(live), Is.EqualTo(setting.Default));
+            property.SetValue(live, setting.Edited);
+        }
         exposure.SetValue(live, 0.6f);
         meshResolution.SetValue(live, 320);
         latticeDensity.SetValue(live, 0.6f);
@@ -808,7 +834,6 @@ internal sealed class FerrofluidTweakModalTests
         mediumDistance.SetValue(live, 1.25f);
         farDistance.SetValue(live, 3f);
 
-        Type ignoreType = typeof(IPA.Config.Stores.GeneratedStore).Assembly.GetType("IPA.Config.Stores.Attributes.IgnoreAttribute", true)!;
         foreach (string name in new[] { "FluidMeshResolution", "FluidHeightMapSize", "FerroMeshResolution", "FerroAdaptiveMeshResolution", "FerroHeightMapSize", "FerrofluidSurfaceSmoothing", "FerroAdaptiveSmoothing", "FerroSmoothingCloseWidth", "FerroSmoothingCloseDistance", "FerroSmoothingMediumDistance", "FerroSmoothingFarDistance" })
             Assert.That(configType.GetProperty(name)!.IsDefined(ignoreType, true), Is.True, $"{name} must be session-only");
 
@@ -851,7 +876,16 @@ internal sealed class FerrofluidTweakModalTests
         ((PropertyInfo)FindBinding(uiType, "UIValue", "ferro-smoothing-far-distance")!).SetValue(ui, 1f);
         Assert.That((float)farDistance.GetValue(live)!, Is.EqualTo(2.05f).Within(0.0001f));
 
+        foreach (var setting in cacheAndScreenSettings)
+        {
+            PropertyInfo binding = (PropertyInfo)FindBinding(uiType, "UIValue", setting.Binding)!;
+            binding.SetValue(ui, Convert.ToSingle(setting.Default));
+            Assert.That(configType.GetProperty(setting.Name)!.GetValue(live), Is.EqualTo(setting.Default));
+            binding.SetValue(ui, Convert.ToSingle(setting.Edited));
+        }
         Invoke(session, "Reset");
+        foreach (var setting in cacheAndScreenSettings)
+            Assert.That(configType.GetProperty(setting.Name)!.GetValue(live), Is.EqualTo(setting.Default));
         Assert.That((int)meshResolution.GetValue(live)!, Is.EqualTo(448), "reset restores the default mesh resolution");
         Assert.That((int)smoothing.GetValue(live)!, Is.EqualTo(4), "performance reset restores the default smoothing width");
         Assert.That(adaptiveSmoothing.GetValue(live), Is.True);
@@ -863,6 +897,8 @@ internal sealed class FerrofluidTweakModalTests
         Assert.That((float)latticeDensity.GetValue(live)!, Is.EqualTo(0.6f), "performance reset must leave the lattice density alone");
 
         Invoke(session, "Cancel");
+        foreach (var setting in cacheAndScreenSettings)
+            Assert.That(configType.GetProperty(setting.Name)!.GetValue(live), Is.EqualTo(setting.Edited));
         Assert.That((int)meshResolution.GetValue(live)!, Is.EqualTo(320), "cancel restores the opening resolution");
         Assert.That((int)smoothing.GetValue(live)!, Is.EqualTo(3), "performance cancel restores the opening smoothing width");
         Assert.That(adaptiveSmoothing.GetValue(live), Is.False);

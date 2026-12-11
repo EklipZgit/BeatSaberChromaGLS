@@ -43,6 +43,8 @@ namespace ChromaGLS
             typeof(HarmonyPatches.FerrofluidPhysicsRaycastPatch),
 #if FERROFLUID_TWEAKS
             typeof(HarmonyPatches.FerrofluidFpfcTogglePatch),
+            typeof(FpfcFrameTimingPatch.EnablePatch),
+            typeof(FpfcFrameTimingPatch.DisablePatch),
             typeof(HarmonyPatches.FerrofluidKeyboardKeyCodePatch),
             typeof(HarmonyPatches.FerrofluidKeyboardKeyNamePatch),
 #endif
