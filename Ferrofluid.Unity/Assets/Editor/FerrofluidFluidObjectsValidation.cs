@@ -288,12 +288,45 @@ namespace ChromaGLS.FerrofluidBundle
                     ValidateResources(shapeName, fluid, ferro, failures);
                     ValidateGeometryAndHeightMap(shapeName, config, fluid, ferro, failures);
                     ValidateGpuParity(shapeName, fluid, failures);
+                    ValidateCameraBounds(shapeName, config, fluid, failures);
                 }
 
                 if (failures.Count != 0)
                     throw new Exception($"[FerrofluidPerformanceValidation] {string.Join("; ", failures)}");
 
-                Debug.Log("[FerrofluidPerformanceValidation] PASS: density-only resources, resolution resize, and height-map parity verified.");
+                Debug.Log("[FerrofluidPerformanceValidation] PASS: density-only resources, resolution resize, height-map parity, and camera bounds verified.");
+            }
+
+            private static void ValidateCameraBounds(string shapeName, object config, FerrofluidValidationRuntime fluid, List<string> failures)
+            {
+                fluid.Invoke("EnableCameraPresentation");
+                var renderer = (MeshRenderer)fluid.Get("_renderer");
+                var cameraObject = new GameObject("Fluid frustum test");
+                try
+                {
+                    Camera camera = cameraObject.AddComponent<Camera>();
+                    camera.enabled = false;
+                    Plane[] planes = GeometryUtility.CalculateFrustumPlanes(camera);
+                    renderer.transform.localScale = Vector3.one * 0.55f;
+                    renderer.transform.position = Vector3.back * 4f;
+                    if (GeometryUtility.TestPlanesAABB(planes, renderer.bounds))
+                        failures.Add($"{shapeName} fluid: a toy fully behind the camera must be culled.");
+
+                    config.GetType().GetProperty("FluidMeshResolution")!.SetValue(config, 224);
+                    fluid.Apply(config);
+                    if (GeometryUtility.TestPlanesAABB(planes, renderer.bounds))
+                        failures.Add($"{shapeName} fluid: resizing the mesh must retain cullable bounds.");
+
+                    renderer.transform.position = Vector3.forward * 4f;
+                    if (!GeometryUtility.TestPlanesAABB(planes, renderer.bounds) || !renderer.bounds.Contains(renderer.transform.position))
+                        failures.Add($"{shapeName} fluid: the front-facing toy and its center must be inside the visible bounds.");
+                    if (fluid.Get("_surfaceNormalCache") != null || fluid.Get("_meshPositionTexture") != null)
+                        failures.Add($"{shapeName} fluid: camera presentation must preserve the density-only resource path.");
+                }
+                finally
+                {
+                    Object.DestroyImmediate(cameraObject);
+                }
             }
 
             private static void ValidateResources(string shapeName, FerrofluidValidationRuntime fluid, FerrofluidValidationRuntime ferro, List<string> failures)

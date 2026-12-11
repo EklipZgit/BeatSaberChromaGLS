@@ -53,7 +53,7 @@ namespace ChromaGLS.Settings
 
         private void ConfigureSurfaceSmoothing(Config config)
         {
-            _adaptiveSurfaceSmoothing = _deferPrimitiveNormals && config.FerrofluidSpikesEnabled && config.FerroAdaptiveSmoothing;
+            _adaptiveSurfaceSmoothing = _deferPrimitiveNormals && _spikesAllowed && config.FerrofluidSpikesEnabled && config.FerroAdaptiveSmoothing;
             _closeSurfaceSmoothingWidth = Mathf.Clamp(config.FerroSmoothingCloseWidth, FarSurfaceSmoothingWidth, MaxSurfaceSmoothingWidth);
             _closeSurfaceSmoothingDistance = config.FerroSmoothingCloseDistance;
             _mediumSurfaceSmoothingDistance = config.FerroSmoothingMediumDistance;

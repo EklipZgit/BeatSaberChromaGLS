@@ -16,7 +16,7 @@ namespace ChromaGLS.Settings
         {
             "_PrimitivePressureSpacing", "_PrimitiveHomeElasticityGain", "_PrimitiveHomeQuadraticGain",
             "_PrimitiveHomeSoftRange", "_PrimitiveHomeTravelLimit", "_PrimitiveHomeDampingGain",
-            "_PrimitiveRestDensityReady", "_PrimitiveCandidatesSorted",
+            "_PrimitiveRestDensityReady", "_PrimitiveCandidatesSorted", "_SphereCompressionStrength", "_SphereTransportStepScale",
         };
 
         private static readonly string[] SimulationDeclaredTextureSnapshotProperties =

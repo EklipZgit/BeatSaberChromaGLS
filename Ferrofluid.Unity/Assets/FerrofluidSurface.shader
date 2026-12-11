@@ -968,7 +968,9 @@ Shader "ChromaGLS/FerrofluidSurface"
             float spinStiffness = spinWeight * spinAcceleration / (heightUnit * max(height, 0.44));
             // Implicit spring step preserves the separate axial height and transverse home stiffness.
             // https://box2d.org/files/ErinCatto_SoftConstraints_GDC2011.pdf#page=32
-            float axialStep = dt * _SpikeSpringStrength;
+            // A fast-spinning sphere's shaft is already under tension, so it recovers faster from impact compression.
+            float axialStrength = _SpikeSpringStrength + (sphere ? spinHeightWeight * spinStiffness * 0.25 : 0.0);
+            float axialStep = dt * axialStrength;
             float tangentStep = dt * (homeStrength + spinStiffness);
             float3 tangentVelocity = velocity - axialVelocity;
             float tangentDamping = _PrimitiveTipHomeSpring.y;

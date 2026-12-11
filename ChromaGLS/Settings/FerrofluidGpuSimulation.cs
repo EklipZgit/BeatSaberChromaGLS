@@ -136,6 +136,7 @@ namespace ChromaGLS.Settings
         private static readonly int PrimitiveInverseMaxSpinSquaredId = Shader.PropertyToID("_PrimitiveInverseMaxSpinSquared");
         private static readonly int SurfaceRoundnessId = Shader.PropertyToID("_SurfaceRoundness");
         private static readonly int PrimitiveFrameRotationId = Shader.PropertyToID("_PrimitiveFrameRotation");
+        private static readonly int SphereTransportStepScaleId = Shader.PropertyToID("_SphereTransportStepScale");
         private static readonly int PrimitiveLinearVelocityDeltaId = Shader.PropertyToID("_PrimitiveLinearVelocityDelta");
         private static readonly int PrimitiveAngularVelocityDeltaId = Shader.PropertyToID("_PrimitiveAngularVelocityDelta");
         private static readonly int PrimitivePhysicsImpulseId = Shader.PropertyToID("_PrimitivePhysicsImpulse");
@@ -159,6 +160,7 @@ namespace ChromaGLS.Settings
         private static readonly int PrimitiveFlattenExponentId = Shader.PropertyToID("_PrimitiveFlattenExponent");
         private static readonly int PrimitiveGlobalFlattenId = Shader.PropertyToID("_PrimitiveGlobalSpikeFlatten");
         private static readonly int SphereBulgeScaleId = Shader.PropertyToID("_SphereBulgeScale");
+        private static readonly int SphereCompressionStrengthId = Shader.PropertyToID("_SphereCompressionStrength");
 
         private static readonly int SiteSurfaceTextureId = Shader.PropertyToID("_SiteSurfaceTex");
         private static readonly int SiteDeformationTextureId = Shader.PropertyToID("_SiteDeformationTex");
@@ -246,12 +248,16 @@ namespace ChromaGLS.Settings
         private float _primitiveMotionElapsedSeconds;
         private bool _renderEnabled;
         private readonly bool _spikesAllowed;
+        private readonly int? _sphereCompressionPass;
+        private bool _sphereCompressionEnabled;
         private float _absSourceWorldScale = 1f;
         private float _shadowDeformationPerScale = 1f;
 
         internal Mesh SurfaceMesh => _surfaceMesh;
 
         internal Material SurfaceMaterial => _surfaceMaterial;
+
+        internal bool SupportsSpikePresentation => _spikesAllowed;
 
         // Conservative bounds envelope for the GPU shadow mask in world units.
         internal float CalculateShadowDeformationPadding()
@@ -270,10 +276,10 @@ namespace ChromaGLS.Settings
                 * Mathf.Clamp01(config.MagnetHeightStrengthCap)
                 * (maxAmplification + 1f)
                 * Mathf.Max(1f, Mathf.Clamp(config.FerrofluidSphereBulgeScale, 0f, 1.5f));
-            return
-                (2f * Mathf.Abs(SourceFluidHeightScale * _spikeHeightScale) * HeightFactorValue * maxSpringTarget)
-                + maxBulge
-                + 0.2f;
+            float spikePadding = _spikesAllowed
+                ? 2f * Mathf.Abs(SourceFluidHeightScale * _spikeHeightScale) * HeightFactorValue * maxSpringTarget
+                : 0f;
+            return spikePadding + maxBulge + 0.2f;
         }
 
         private FerrofluidGpuSimulation(
@@ -375,6 +381,15 @@ namespace ChromaGLS.Settings
             RecordSnapshotTexture(_simulationMaterial, CoarseCandidateTextureId, _coarseCandidates);
             InitializePrimitiveCandidates();
             InitializePrimitiveNeighbors(resources.NeighborSlabShader);
+            if (_spikesAllowed && _shape == FerrofluidSurfaceShape.Sphere)
+            {
+                string passName = _neighborSlabs == null ? "SPHERE_COMPRESSION" : "SPHERE_COMPRESSION_SLABS";
+                int pass = _simulationMaterial.FindPass(passName);
+                if (pass < 0)
+                    throw new InvalidOperationException($"The ferrofluid simulation shader lacks the {passName} pass. Rebuild the shader bundle.");
+
+                _sphereCompressionPass = pass;
+            }
 
             // Each particle owns one spring-state texel. Start at zero so spikes settle into shape over the first few ticks.
             if (spikesAllowed)
@@ -780,6 +795,14 @@ namespace ChromaGLS.Settings
             _config = config;
             if (_shape != FerrofluidSurfaceShape.Torus)
                 ApplyPrimitiveResolution(config);
+
+            if (_sphereCompressionPass.HasValue)
+            {
+                float compressionStrength = Mathf.Clamp01(config.FerrofluidSphereCompressionStrength);
+                _sphereCompressionEnabled = compressionStrength > 0f;
+                _simulationMaterial.SetFloat(SphereCompressionStrengthId, compressionStrength);
+            }
+
             Vector2 spikeShape = EvaluateSpikeShape(config.FerrofluidSpikeBaseSize, config.FerrofluidSpikeHeightScale);
             _simulationMaterial.SetFloat("_SpikeFactor", spikeShape.x);
             RecordSnapshotFloat(_simulationMaterial, "_SpikeFactor", spikeShape.x);
@@ -1221,7 +1244,15 @@ namespace ChromaGLS.Settings
 
             // The physical substep consumes the same sampled motion interval the interpolation
             // uses, capped at the authored integration budget so hitches keep the old limit.
-            float primitiveStepSeconds = Mathf.Min(motionSeconds / totalSteps, FerrofluidSimulationTiming.IntervalSeconds);
+            float poseStepSeconds = motionSeconds / totalSteps;
+            float primitiveStepSeconds = Mathf.Min(poseStepSeconds, FerrofluidSimulationTiming.IntervalSeconds);
+            if (_shape == FerrofluidSurfaceShape.Sphere)
+            {
+                // Great-circle motion covers the pose interval even when pressure and spring integration are capped.
+                float transportScale = Mathf.Max(1f, poseStepSeconds / FerrofluidSimulationTiming.IntervalSeconds);
+                _simulationMaterial.SetFloat(SphereTransportStepScaleId, transportScale);
+            }
+
             Vector3 sampledLinearKick = Vector3.zero;
             Vector3 linearAcceleration = Vector3.zero;
             Vector3 angularAcceleration = Vector3.zero;
@@ -1648,6 +1679,19 @@ namespace ChromaGLS.Settings
             RenderTexture previous = _currentState;
             _currentState = _nextState;
             _nextState = previous;
+
+            if (integrationPass == 2 && _sphereCompressionEnabled && _sphereCompressionPass is int compressionPass)
+            {
+                // Moving a site out of one overlap can move it into another, so resolve the new positions once more.
+                for (int iteration = 0; iteration < 2; iteration++)
+                {
+                    _simulationMaterial.SetTexture(StateTextureId, _currentState);
+                    Graphics.Blit(Texture2D.blackTexture, _siteSurface, _simulationMaterial, 4);
+                    RenderPrimitiveNeighborSlabs();
+                    Graphics.Blit(Texture2D.blackTexture, _nextState, _simulationMaterial, compressionPass);
+                    (_currentState, _nextState) = (_nextState, _currentState);
+                }
+            }
         }
 
         private void RenderHeightMap(float deltaTimeMilliseconds)

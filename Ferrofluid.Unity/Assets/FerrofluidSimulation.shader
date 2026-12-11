@@ -9,6 +9,8 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
         [HideInInspector] _CoarseCandidateTex ("Coarse Height Candidates", 2D) = "black" {}
         [HideInInspector] _SiteBulgeTex ("Site Density Support", 2D) = "black" {}
         [HideInInspector] _PrimitivePressureSpacing ("Primitive Pressure Spacing", Float) = 0.6272
+        [HideInInspector] _SphereCompressionStrength ("Sphere Compression Strength", Float) = 1
+        [HideInInspector] _SphereTransportStepScale ("Sphere Transport Step Scale", Float) = 1
         [HideInInspector] _PrimitiveHomeElasticityGain ("Primitive Home Elasticity Gain", Float) = 1
         [HideInInspector] _PrimitiveHomeQuadraticGain ("Primitive Home Quadratic Gain", Float) = 65536
         [HideInInspector] _PrimitiveHomeSoftRange ("Primitive Home Soft Range", Float) = 0.04
@@ -99,6 +101,8 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
     float _SurfaceRoundness;
     float _PrimitiveCellMetric;
     float _PrimitivePressureSpacing;
+    float _SphereCompressionStrength;
+    float _SphereTransportStepScale;
     float _PrimitiveHomeElasticityGain;
     float _PrimitiveHomeQuadraticGain;
     float _PrimitiveHomeSoftRange;
@@ -621,7 +625,7 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
                 float3 startNormal = start / radius;
                 absolute -= startNormal * dot(startNormal, absolute);
                 float speed = length(absolute);
-                float angle = speed * deltaTime / radius;
+                float angle = speed * (deltaTime * _SphereTransportStepScale) / radius;
                 float3 nextPoint;
                 float3 absoluteNext;
                 if (speed > 0.0)
@@ -777,6 +781,64 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
         FerrofluidPrimitiveFrame(next, position, normal, jx, jy);
         physical -= normal * dot(physical, normal);
         return float4(next, FerrofluidTangentToChart(physical, jx, jy));
+    }
+
+    float4 FerrofluidSphereCompression(FerrofluidBlitVaryings input, bool useSlabs)
+    {
+        int particleId = FerrofluidParticleId(input.uv);
+        float4 state = LoadFerrofluidTexel(_StateTex, particleId);
+        if (particleId >= _ParticleCount)
+            return state;
+
+        float4 site = LoadFerrofluidTexel(_SiteSurfaceTex, particleId);
+        float3 separation = 0.0;
+        uint3 first = 0, last = 0;
+        uint word = 0, bits = 0;
+        if (useSlabs)
+            FerrofluidSlabRange(site, first, last);
+
+        [loop]
+        for (int neighborId = FerrofluidNextNeighbor(useSlabs, -1, first, last, word, bits); neighborId < _ParticleCount; neighborId = FerrofluidNextNeighbor(useSlabs, neighborId, first, last, word, bits))
+        {
+            float4 neighbor = LoadFerrofluidTexel(_SiteSurfaceTex, neighborId);
+            float3 delta = site.xyz - neighbor.xyz;
+            float distanceSquared = dot(delta, delta);
+            float contactDistance = 0.4 * (site.w + neighbor.w);
+            if (distanceSquared >= contactDistance * contactDistance || distanceSquared < 1e-10)
+                continue;
+
+            float distance = sqrt(distanceSquared);
+            float overlap = contactDistance - distance;
+            float pressure = exp2(4.0 * (overlap / contactDistance)) - 1.0;
+            separation += delta * (overlap * (0.12 + (0.032 * pressure)) / distance);
+        }
+
+        if (!any(separation != 0.0))
+            return state;
+
+        // Apply the compression to the predicted sites, where the overlap occurred, without storing a stiff spring kick.
+        float3 live, liveNormal, liveJx, liveJy;
+        FerrofluidPrimitiveFrame(state.xy, live, liveNormal, liveJx, liveJy);
+        float3 velocity = (liveJx * state.z) + (liveJy * state.w);
+        float2 restChart = LoadFerrofluidTexel(_RestPositionTex, particleId).xy;
+        float3 home = FerrofluidPrimitiveBasePosition((restChart * 0.5) + 0.5, _SurfaceShapeMode, _SurfaceRoundness, _PrimitiveYawCosSin);
+        bool capped;
+        float3 next = FerrofluidPrimitiveRetractToHome(
+            normalize(site.xyz + (separation * _SphereCompressionStrength)) * 0.5, home, _PrimitiveHomeTravelLimit, capped);
+        float2 chart = (FerrofluidPrimitiveSurfaceUv(next, _PrimitiveYawCosSin) * 2.0) - 1.0;
+        float3 nextPoint, nextNormal, nextJx, nextJy;
+        FerrofluidPrimitiveFrame(chart, nextPoint, nextNormal, nextJx, nextJy);
+        return float4(chart, FerrofluidTangentToChart(velocity, nextJx, nextJy));
+    }
+
+    float4 FerrofluidSphereCompressionFragment(FerrofluidBlitVaryings input) : SV_Target
+    {
+        return FerrofluidSphereCompression(input, false);
+    }
+
+    float4 FerrofluidSphereSlabCompressionFragment(FerrofluidBlitVaryings input) : SV_Target
+    {
+        return FerrofluidSphereCompression(input, true);
     }
 
     float4 FerrofluidSiteSurfaceFragment(FerrofluidBlitVaryings input) : SV_Target
@@ -1512,6 +1574,24 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
             CGPROGRAM
             #pragma vertex FerrofluidCandidateTriangle
             #pragma fragment FerrofluidSiteKinematicsFragment
+            ENDCG
+        }
+
+        Pass
+        {
+            Name "SPHERE_COMPRESSION"
+            CGPROGRAM
+            #pragma vertex FerrofluidBlitVertex
+            #pragma fragment FerrofluidSphereCompressionFragment
+            ENDCG
+        }
+
+        Pass
+        {
+            Name "SPHERE_COMPRESSION_SLABS"
+            CGPROGRAM
+            #pragma vertex FerrofluidBlitVertex
+            #pragma fragment FerrofluidSphereSlabCompressionFragment
             ENDCG
         }
 
