@@ -75,6 +75,72 @@ namespace ChromaGLS.FerrofluidBundle
 
             ValidateObliqueImpact(config);
             ValidateSmallSpinBrake(config);
+            ValidateGroundedSpinAndDensity(config);
+        }
+
+        private static void ValidateGroundedSpinAndDensity(object config)
+        {
+            using FerrofluidValidationRuntime runtime = new("Sphere", config);
+            Transform root = ((Component)runtime.Get("_renderer")).transform;
+            root.localScale = Vector3.one * Diameter;
+            root.position = Vector3.up * (Diameter * 0.5f);
+            runtime.Invoke("ApplyWorldScaleParameters", Diameter);
+            Vector3 axis = new Vector3(-0.008f, -1f, 0.012f).normalized;
+            Vector3 localAxis = new Vector3(0.410f, 0.718f, -0.562f).normalized;
+            Quaternion initial = Quaternion.FromToRotation(localAxis, axis);
+            Vector3 magnet = root.position + new Vector3(-0.143f, 0.189f, 0.211f);
+            var surfaceMaterial = (Material)runtime.Get("_surfaceMaterial");
+            var simulationMaterial = (Material)runtime.Get("_simulationMaterial");
+            surfaceMaterial.SetVector("_MagneticFieldPosition", magnet);
+            surfaceMaterial.SetFloat("_MagneticFieldStrength", 0.95f);
+            simulationMaterial.SetFloat("_PointerStrength", 0.95f);
+            float angle = 0f;
+            int[] latitudeBands = new int[5];
+            float highest = 0f;
+            int worstFrame = 0;
+            for (int frame = 0; frame < 1260; frame++)
+            {
+                float elapsed = DisplayInterval(frame);
+                float speed = MaximumSpin * Mathf.Min(1f, (frame + 1) / 100f);
+                if (frame > 330)
+                    speed = Mathf.Lerp(MaximumSpin, 15.3f * 2f * Mathf.PI, Mathf.Clamp01((frame - 330) / 420f));
+
+                angle += speed * elapsed * Mathf.Rad2Deg;
+                root.rotation = Quaternion.AngleAxis(angle, axis) * initial;
+                simulationMaterial.SetVector("_PrimitiveMagnetPosition", root.InverseTransformPoint(magnet));
+                Advance(runtime, Vector3.zero, axis * speed, Vector3.zero, Vector3.zero, elapsed);
+                if (frame is >= 225 and <= 330 && frame % 5 == 0)
+                {
+                    foreach (Vector3 point in runtime.ReadSitePositions())
+                    {
+                        float absoluteSineLatitude = Mathf.Abs(Vector3.Dot(point, localAxis)) * 2f;
+                        latitudeBands[Mathf.Min(4, (int)(absoluteSineLatitude * 5f))]++;
+                    }
+                }
+
+                Color[] heights = ReadHeights(runtime);
+                for (int i = 0; i < runtime.Count; i++)
+                {
+                    float height = heights[i].r;
+                    if (height > highest || float.IsNaN(height))
+                    {
+                        highest = height;
+                        worstFrame = frame;
+                    }
+                }
+            }
+
+            Debug.Log($"[Sphere spin height] ground spin maximum={highest:F3} at frame {worstFrame}, equal-area latitude bands={string.Join(", ", latitudeBands)}.");
+            Require(highest < 4f, $"Ordinary grounded spin must not launch a single tip (scale={highest:F3}).");
+            int sampleCount = 0;
+            foreach (int band in latitudeBands)
+                sampleCount += band;
+
+            Require(latitudeBands[0] > latitudeBands[1] && latitudeBands[1] > latitudeBands[2] &&
+                latitudeBands[2] > sampleCount * 0.10f &&
+                (latitudeBands[3] + latitudeBands[4]) > sampleCount * 0.015f,
+                "Fast spin must keep a dense equator and a gradual, populated shoulder towards the poles.");
+            Debug.Log("[Sphere spin height] PASS: grounded spin keeps tip heights bounded and has a populated latitude gradient.");
         }
 
         private static void ValidateObliqueImpact(object config)

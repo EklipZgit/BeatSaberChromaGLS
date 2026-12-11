@@ -50,6 +50,7 @@ Shader "ChromaGLS/FerrofluidSurface"
         [HideInInspector] _SurfaceSmoothingWidth ("Surface Smoothing Width", Float) = 4
         [HideInInspector] _ShadowSmoothingWidth ("Shadow Smoothing Width", Float) = 0
         [HideInInspector] _MeshPositionTex ("Mesh Positions", 2D) = "black" {}
+        [HideInInspector] _MeshNormalTex ("Mesh Normals", 2D) = "black" {}
         [HideInInspector] _MeshPositionResolution ("Mesh Position Resolution", Float) = 0
     }
 
@@ -86,6 +87,7 @@ Shader "ChromaGLS/FerrofluidSurface"
         float4 _SurfaceVisibilityBody;
         StructuredBuffer<float2> _SurfaceDisplacementBounds;
         Texture2D<float4> _MeshPositionTex;
+        Texture2D<float4> _MeshNormalTex;
         float _MeshPositionResolution;
         StructuredBuffer<float> _MeshPositionCoordinates;
         int _MeshPositionCoordinateOffset;
@@ -910,6 +912,7 @@ Shader "ChromaGLS/FerrofluidSurface"
             float3 n = field.localNormal;
             float objectScale = length(mul((float3x3)_FerrofluidObjectToWorld, float3(1.0, 0.0, 0.0)));
             float heightUnit = max(_FluidHeightScale * _HeightFactor, 0.000001) / objectScale;
+            float inverseHeightUnit = rcp(heightUnit);
             float frontFieldResponse;
             float height = FerrofluidMagneticHeightTarget(field, frontFieldResponse);
             float heightKnee = max(1.37, height);
@@ -920,7 +923,7 @@ Shader "ChromaGLS/FerrofluidSurface"
             float radialFacing;
             float speedFractionSquared;
             float spinHeightWeight;
-            height = FerrofluidPrimitiveSteadyHeight(height, field.localPosition, n, normalLoad, rcp(heightUnit),
+            height = FerrofluidPrimitiveSteadyHeight(height, field.localPosition, n, normalLoad, inverseHeightUnit,
                 centrifugal, radialFacing, speedFractionSquared, spinHeightWeight);
             bool sphere = _SurfaceShapeMode > 1.5;
             // Leave room for the sphere's steady spin lift before compressing exceptional impacts.
@@ -938,7 +941,11 @@ Shader "ChromaGLS/FerrofluidSurface"
 
             bool initialized = _PrimitiveTipStateValid > 0.5;
             float3 offset = initialized ? tex2Dlod(_SpringStateTex, uv).yzw : n * 0.44 * heightUnit;
-            float3 velocity = initialized ? mul((float3x3)_PrimitiveTipFrameRotation, tex2Dlod(_TipVelocityTex, uv).xyz) : 0.0;
+            float3 velocity = initialized ? tex2Dlod(_TipVelocityTex, uv).xyz : 0.0;
+            // Sphere offsets and their velocities travel together with the surface; rotating just the
+            // velocity can repeatedly redirect the sideways spring's motion into axial extension.
+            if (!sphere)
+                velocity = mul((float3x3)_PrimitiveTipFrameRotation, velocity);
             float dt = _DeltaTimeMilliseconds * 0.001;
             if (sphere && initialized && spinWeight < 1.0)
             {
@@ -957,7 +964,8 @@ Shader "ChromaGLS/FerrofluidSurface"
                 _PrimitiveLinearVelocityDelta, _PrimitiveAngularVelocityDelta);
 
             float3 error = target - offset;
-            float3 axialError = axis * dot(axis, error);
+            float axialErrorLength = dot(axis, error);
+            float3 axialError = axis * axialErrorLength;
             float3 tangentError = error - axialError;
             float3 axialVelocity = axis * dot(axis, velocity);
             float stretch = max(length(tangentError) / _PrimitiveTipHomeLimit - _PrimitiveTipHomeSpring.z, 0.0);
@@ -969,8 +977,11 @@ Shader "ChromaGLS/FerrofluidSurface"
             float spinStiffness = spinWeight * spinAcceleration / (heightUnit * max(height, 0.44));
             // Implicit spring step preserves the separate axial height and transverse home stiffness.
             // https://box2d.org/files/ErinCatto_SoftConstraints_GDC2011.pdf#page=32
-            // A fast-spinning sphere's shaft is already under tension, so it recovers faster from impact compression.
-            float axialStrength = _SpikeSpringStrength + (sphere ? spinHeightWeight * spinStiffness * 0.25 : 0.0);
+            // A spinning sphere recovers faster from compression. Extra tension on an overextended
+            // shaft keeps repeated changes in the base's direction from feeding a runaway tip.
+            float axialStrength = _SpikeSpringStrength;
+            if (sphere)
+                axialStrength += spinStiffness * (0.25 * spinHeightWeight + max(-axialErrorLength * inverseHeightUnit - 0.65, 0.0));
             float axialStep = dt * axialStrength;
             float tangentStep = dt * (homeStrength + spinStiffness);
             float3 tangentVelocity = velocity - axialVelocity;
@@ -1461,9 +1472,9 @@ Shader "ChromaGLS/FerrofluidSurface"
             return mul(unity_WorldToObject, float4(FerrofluidDisplacedWorldSample(uv, shadow), 1.0)).xyz;
         }
 
-        float3 FerrofluidLoadMeshPosition(float2 uv)
+        int3 FerrofluidMeshTexel(float2 uv)
         {
-            return _MeshPositionTex.Load(int3(int2(round(uv * _MeshPositionResolution)), 0)).xyz;
+            return int3(int2(round(uv * _MeshPositionResolution)), 0);
         }
 
         #if defined(FERROFLUID_PRIMITIVE_ATLAS) && !defined(FERROFLUID_CACHED_NORMALS)
@@ -1681,13 +1692,19 @@ Shader "ChromaGLS/FerrofluidSurface"
 
         FerrofluidSurfaceVaryings FerrofluidMeshVertex(FerrofluidSurfaceInput input)
         {
-        #if defined(FERROFLUID_MESH_POSITIONS) && defined(FERROFLUID_CACHED_NORMALS)
+        #if defined(FERROFLUID_MESH_POSITIONS) && (defined(FERROFLUID_CACHED_NORMALS) || defined(FERROFLUID_DENSITY_ONLY))
             UNITY_SETUP_INSTANCE_ID(input);
             FerrofluidSurfaceVaryings output;
             UNITY_INITIALIZE_OUTPUT(FerrofluidSurfaceVaryings, output);
             UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(output);
             output.surfaceUv = input.uv;
-            output.worldPosition = FerrofluidLoadMeshPosition(input.uv);
+            int3 texel = FerrofluidMeshTexel(input.uv);
+            output.worldPosition = _MeshPositionTex.Load(texel).xyz;
+        #if defined(FERROFLUID_DENSITY_ONLY)
+            float4 normal = _MeshNormalTex.Load(texel);
+            output.worldNormal = normal.xyz;
+            output.spikeHeight = normal.w;
+        #endif
             output.vertex = UnityWorldToClipPos(output.worldPosition);
             return output;
         #else
@@ -1723,7 +1740,7 @@ Shader "ChromaGLS/FerrofluidSurface"
         {
             UNITY_SETUP_INSTANCE_ID(input);
         #if defined(FERROFLUID_MESH_POSITIONS)
-            float3 localPosition = mul(unity_WorldToObject, float4(FerrofluidLoadMeshPosition(input.uv), 1.0)).xyz;
+            float3 localPosition = mul(unity_WorldToObject, float4(_MeshPositionTex.Load(FerrofluidMeshTexel(input.uv)).xyz, 1.0)).xyz;
         #else
             float3 localPosition = FerrofluidDisplacedSample(input.uv, true);
         #endif
@@ -2034,13 +2051,32 @@ Shader "ChromaGLS/FerrofluidSurface"
             return output;
         }
 
-        float4 FerrofluidBakeMeshPosition(FerrofluidNormalCacheVaryings input) : SV_Target
+        struct FerrofluidMeshBakeOutput
+        {
+            float4 position : SV_Target0;
+        #if defined(FERROFLUID_DENSITY_ONLY)
+            float4 normal : SV_Target1;
+        #endif
+        };
+
+        FerrofluidMeshBakeOutput FerrofluidBakeMeshPosition(FerrofluidNormalCacheVaryings input)
         {
             // D3D11 SV_POSITION and Texture2D.Load address the same integer texels.
             // Read the same CPU-generated coordinates as the mesh, including its rounding.
             int2 texel = int2(input.vertex.xy) + _MeshPositionCoordinateOffset;
             float2 uv = float2(_MeshPositionCoordinates[texel.x], _MeshPositionCoordinates[texel.y]);
-            return float4(FerrofluidDisplacedWorldSample(uv, false), 1.0);
+            FerrofluidMeshBakeOutput output;
+        #if defined(FERROFLUID_DENSITY_ONLY)
+            // Preserve the same analytical shading inputs that the plain-fluid vertex shader computes.
+            FerrofluidSurfaceInput surfaceInput = (FerrofluidSurfaceInput)0;
+            surfaceInput.uv = uv;
+            FerrofluidSurfaceVaryings displaced = FerrofluidSurfaceVertex(surfaceInput);
+            output.position = float4(displaced.worldPosition, 1.0);
+            output.normal = float4(displaced.worldNormal, displaced.spikeHeight);
+        #else
+            output.position = float4(FerrofluidDisplacedWorldSample(uv, false), 1.0);
+        #endif
+            return output;
         }
 
         float4 FerrofluidDepthFragment(FerrofluidSurfaceVaryings input) : SV_Target
@@ -2295,6 +2331,7 @@ Shader "ChromaGLS/FerrofluidSurface"
             #pragma multi_compile_local_fragment _ FERROFLUID_PRIMITIVE_ATLAS
             #pragma fragment FerrofluidBakeMeshPosition
             #pragma multi_compile_local _ FERROFLUID_CACHED_DEFORMATION
+            #pragma multi_compile_local _ FERROFLUID_DENSITY_ONLY
             ENDCG
         }
 

@@ -122,13 +122,13 @@ namespace ChromaGLS.Settings
         {
             _deferPrimitiveNormals = true;
             RefreshPresentationBounds();
+            InitializeMeshPositions();
             if (!_spikesAllowed)
                 return;
 
             ConfigureSurfaceSmoothing(_config);
             if (_adaptiveSurfaceSmoothing)
                 ConfigureSurfaceNormals(true);
-            InitializeMeshPositions();
             InitializeSurfaceVisibility();
         }
 

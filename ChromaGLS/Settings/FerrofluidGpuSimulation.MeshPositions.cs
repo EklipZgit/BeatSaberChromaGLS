@@ -12,6 +12,8 @@ namespace ChromaGLS.Settings
         private const int MeshPositionMinimumVertexCount = 257 * 257;
 
         private RenderTexture? _meshPositionTexture;
+        private RenderTexture? _meshNormalTexture;
+        private RenderTargetIdentifier[]? _meshPositionTargets;
         private ComputeBuffer? _meshPositionCoordinates;
         private CommandBuffer? _meshPositionCommands;
         private Mesh? _bakedMeshPositions;
@@ -35,12 +37,12 @@ namespace ChromaGLS.Settings
         internal void InvalidateMeshPositions()
             => _bakedMeshPositions = null;
 
-        // Rebakes the exact displaced grid once per presented mesh; the depth, beauty, and shadow
-        // draws then read world positions with integer loads instead of per-vertex field taps.
+        // Depth, beauty, and shadow share the exact displaced grid. The plain-fluid bake also
+        // carries the analytical shading inputs used by beauty.
         internal void PrepareMeshPositions()
         {
-            // The 128 tier costs less with direct displacement; 256 is the first measured win.
-            if (_meshPositionCommands == null || !_useSurfaceNormals || _surfaceMesh.vertexCount < MeshPositionMinimumVertexCount)
+            // Keep the full-size cache on the high-detail meshes.
+            if (_meshPositionCommands == null || (_spikesAllowed && !_useSurfaceNormals) || _surfaceMesh.vertexCount < MeshPositionMinimumVertexCount)
             {
                 DisableMeshPositions();
                 return;
@@ -55,7 +57,10 @@ namespace ChromaGLS.Settings
                 int row = side == target.width ? 0 : _primitiveLod;
                 _surfaceMaterial.SetInt("_MeshPositionCoordinateOffset", row * target.width);
                 _meshPositionCommands.Clear();
-                _meshPositionCommands.SetRenderTarget(target);
+                if (_spikesAllowed)
+                    _meshPositionCommands.SetRenderTarget(target);
+                else
+                    _meshPositionCommands.SetRenderTarget(_meshPositionTargets!, BuiltinRenderTextureType.None);
                 _meshPositionCommands.SetViewport(new Rect(0f, 0f, side, side));
                 _meshPositionCommands.DrawProcedural(
                     _renderer.localToWorldMatrix,
@@ -107,16 +112,25 @@ namespace ChromaGLS.Settings
             _meshPositionTexture = texture;
             _surfaceMaterial.SetTexture("_MeshPositionTex", texture);
             RecordSnapshotTexture(_surfaceMaterial, "_MeshPositionTex", texture);
+            if (!_spikesAllowed)
+            {
+                _meshNormalTexture = CreateRenderTexture("ChromaGLS Fluid Mesh Normals", size, FilterMode.Point, TextureWrapMode.Clamp);
+                _meshPositionTargets = new[] { (RenderTargetIdentifier)texture, (RenderTargetIdentifier)_meshNormalTexture };
+                _surfaceMaterial.SetTexture("_MeshNormalTex", _meshNormalTexture);
+                RecordSnapshotTexture(_surfaceMaterial, "_MeshNormalTex", _meshNormalTexture);
+            }
+
             PrepareMeshPositionCoordinates(size);
             return texture;
         }
 
         private void PrepareMeshPositionCoordinates(int side)
         {
-            var coordinates = new float[side * (1 + PrimitiveLodResolutions.Length)];
-            for (int row = 0; row <= PrimitiveLodResolutions.Length; row++)
+            int[] resolutions = MeshLodResolutions;
+            var coordinates = new float[side * (1 + resolutions.Length)];
+            for (int row = 0; row <= resolutions.Length; row++)
             {
-                int resolution = row == 0 ? side - 1 : PrimitiveLodResolutions[row - 1];
+                int resolution = row == 0 ? side - 1 : resolutions[row - 1];
                 if (resolution >= side)
                     continue;
 
@@ -135,6 +149,14 @@ namespace ChromaGLS.Settings
         {
             _meshPositionCoordinates?.Release();
             _meshPositionCoordinates = null;
+            _meshPositionTargets = null;
+            if (_meshNormalTexture != null)
+            {
+                _meshNormalTexture.Release();
+                UnityEngine.Object.Destroy(_meshNormalTexture);
+                _meshNormalTexture = null;
+            }
+
             if (_meshPositionTexture == null)
                 return;
 
