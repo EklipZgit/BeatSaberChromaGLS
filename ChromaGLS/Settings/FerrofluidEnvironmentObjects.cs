@@ -1563,8 +1563,9 @@ namespace ChromaGLS.Settings
 
         private void ConfigureMeshLod(Config config)
         {
-            _useMeshLod = _presentationPlanes != null && _simulation!.SupportsSpikePresentation && config.FerroAdaptiveMeshResolution;
-            _simulation!.SetPrimitiveMeshLodEnabled(_useMeshLod);
+            FerrofluidGpuSimulation simulation = _simulation!;
+            _useMeshLod = _presentationPlanes != null && (!simulation.SupportsSpikePresentation || config.FerroAdaptiveMeshResolution);
+            simulation.SetPrimitiveMeshLodEnabled(_useMeshLod);
         }
 
         internal bool TryRaycast(Vector3 origin, Vector3 direction, out Vector3 position, out Vector3 normal)

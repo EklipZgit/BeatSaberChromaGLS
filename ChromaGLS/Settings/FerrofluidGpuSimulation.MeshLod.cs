@@ -9,6 +9,7 @@ namespace ChromaGLS.Settings
         private const float PrimitiveLodReturnMargin = 1.15f;
         private const float PrimitivePrototypeWidth = 0.9f;
         private static readonly int[] PrimitiveLodResolutions = { 352, 256, 128 };
+        private static readonly int[] FluidLodResolutions = { 224, 128, 64 };
         private static readonly float[] PrimitiveLodDropHeights = { 0.75f, 0.35f, 0.16f };
 
         private Mesh _configuredSurfaceMesh;
@@ -18,6 +19,8 @@ namespace ChromaGLS.Settings
         private bool _deferPrimitiveNormals;
 
         internal Bounds PresentationBounds => _renderer.bounds;
+
+        private int[] MeshLodResolutions => _spikesAllowed ? PrimitiveLodResolutions : FluidLodResolutions;
 
         internal Mesh ShadowOnlyMesh
             => _primitiveLodMeshes != null && PrimitiveLodResolutions[PrimitiveLodResolutions.Length - 1] < _surfaceResolution
@@ -32,9 +35,10 @@ namespace ChromaGLS.Settings
                 return;
             if (enabled)
             {
-                _primitiveLodMeshes = new Mesh[PrimitiveLodResolutions.Length];
+                int[] resolutions = MeshLodResolutions;
+                _primitiveLodMeshes = new Mesh[resolutions.Length];
                 for (int i = 0; i < _primitiveLodMeshes.Length; i++)
-                    _primitiveLodMeshes[i] = CreateSurfaceMesh(PrimitiveLodResolutions[i]);
+                    _primitiveLodMeshes[i] = CreateSurfaceMesh(resolutions[i]);
                 if (_deferPrimitiveNormals)
                     RefreshPresentationBounds();
                 return;
@@ -57,7 +61,7 @@ namespace ChromaGLS.Settings
 
         private Mesh ResolvePrimitivePresentationMesh()
             => _primitiveLod > 0
-                && PrimitiveLodResolutions[_primitiveLod - 1] < _surfaceResolution
+                && MeshLodResolutions[_primitiveLod - 1] < _surfaceResolution
                     ? _primitiveLodMeshes![_primitiveLod - 1]
                     : _configuredSurfaceMesh;
 
@@ -104,6 +108,8 @@ namespace ChromaGLS.Settings
 
         internal void UpdatePrimitiveMeshLod(float relativeHeight)
         {
+            if (!_spikesAllowed)
+                relativeHeight *= _config.FluidMeshScreenScale;
             int lod = SelectPrimitiveMeshLod(_primitiveLod, relativeHeight);
             if (lod == _primitiveLod)
                 return;

@@ -56,10 +56,10 @@ namespace ChromaGLS.Settings
 
             bool shareBodyMesh = false;
             bool spikePresentation = simulation.SupportsSpikePresentation;
+            if (_useMeshLod && (bodyVisible || (!spikePresentation && shadowVisible)))
+                simulation.UpdatePrimitiveMeshLod(simulation.CalculatePrimitiveScreenHeight(camera));
             if (bodyVisible && spikePresentation)
             {
-                if (_useMeshLod)
-                    simulation.UpdatePrimitiveMeshLod(simulation.CalculatePrimitiveScreenHeight(camera));
                 if (simulation.PrepareCameraSmoothing(camera, bodyBounds, _presentationPlanes!))
                 {
                     _normalsPending = true;

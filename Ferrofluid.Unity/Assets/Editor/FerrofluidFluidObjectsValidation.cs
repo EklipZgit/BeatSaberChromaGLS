@@ -289,12 +289,39 @@ namespace ChromaGLS.FerrofluidBundle
                     ValidateGeometryAndHeightMap(shapeName, config, fluid, ferro, failures);
                     ValidateGpuParity(shapeName, fluid, failures);
                     ValidateCameraBounds(shapeName, config, fluid, failures);
+                    ValidateMeshLod(shapeName, config, fluid, failures);
+                    FerrofluidSurfaceNormalCacheValidation.ValidateAdaptiveBakes(shapeName, ferro, config, failures);
                 }
 
                 if (failures.Count != 0)
                     throw new Exception($"[FerrofluidPerformanceValidation] {string.Join("; ", failures)}");
 
-                Debug.Log("[FerrofluidPerformanceValidation] PASS: density-only resources, resolution resize, height-map parity, and camera bounds verified.");
+                Debug.Log("[FerrofluidPerformanceValidation] PASS: density-only resources, resolution resize, height-map parity, camera bounds, mesh LOD, and adaptive cache bakes verified.");
+            }
+
+            private static void ValidateMeshLod(string shapeName, object config, FerrofluidValidationRuntime fluid, List<string> failures)
+            {
+                config.GetType().GetProperty("FluidMeshResolution")!.SetValue(config, 448);
+                fluid.Apply(config);
+                fluid.Invoke("SetPrimitiveMeshLodEnabled", true);
+                var filter = ((MeshRenderer)fluid.Get("_renderer")).GetComponent<MeshFilter>();
+                Mesh fullMesh = filter.sharedMesh;
+                object state = fluid.Get("_currentState");
+                fluid.Invoke("UpdatePrimitiveMeshLod", 0.5f);
+                if (filter.sharedMesh.vertexCount != 225 * 225)
+                    failures.Add($"{shapeName} fluid: shrinking on screen must select the 224-quad mesh.");
+
+                FerrofluidValidationRuntime.SetConfig(config, "FluidMeshScreenScale", 0.5f);
+                fluid.Apply(config);
+                fluid.Invoke("UpdatePrimitiveMeshLod", 0.5f);
+                if (filter.sharedMesh.vertexCount != 129 * 129)
+                    failures.Add($"{shapeName} fluid: lowering screen scale must select a coarser mesh at the same apparent height.");
+
+                FerrofluidValidationRuntime.SetConfig(config, "FluidMeshScreenScale", 2f);
+                fluid.Apply(config);
+                fluid.Invoke("UpdatePrimitiveMeshLod", 0.5f);
+                if (!ReferenceEquals(filter.sharedMesh, fullMesh) || !ReferenceEquals(fluid.Get("_currentState"), state))
+                    failures.Add($"{shapeName} fluid: raising screen scale must restore the original mesh without replacing simulation state.");
             }
 
             private static void ValidateCameraBounds(string shapeName, object config, FerrofluidValidationRuntime fluid, List<string> failures)

@@ -74,6 +74,7 @@ namespace ChromaGLS.FerrofluidBundle
             Debug.Log("[Sphere spin height] PASS: one-pass spin-up, constant spin, and floor release have continuous tip heights.");
 
             ValidateObliqueImpact(config);
+            ValidateSmallSpinBrake(config);
         }
 
         private static void ValidateObliqueImpact(object config)
@@ -96,6 +97,58 @@ namespace ChromaGLS.FerrofluidBundle
 
             var (_, _, impacts, _) = Drop(runtime, root, config.GetType().Assembly, axis, 1.1f, checkImpactHeights: true);
             Require(impacts > 0, "The obliquely spinning sphere must bounce off the test floor.");
+        }
+
+        private static void ValidateSmallSpinBrake(object config)
+        {
+            using FerrofluidValidationRuntime runtime = new("Sphere", config);
+            Transform root = ((Component)runtime.Get("_renderer")).transform;
+            root.localScale = Vector3.one * Diameter;
+            runtime.Invoke("ApplyWorldScaleParameters", Diameter);
+            float angle = 0f;
+            for (int frame = 0; frame < 240; frame++)
+            {
+                float spin = MaximumSpin * Mathf.Min(1f, (frame + 1) / 100f);
+                angle += spin * Delta * Mathf.Rad2Deg;
+                root.rotation = Quaternion.AngleAxis(angle, Vector3.down);
+                Advance(runtime, Vector3.zero, Vector3.down * spin, Vector3.zero, Vector3.zero);
+            }
+
+            float initial = MeanEquatorHeight();
+            float minimum = initial;
+            float final = initial;
+            float reducedSpin = 0.95f * MaximumSpin;
+            for (int frame = 0; frame < 90; frame++)
+            {
+                angle += (frame == 0 ? (MaximumSpin + reducedSpin) * 0.5f : reducedSpin) * Delta * Mathf.Rad2Deg;
+                root.rotation = Quaternion.AngleAxis(angle, Vector3.down);
+                Vector3 angularKick = frame == 0 ? Vector3.down * (MaximumSpin - reducedSpin) : Vector3.zero;
+                Advance(runtime, Vector3.zero, Vector3.down * reducedSpin, Vector3.zero, angularKick);
+                final = MeanEquatorHeight();
+                minimum = Mathf.Min(minimum, final);
+            }
+
+            Debug.Log($"[Sphere spin height] pure spin brake at 30 to 28.5 rps: initial={initial:F3}, minimum={minimum:F3}, final={final:F3}.");
+            Require(final < initial && minimum > final - 0.08f,
+                $"A small same-axis spin brake should gently reduce the equator height (initial={initial:F3}, minimum={minimum:F3}, final={final:F3}).");
+
+            float MeanEquatorHeight()
+            {
+                Color[] heights = ReadHeights(runtime);
+                Vector3[] bases = runtime.ReadSitePositions();
+                float sum = 0f;
+                int count = 0;
+                for (int i = 0; i < bases.Length; i++)
+                {
+                    if (Mathf.Abs(bases[i].y) >= 0.075f)
+                        continue;
+
+                    sum += heights[i].r;
+                    count++;
+                }
+
+                return sum / count;
+            }
         }
 
         private static (HeightTrace falling, HeightTrace floorSpin, int impacts, float finalSpin) Drop(

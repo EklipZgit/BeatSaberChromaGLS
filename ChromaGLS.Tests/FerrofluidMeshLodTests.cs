@@ -41,6 +41,23 @@ internal sealed class FerrofluidMeshLodTests
         }
     }
 
+    [Test]
+    public void SelectSurfaceCacheSizeInterpolatesInTexelBuckets()
+    {
+        Type simulation = Assembly.Load("ChromaGLS").GetType("ChromaGLS.Settings.FerrofluidGpuSimulation", throwOnError: true)!;
+        MethodInfo method = simulation.GetMethod("SelectSurfaceCacheSize", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var select = (Func<float, float, float, float, int, int, int, int>)method.CreateDelegate(
+            typeof(Func<float, float, float, float, int, int, int, int>));
+
+        int Size(float distance) => select(distance, 0.3f, 0.9f, 2f, 512, 384, 256);
+        Assert.That(Size(0.1f), Is.EqualTo(512));
+        Assert.That(Size(0.45f), Is.EqualTo(480));
+        Assert.That(Size(0.9f), Is.EqualTo(384));
+        Assert.That(Size(1.45f), Is.EqualTo(320));
+        Assert.That(Size(2.5f), Is.EqualTo(256));
+        Assert.That(select(0.9f, 0.3f, 0.9f, 2f, 512, 224, 128), Is.EqualTo(224));
+    }
+
     [TestCase(3, 3)]
     [TestCase(4, 3)]
     [TestCase(5, 4)]

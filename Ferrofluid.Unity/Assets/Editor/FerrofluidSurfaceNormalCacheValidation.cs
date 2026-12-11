@@ -87,6 +87,62 @@ namespace ChromaGLS.FerrofluidBundle
             Debug.Log("[FerrofluidSurfaceNormalCacheValidation] PASS: normal cache binding, texels, refresh, lifecycle verified.");
         }
 
+        internal static void ValidateAdaptiveBakes(string shapeName, FerrofluidValidationRuntime runtime, object config, List<string> failures)
+        {
+            var renderer = (MeshRenderer)runtime.Get("_renderer");
+            Transform body = renderer.transform;
+            body.localScale = Vector3.one * 0.55f;
+            body.SetPositionAndRotation(new Vector3(-0.4f, 0.5f, 0.8f), Quaternion.Euler(12f, 23f, 9f));
+            UpdateFrame(runtime, body, 1f);
+            var surface = (Material)runtime.Get("_surfaceMaterial");
+            var cache = (RenderTexture)surface.GetTexture("_SurfaceNormalTex");
+            var positions = (RenderTexture)surface.GetTexture("_SurfacePositionTex");
+
+            FerrofluidValidationRuntime.SetConfig(config, "FerroCacheCloseDistance", 1f);
+            FerrofluidValidationRuntime.SetConfig(config, "FerroCacheMediumDistance", 2f);
+            FerrofluidValidationRuntime.SetConfig(config, "FerroCacheFarDistance", 3f);
+            runtime.Apply(config);
+            runtime.Invoke("EnableCameraPresentation");
+            var cameraObject = new GameObject("Surface cache camera");
+            RenderTexture previous = RenderTexture.active;
+            Color untouched = new(-3f, -3f, -3f, -3f);
+            try
+            {
+                Camera camera = cameraObject.AddComponent<Camera>();
+                camera.enabled = false;
+                camera.orthographic = true;
+                camera.orthographicSize = 2f;
+                camera.nearClipPlane = 0.01f;
+                var planes = new Plane[6];
+                foreach ((float distance, int size) in new[] { (2f, 384), (3f, 256), (1f, 512) })
+                {
+                    camera.transform.position = renderer.bounds.center - Vector3.forward * distance;
+                    RenderTexture.active = positions;
+                    GL.Clear(false, true, untouched);
+                    runtime.Invoke("PrepareCameraSmoothing", camera, renderer.bounds, planes);
+                    runtime.Invoke("RenderSurfaceNormals");
+                    if (surface.GetFloat("_SurfaceNormalLogicalSize") != size)
+                        failures.Add($"{shapeName}: the {distance} m camera must select cache size {size}.");
+                    if (!ReferenceEquals(surface.GetTexture("_SurfaceNormalTex"), cache)
+                        || !ReferenceEquals(surface.GetTexture("_SurfacePositionTex"), positions))
+                        failures.Add($"{shapeName}: switching cache size must reuse both textures.");
+
+                    int i = size / 3;
+                    int j = 2 * size / 3;
+                    Vector2 uv = new((i + 0.5f) / size, (j + 0.5f) / size);
+                    CompareCacheTexel(shapeName, runtime, surface, cache, i, j, uv, failures);
+                    ComparePositionTexel(shapeName, runtime, surface, positions, i, j, uv, failures);
+                    if (size < LogicalSize && ReadTexel(positions, size + 4, 12) != untouched)
+                        failures.Add($"{shapeName}: the {size} bake wrote past its padded viewport.");
+                }
+            }
+            finally
+            {
+                RenderTexture.active = previous;
+                Object.DestroyImmediate(cameraObject);
+            }
+        }
+
         private static void UpdateFrame(FerrofluidValidationRuntime runtime, Transform body, float heightAmplification)
             => UpdateFrame(runtime, body, body.TransformPoint(new Vector3(0.2f, 0.25f, 0.5f)), heightAmplification);
 

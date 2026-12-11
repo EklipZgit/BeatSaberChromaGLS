@@ -66,6 +66,7 @@ Shader "ChromaGLS/FerrofluidSurface"
         sampler2D _HeightMapTex;
         sampler2D _SurfaceNormalTex;
         sampler2D _SurfacePositionTex;
+        float4 _SurfaceNormalTex_TexelSize;
         float _SurfaceNormalLogicalSize;
         float _SurfaceSmoothingWidth;
         float _ShadowSmoothingWidth;
@@ -1779,10 +1780,14 @@ Shader "ChromaGLS/FerrofluidSurface"
             float inverseDownwardRay = rcp(max(-reflectionRay.y, 0.0001));
             float3 radiance = float3(0.0, 0.0, 0.0);
         #if defined(FERROFLUID_ROOM_REFLECTIONS)
-            // Project the world-space reflection ray onto the feet plane for the
-            // position-correct floor patch.
+            // Stretch room depth around the capture viewpoint so both ends of the room move outward.
+            float3 roomPosition = worldPosition;
+            roomPosition.z += (worldPosition.z - _FerrofluidRoomCapturePosition.z) * _FerrofluidRoomCapturePosition.w;
+            float3 roomRay = reflectionRay;
+            roomRay.z += reflectionRay.z * _FerrofluidRoomCapturePosition.w;
+
             float floorT = (worldPosition.y - _FerrofluidFloorReflectionY) * inverseDownwardRay;
-            float2 floorHit = worldPosition.xz + floorT * reflectionRay.xz;
+            float2 floorHit = roomPosition.xz + floorT * roomRay.xz;
             float2 floorUV = (floorHit - _FerrofluidFloorReflectionBounds.xy) * _FerrofluidFloorReflectionBounds.zw;
             float floorValid =
                 worldPosition.y > _FerrofluidFloorReflectionY
@@ -1800,21 +1805,21 @@ Shader "ChromaGLS/FerrofluidSurface"
             float floorDistance = roomFloorHit ? (worldPosition.y - roomFloorY) / (-reflectionRay.y) : 1e9;
             float3 groundCaptureDirection = float3(0.0, -1.0, 0.0);
             if (roomFloorHit)
-                groundCaptureDirection = normalize(worldPosition + floorDistance * reflectionRay - _FerrofluidRoomCapturePosition.xyz);
+                groundCaptureDirection = normalize(roomPosition + floorDistance * roomRay - _FerrofluidRoomCapturePosition.xyz);
 
             // Far room: sign plane first, ground reprojection when floor-blocked, else ray.
-            float planeDenominator = dot(reflectionRay, _FerrofluidRoomLogoPlane.xyz);
+            float planeDenominator = dot(roomRay, _FerrofluidRoomLogoPlane.xyz);
             float planeT = abs(planeDenominator) > 1e-6
-                ? -(dot(worldPosition, _FerrofluidRoomLogoPlane.xyz) + _FerrofluidRoomLogoPlane.w) / planeDenominator
+                ? -(dot(roomPosition, _FerrofluidRoomLogoPlane.xyz) + _FerrofluidRoomLogoPlane.w) / planeDenominator
                 : -1.0;
             bool planeHit = planeT > 0.0001 && planeT < floorDistance;
             float3 farDirection;
             if (planeHit)
-                farDirection = normalize(worldPosition + planeT * reflectionRay - _FerrofluidRoomCapturePosition.xyz);
+                farDirection = normalize(roomPosition + planeT * roomRay - _FerrofluidRoomCapturePosition.xyz);
             else if (roomFloorHit)
                 farDirection = groundCaptureDirection;
             else
-                farDirection = reflectionRay;
+                farDirection = roomRay;
             float3 farRoom = texCUBE(_FerrofluidRoomEnvironment, farDirection).rgb;
             // Rays that reach the room floor take the body shadow; nearer sign hits and
             // rays that miss the floor keep the unattenuated capture.
@@ -1974,7 +1979,7 @@ Shader "ChromaGLS/FerrofluidSurface"
             float2 ox = float2(-1 + wx.y / gx.x, 1 + wx.w / gx.y);
             float2 oy = float2(-1 + wy.y / gy.x, 1 + wy.w / gy.y);
             float4 sum = 0;
-            float inv = 1.0 / (size + 4);
+            float inv = _SurfaceNormalTex_TexelSize.x;
             for (int i = 0; i < 2; i++)
             {
                 for (int j = 0; j < 2; j++)

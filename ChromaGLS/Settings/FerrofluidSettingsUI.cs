@@ -14,7 +14,7 @@ namespace ChromaGLS.Settings
     internal sealed class FerrofluidSettingsUI : System.IDisposable
     {
         private const string ModalResourceName = "ChromaGLS.Settings.ferrofluid-settings.bsml";
-        private const float SmoothingDistanceStep = 0.05f;
+        private const float SurfaceDistanceStep = 0.05f;
 
         private readonly Config _config;
         private readonly FerrofluidTweakEditSession _session;
@@ -691,6 +691,14 @@ namespace ChromaGLS.Settings
         }
 
         [UsedImplicitly]
+        [UIValue("fluid-mesh-screen-scale")]
+        public float FluidMeshScreenScale
+        {
+            get => _config.FluidMeshScreenScale;
+            set => Preview(config => config.FluidMeshScreenScale = Mathf.Clamp(value, 0.25f, 2f));
+        }
+
+        [UsedImplicitly]
         [UIValue("fluid-height-map-size")]
         public float FluidHeightMapSize
         {
@@ -738,10 +746,10 @@ namespace ChromaGLS.Settings
         public float FerroSmoothingCloseDistance
         {
             get => _config.FerroSmoothingCloseDistance;
-            set => PreviewSmoothingDistance(
+            set => PreviewSurfaceDistance(
                 value,
                 0.1f,
-                _config.FerroSmoothingMediumDistance - SmoothingDistanceStep,
+                _config.FerroSmoothingMediumDistance - SurfaceDistanceStep,
                 static (config, distance) => config.FerroSmoothingCloseDistance = distance);
         }
 
@@ -750,10 +758,10 @@ namespace ChromaGLS.Settings
         public float FerroSmoothingMediumDistance
         {
             get => _config.FerroSmoothingMediumDistance;
-            set => PreviewSmoothingDistance(
+            set => PreviewSurfaceDistance(
                 value,
-                _config.FerroSmoothingCloseDistance + SmoothingDistanceStep,
-                _config.FerroSmoothingFarDistance - SmoothingDistanceStep,
+                _config.FerroSmoothingCloseDistance + SurfaceDistanceStep,
+                _config.FerroSmoothingFarDistance - SurfaceDistanceStep,
                 static (config, distance) => config.FerroSmoothingMediumDistance = distance);
         }
 
@@ -762,11 +770,71 @@ namespace ChromaGLS.Settings
         public float FerroSmoothingFarDistance
         {
             get => _config.FerroSmoothingFarDistance;
-            set => PreviewSmoothingDistance(
+            set => PreviewSurfaceDistance(
                 value,
-                _config.FerroSmoothingMediumDistance + SmoothingDistanceStep,
+                _config.FerroSmoothingMediumDistance + SurfaceDistanceStep,
                 8f,
                 static (config, distance) => config.FerroSmoothingFarDistance = distance);
+        }
+
+        [UsedImplicitly]
+        [UIValue("ferro-cache-close-distance")]
+        public float FerroCacheCloseDistance
+        {
+            get => _config.FerroCacheCloseDistance;
+            set => PreviewSurfaceDistance(
+                value,
+                0.1f,
+                _config.FerroCacheMediumDistance - SurfaceDistanceStep,
+                static (config, distance) => config.FerroCacheCloseDistance = distance);
+        }
+
+        [UsedImplicitly]
+        [UIValue("ferro-cache-medium-distance")]
+        public float FerroCacheMediumDistance
+        {
+            get => _config.FerroCacheMediumDistance;
+            set => PreviewSurfaceDistance(
+                value,
+                _config.FerroCacheCloseDistance + SurfaceDistanceStep,
+                _config.FerroCacheFarDistance - SurfaceDistanceStep,
+                static (config, distance) => config.FerroCacheMediumDistance = distance);
+        }
+
+        [UsedImplicitly]
+        [UIValue("ferro-cache-far-distance")]
+        public float FerroCacheFarDistance
+        {
+            get => _config.FerroCacheFarDistance;
+            set => PreviewSurfaceDistance(
+                value,
+                _config.FerroCacheMediumDistance + SurfaceDistanceStep,
+                8f,
+                static (config, distance) => config.FerroCacheFarDistance = distance);
+        }
+
+        [UsedImplicitly]
+        [UIValue("ferro-cache-close-size")]
+        public float FerroCacheCloseSize
+        {
+            get => _config.FerroCacheCloseSize;
+            set => Preview(config => config.FerroCacheCloseSize = ClampSurfaceCacheSize(value));
+        }
+
+        [UsedImplicitly]
+        [UIValue("ferro-cache-medium-size")]
+        public float FerroCacheMediumSize
+        {
+            get => _config.FerroCacheMediumSize;
+            set => Preview(config => config.FerroCacheMediumSize = ClampSurfaceCacheSize(value));
+        }
+
+        [UsedImplicitly]
+        [UIValue("ferro-cache-far-size")]
+        public float FerroCacheFarSize
+        {
+            get => _config.FerroCacheFarSize;
+            set => Preview(config => config.FerroCacheFarSize = ClampSurfaceCacheSize(value));
         }
 
         [UsedImplicitly]
@@ -911,7 +979,10 @@ namespace ChromaGLS.Settings
         private string FormatSmoothingDistance(float value)
             => value.ToString("F2", CultureInfo.InvariantCulture) + " m";
 
-        private void PreviewSmoothingDistance(float value, float minimum, float maximum, Action<Config, float> update)
+        private static int ClampSurfaceCacheSize(float value)
+            => Mathf.Clamp(Mathf.RoundToInt(value), FerrofluidGpuSimulation.MinSurfaceCacheSize, FerrofluidGpuSimulation.MaxSurfaceCacheSize);
+
+        private void PreviewSurfaceDistance(float value, float minimum, float maximum, Action<Config, float> update)
         {
             if (_loading)
                 return;

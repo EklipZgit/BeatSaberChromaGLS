@@ -284,6 +284,9 @@ namespace ChromaGLS.Settings
         public virtual int FluidMeshResolution { get; set; } = FerrofluidGpuSimulation.PrimitiveSurfaceResolution;
 
         [Ignore]
+        public virtual float FluidMeshScreenScale { get; set; } = 1f;
+
+        [Ignore]
         public virtual int FluidHeightMapSize { get; set; } = FerrofluidGpuSimulation.PrimitiveHeightMapSize;
 
         [Ignore]
@@ -306,6 +309,24 @@ namespace ChromaGLS.Settings
 
         [Ignore]
         public virtual float FerroSmoothingFarDistance { get; set; } = 2f;
+
+        [Ignore]
+        public virtual float FerroCacheCloseDistance { get; set; } = 0.3f;
+
+        [Ignore]
+        public virtual float FerroCacheMediumDistance { get; set; } = 0.9f;
+
+        [Ignore]
+        public virtual float FerroCacheFarDistance { get; set; } = 2f;
+
+        [Ignore]
+        public virtual int FerroCacheCloseSize { get; set; } = 512;
+
+        [Ignore]
+        public virtual int FerroCacheMediumSize { get; set; } = 384;
+
+        [Ignore]
+        public virtual int FerroCacheFarSize { get; set; } = 256;
 
         [Ignore]
         public virtual int FerroHeightMapSize { get; set; } = FerrofluidGpuSimulation.PrimitiveHeightMapSize;

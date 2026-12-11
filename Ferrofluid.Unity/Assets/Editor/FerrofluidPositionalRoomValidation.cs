@@ -100,16 +100,34 @@ namespace ChromaGLS.FerrofluidBundle
                     Vector3 target = new(-1.19f, 18.9f, 26.1f);
                     Vector3 expectedDirection = (target - CapturePosition).normalized;
                     Color expectedLogo = Encode(expectedDirection);
-                    Check("neon-source-viewpoint", CapturePosition, target - CapturePosition, expectedLogo);
+                    Vector3 projectedLogo = new(target.x, target.y, 30.1f);
+                    Check("neon-source-viewpoint", CapturePosition, projectedLogo - CapturePosition, expectedLogo);
                     Vector3 moved = new(2f, 0.5f, -2f);
-                    Check("neon-moved-viewpoint", moved, target - moved, expectedLogo);
+                    Check("neon-moved-viewpoint", moved, projectedLogo - moved, expectedLogo);
                     Check("parallel-up-fallback", CapturePosition, Vector3.up, Encode(Vector3.up));
                     Check("away-facing-fallback", CapturePosition, Vector3.back, Encode(Vector3.back));
+
+                    Vector3 floorOrigin = new(0f, 0.5f, CapturePosition.z);
+                    Check(
+                        "ground-four-metres-ahead",
+                        floorOrigin + (4f * Vector3.forward),
+                        Vector3.down,
+                        Encode(new Vector3(0f, -CapturePosition.y, 4f / 1.15f).normalized));
+                    Check(
+                        "rear-ground-stretches-away",
+                        floorOrigin + (4.6f * Vector3.back),
+                        Vector3.down,
+                        Encode(new Vector3(0f, -CapturePosition.y, -4f).normalized));
 
                     // Keep the room black here to isolate floor occlusion.
                     // RoomStateGroundValidation separately covers nonzero ground radiance.
                     Bind(black);
                     Shader.SetGlobalTexture("_FerrofluidFloorReflection", feet);
+                    Vector4 testPatchBounds = new(-0.5f, CapturePosition.z + 1.95f, 1f, 10f);
+                    Shader.SetGlobalVector("_FerrofluidFloorReflectionBounds", testPatchBounds);
+                    Check("floor-patch-original-position", floorOrigin + (2f * Vector3.forward), Vector3.down, Color.black);
+                    Check("floor-patch-one-foot-forward", floorOrigin + (2.3f * Vector3.forward), Vector3.down, new Color(2f, 3f, 4f));
+                    Shader.SetGlobalVector("_FerrofluidFloorReflectionBounds", new Vector4(-2f, -2f, 0.25f, 0.25f));
                     Vector3 floorRay = new(0f, -0.495f, 0.5f);
                     Check("floor-occludes-room", new Vector3(0f, 0.5f, 0f), floorRay, new Color(2f, 3f, 4f));
                     Vector3 capturedPoint = new(-0.06290107f, 0.10990341f, -0.368469864f);
@@ -156,10 +174,28 @@ namespace ChromaGLS.FerrofluidBundle
                 Texture2D highSource = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Generated/RoomReflectionsHigh/on-4-positiveZ.exr");
                 if (highSource == null || highSource.width != 2048)
                     throw new Exception("Imported High full-scene positiveZ source is required for sign-image checks.");
-                Check("actual-high-red-sign", CapturePosition, new Vector3(0.0791204642f, 0.537445226f, 0.839578812f),
-                    highSource.GetPixel(1120, 2048 - 1 - 368), 0.02879443f);
-                Check("actual-high-blue-sign", CapturePosition, new Vector3(-0.0292770376f, 0.445273154f, 0.894916015f),
-                    highSource.GetPixel(990, 2048 - 1 - 514), 0.02894702f);
+                Check(
+                    "actual-high-red-sign",
+                    CapturePosition,
+                    RoomRayToWorld(new Vector3(0.0791204642f, 0.537445226f, 0.839578812f)),
+                    highSource.GetPixel(1120, 2048 - 1 - 368),
+                    0.02879443f);
+                Check(
+                    "actual-high-blue-sign",
+                    CapturePosition,
+                    RoomRayToWorld(new Vector3(-0.0292770376f, 0.445273154f, 0.894916015f)),
+                    highSource.GetPixel(990, 2048 - 1 - 514),
+                    0.02894702f);
+
+                Color originalGround = SampleHighGround(4f);
+                Color shiftedGround = Check(
+                    "actual-high-ground-four-metres-ahead",
+                    new Vector3(0f, 0.5f, CapturePosition.z + 4f),
+                    Vector3.down,
+                    SampleHighGround(4f / 1.15f),
+                    0.006f);
+                if (shiftedGround.g >= originalGround.g || shiftedGround.b >= originalGround.b)
+                    failures.Add($"Four metres ahead, the captured floor should reflect less teal: {originalGround:F6} to {shiftedGround:F6}.");
 
                 quality.Invoke(null, new[] { Enum.Parse(qualityType, "None") });
                 if (Shader.GetGlobalVector("_FerrofluidRoomCapturePosition") != Vector4.zero
@@ -172,6 +208,12 @@ namespace ChromaGLS.FerrofluidBundle
                     throw new Exception("Positional room assertions failed (" + failures.Count + "/" + samples + "): " + string.Join(" | ", failures));
                 Debug.Log("[FerrofluidPositionalRoomValidation] PASS " + samples + " rendered samples and None teardown.");
 
+                Color SampleHighGround(float depth)
+                {
+                    float v = 0.5f * (1f - CapturePosition.y / depth);
+                    return highSource.GetPixel(highSource.width / 2, Mathf.FloorToInt(v * highSource.height));
+                }
+
                 void Bind(Cubemap far)
                 {
                     projection.Invoke(null, new object[]
@@ -181,7 +223,7 @@ namespace ChromaGLS.FerrofluidBundle
                     bind.Invoke(null, new object[] { far, far, null });
                 }
 
-                void Check(string name, Vector3 origin, Vector3 ray, Color expected, float tolerance = 0.01f)
+                Color Check(string name, Vector3 origin, Vector3 ray, Color expected, float tolerance = 0.01f)
                 {
                     // reflect(-view, normal) equals ray when both view and normal equal ray.
                     ray.Normalize();
@@ -197,6 +239,7 @@ namespace ChromaGLS.FerrofluidBundle
                         + " actual=" + actual.ToString("F6") + " expected=" + expected.ToString("F6") + " correct=" + correct);
                     if (!correct)
                         failures.Add(name + ": " + actual.ToString("F6") + " != " + expected.ToString("F6"));
+                    return actual;
                 }
             }
             finally
@@ -220,6 +263,8 @@ namespace ChromaGLS.FerrofluidBundle
                     Object.DestroyImmediate(instance);
             }
         }
+
+        private static Vector3 RoomRayToWorld(Vector3 ray) => new(ray.x, ray.y, ray.z * 1.15f);
 
         private static Cubemap Cube(bool encodeDirection)
         {
