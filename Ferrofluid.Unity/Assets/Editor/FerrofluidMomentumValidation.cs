@@ -116,20 +116,29 @@ namespace ChromaGLS.FerrofluidBundle
 
         private static void ValidateTipMomentum()
         {
-            RunCase("sphere high-spin height peaks at the equator", () =>
+            RunCase("sphere high-spin equatorial spikes stay tall and spread out", () =>
             {
-                using FerrofluidValidationRuntime runtime = new("Sphere", FerrofluidValidationRuntime.CreateConfig());
+                object config = FerrofluidValidationRuntime.CreateConfig();
+                using FerrofluidValidationRuntime runtime = new("Sphere", config);
                 runtime.Invoke("ApplyWorldScaleParameters", 1f);
                 var renderer = (MeshRenderer)runtime.Get("_renderer");
-                Vector3 omega = Vector3.up * (30f * 2f * Mathf.PI);
-                for (int step = 0; step < 150; step++)
+                Vector3 spinAxis = new Vector3(0.97f, -0.04f, 0.25f).normalized;
+                Vector3 omega = spinAxis * (30f * 2f * Mathf.PI);
+                int spinStep = 0;
+                void AdvanceSpin()
                 {
-                    renderer.transform.rotation = Quaternion.AngleAxis(step * 90f, Vector3.up);
-                    runtime.Invoke("SetPrimitiveMotion", Vector3.zero, omega);
-                    Step(runtime, Vector3.zero);
+                    for (int i = 0; i < 150; i++)
+                    {
+                        renderer.transform.rotation = Quaternion.AngleAxis(spinStep++ * 90f, spinAxis);
+                        runtime.Invoke("SetPrimitiveMotion", Vector3.zero, omega);
+                        Step(runtime, Vector3.zero);
+                    }
                 }
 
+                AdvanceSpin();
                 Vector3[] bases = runtime.ReadSitePositions();
+                Vector3[] homes = runtime.ReadHomes();
+                float minimumSpacingRatio = Mathf.Sqrt(ClosestPairDistanceSquared(bases) / ClosestPairDistanceSquared(homes));
                 Color[] state = FerrofluidValidationRuntime.Read((Texture)runtime.Get("_springCurrent"));
                 Color[] chart = FerrofluidValidationRuntime.Read((Texture)runtime.Get("_currentState"));
                 var queries = new Vector2[bases.Length];
@@ -138,14 +147,26 @@ namespace ChromaGLS.FerrofluidBundle
 
                 var material = (Material)runtime.Get("_surfaceMaterial");
                 Color[] rendered = FerrofluidSurfaceProbe.Sample(material, queries, 0, renderer.localToWorldMatrix);
-                int equatorCount = 0, shoulderCount = 0;
+                float centerline = Mathf.Sin(0.1f * Mathf.Deg2Rad);
+                Vector3 worldSpinAxis = renderer.transform.rotation * spinAxis;
+                Vector3 center = renderer.transform.position;
+                int equatorCount = 0, homeEquatorCount = 0, centerlineCount = 0, renderedCenterlineCount = 0, shoulderCount = 0;
                 float equator = 0f, shoulder = 0f;
                 float equatorRendered = 0f, shoulderRendered = 0f;
                 for (int i = 0; i < bases.Length; i++)
                 {
-                    float latitude = Mathf.Abs(bases[i].y) * 2f;
+                    float latitude = Mathf.Abs(Vector3.Dot(bases[i], spinAxis)) * 2f;
+                    if (Mathf.Abs(Vector3.Dot(homes[i], spinAxis)) * 2f < 0.18f)
+                        homeEquatorCount++;
+                    if (latitude < centerline)
+                        centerlineCount++;
+
+                    Vector3 renderedPosition = Position(rendered[i]);
+                    if (Mathf.Abs(Vector3.Dot((renderedPosition - center).normalized, worldSpinAxis)) < centerline)
+                        renderedCenterlineCount++;
+
                     Vector3 worldRadial = renderer.transform.rotation * bases[i].normalized;
-                    float shaft = Vector3.Dot(Position(rendered[i]) - renderer.transform.TransformPoint(bases[i]), worldRadial);
+                    float shaft = Vector3.Dot(renderedPosition - renderer.transform.TransformPoint(bases[i]), worldRadial);
                     if (latitude < 0.18f)
                     {
                         equator += state[i].r;
@@ -166,10 +187,39 @@ namespace ChromaGLS.FerrofluidBundle
                 shoulderRendered /= shoulderCount;
                 Debug.Log($"[FerrofluidMomentumValidation] Sphere 30 rps mean equator height={equator:F3}, shoulder height={shoulder:F3}.");
                 Debug.Log($"[FerrofluidMomentumValidation] Sphere 30 rps rendered height: equator={equatorRendered:F4} m, shoulder={shoulderRendered:F4} m.");
+                Debug.Log($"[FerrofluidMomentumValidation] Sphere 30 rps equator sites: rest={homeEquatorCount}, spun={equatorCount}, within 0.1 degrees={centerlineCount}/{bases.Length}.");
+                Debug.Log($"[FerrofluidMomentumValidation] Sphere 30 rps closest pair is {minimumSpacingRatio:P1} of the closest pair at rest.");
+                AssertTrue(equatorCount > homeEquatorCount && centerlineCount <= bases.Length / 20,
+                    $"Max spin should compress a band without collapsing it to a line. Rest band={homeEquatorCount}, spun band={equatorCount}, on line={centerlineCount}.");
+                AssertTrue(renderedCenterlineCount <= bases.Length / 20,
+                    $"The displaced surface should preserve the spread of the equatorial spikes. On line={renderedCenterlineCount}/{bases.Length}.");
+                AssertTrue(minimumSpacingRatio > 0.3f,
+                    $"Neighbor pressure should keep even the closest pair distinct at max spin. Spacing relative to rest={minimumSpacingRatio:P1}.");
                 AssertTrue(equatorCount > 10 && shoulderCount > 10 && equator > 1.8f && equator > shoulder + 0.04f,
                     "At max spin, the sphere equator should grow tall and exceed the neighboring band.");
                 AssertTrue(equatorRendered > 0.08f && equatorRendered > shoulderRendered + 0.001f,
                     "The equator lift must show up on the displaced surface.");
+
+                int SetCompressionAndCountCenterline(float strength)
+                {
+                    config.GetType().GetProperty("FerrofluidSphereCompressionStrength")!.SetValue(config, strength);
+                    runtime.Invoke("ApplyConfiguration", config);
+                    AdvanceSpin();
+                    int count = 0;
+                    foreach (Vector3 site in runtime.ReadSitePositions())
+                    {
+                        if (Mathf.Abs(Vector3.Dot(site, spinAxis)) * 2f < centerline)
+                            count++;
+                    }
+
+                    return count;
+                }
+
+                int disabledCenterline = SetCompressionAndCountCenterline(0f);
+                int halfStrengthCenterline = SetCompressionAndCountCenterline(0.5f);
+                Debug.Log($"[FerrofluidMomentumValidation] Sphere 30 rps centerline by pressure: off={disabledCenterline}, half={halfStrengthCenterline}, full={centerlineCount}.");
+                AssertTrue(disabledCenterline > centerlineCount + 20 && halfStrengthCenterline < disabledCenterline,
+                    "Changing compression pressure live must change how much the sphere sites bunch up at the same spin rate.");
             });
 
             RunCase("sphere rebound does not throw the side tips back upward", () =>
@@ -463,6 +513,18 @@ namespace ChromaGLS.FerrofluidBundle
 
             static Vector3[] ReadTipAxes(FerrofluidValidationRuntime runtime)
                 => Array.ConvertAll(FerrofluidValidationRuntime.Read((Texture)runtime.Get("_siteDeformation")), Position);
+        }
+
+        private static float ClosestPairDistanceSquared(Vector3[] positions)
+        {
+            float closest = float.PositiveInfinity;
+            for (int i = 0; i < positions.Length; i++)
+            {
+                for (int j = i + 1; j < positions.Length; j++)
+                    closest = Mathf.Min(closest, (positions[i] - positions[j]).sqrMagnitude);
+            }
+
+            return closest;
         }
 
         private static void ValidateHeightResponse()

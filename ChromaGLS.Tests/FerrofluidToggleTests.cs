@@ -1740,7 +1740,7 @@ internal sealed class FerrofluidToggleTests
 
         Assert.That(configType.GetProperty("FerrofluidBodyEnabled", BindingFlags.Instance | BindingFlags.Public)!.GetValue(config), Is.EqualTo(true), "The captured 1.37.1 profile keeps the complete torus visible.");
         Assert.That(configType.GetProperty("FerrofluidSpikesEnabled", BindingFlags.Instance | BindingFlags.Public)!.GetValue(config), Is.EqualTo(true), "The captured 1.37.1 profile keeps spike deformation visible.");
-        Assert.That(configType.GetProperty("SimulationSteps", BindingFlags.Instance | BindingFlags.Public)!.GetValue(config), Is.EqualTo(2), "The latest 1.44.1 session runs two simulation steps per tick to calm the spring oscillation the user reported.");
+        Assert.That(configType.GetProperty("SimulationSteps", BindingFlags.Instance | BindingFlags.Public)!.GetValue(config), Is.EqualTo(1), "Fresh sessions default to one solver pass per tick.");
     }
 
     // CompiledGpuAssetsShipInsideThePlugin ensures a successful DLL build cannot omit the shader, environment map, or authoritative FerroLUT required by the runtime-only Unity player.

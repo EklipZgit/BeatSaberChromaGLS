@@ -356,6 +356,32 @@ internal sealed class FerrofluidTweakModalTests
     }
 
     [Test]
+    public void SphereCompressionSliderPreviewsAndCancels()
+    {
+        const string binding = "ferrofluid-sphere-compression-strength";
+        XElement slider = LoadBsml("ChromaGLS.Settings.ferrofluid-settings.bsml")
+            .Descendants("slider-setting")
+            .Single(element => (string?)element.Attribute("value") == binding);
+        Assert.That((float)slider.Attribute("min")!, Is.Zero);
+        Assert.That((float)slider.Attribute("max")!, Is.EqualTo(1f));
+        Assert.That((string?)slider.Attribute("apply-on-change"), Is.EqualTo("true"));
+
+        Type configType = Plugin.GetType("ChromaGLS.Settings.Config", true)!;
+        Type uiType = Plugin.GetType("ChromaGLS.Settings.FerrofluidSettingsUI", true)!;
+        object live = Activator.CreateInstance(configType, nonPublic: true)!;
+        PropertyInfo strength = configType.GetProperty("FerrofluidSphereCompressionStrength")!;
+        List<float> appliedStrengths = new();
+        object apply = CreateTypedCallback(configType, config => appliedStrengths.Add((float)strength.GetValue(config)!));
+        using var ui = (IDisposable)Activator.CreateInstance(
+            uiType, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public, null, new[] { live, apply }, null)!;
+        object session = uiType.GetField("_session", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(ui)!;
+        Invoke(session, "Open");
+        ((PropertyInfo)FindBinding(uiType, "UIValue", binding)!).SetValue(ui, 0.5f);
+        Invoke(session, "Cancel");
+        Assert.That(appliedStrengths, Is.EqualTo(new[] { 0.5f, 1f }));
+    }
+
+    [Test]
     public void TweakSessionPreviewsAndCancelsWithoutPersisting()
     {
         Type? sessionType = Plugin.GetType("ChromaGLS.Settings.FerrofluidTweakEditSession", throwOnError: false);
@@ -623,7 +649,7 @@ internal sealed class FerrofluidTweakModalTests
         Assert.That((string?)controls[11].Attribute("value"), Is.EqualTo("ferrofluid-body-enabled"), "the visibility toggles must follow the floor physics group");
         Assert.That((string?)controls[12].Attribute("value"), Is.EqualTo("ferrofluid-spikes-enabled"));
         Assert.That(controls.Skip(13).All(element => element.Name.LocalName != "bool-setting"), Is.True, "all on/off toggles must precede the remaining sliders");
-        Assert.That(controls.Count(element => element.Attribute("value") != null), Is.EqualTo(78), "all seventy-eight tuning bindings must remain after the performance split");
+        Assert.That(controls.Count(element => element.Attribute("value") != null), Is.EqualTo(79), "the tuning modal includes the sphere compression control");
         Assert.That(controls.Select(element => (string?)element.Attribute("value")).Distinct().Count(), Is.EqualTo(controls.Count(element => element.Attribute("value") != null)), "every binding must appear exactly once");
         Assert.That((string?)scroll.Elements().First().Attribute("spacing"), Is.EqualTo("5"), "section spacing must visually separate the groups");
     }

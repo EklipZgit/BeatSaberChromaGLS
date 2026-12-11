@@ -113,7 +113,7 @@ namespace ChromaGLS.Settings
         public virtual float Viscosity { get; set; } = 8.7f;
 
         [Ignore]
-        public virtual int SimulationSteps { get; set; } = 2;
+        public virtual int SimulationSteps { get; set; } = 1;
 
         [Ignore]
         public virtual float MagnetRadius { get; set; } = 5.6f;
@@ -262,6 +262,9 @@ namespace ChromaGLS.Settings
 
         [Ignore]
         public virtual float FerrofluidSphereChartYaw { get; set; }
+
+        [Ignore]
+        public virtual float FerrofluidSphereCompressionStrength { get; set; } = 1f;
 
         [Ignore]
         public virtual float FerrofluidHomeElasticityGain { get; set; } = 0.25f;

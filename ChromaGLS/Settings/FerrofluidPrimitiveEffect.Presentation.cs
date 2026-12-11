@@ -55,7 +55,8 @@ namespace ChromaGLS.Settings
             }
 
             bool shareBodyMesh = false;
-            if (bodyVisible)
+            bool spikePresentation = simulation.SupportsSpikePresentation;
+            if (bodyVisible && spikePresentation)
             {
                 if (_useMeshLod)
                     simulation.UpdatePrimitiveMeshLod(simulation.CalculatePrimitiveScreenHeight(camera));
@@ -79,18 +80,18 @@ namespace ChromaGLS.Settings
             // The mask also feeds the toy's reflections, even if its projected floor quad is off screen.
             if (shadow != null && (bodyVisible || shadowVisible))
             {
-                Mesh mesh = shareBodyMesh ? simulation.SurfaceMesh : simulation.ShadowOnlyMesh;
+                Mesh mesh = !spikePresentation || shareBodyMesh ? simulation.SurfaceMesh : simulation.ShadowOnlyMesh;
                 if (_shadowMaskMesh != mesh)
                 {
                     // A spike outside the view can still cast a visible shadow.
-                    if (!shareBodyMesh)
+                    if (spikePresentation && !shareBodyMesh)
                         simulation.DisableMeshPositions();
                     shadow.RenderMask(mesh);
                     _shadowMaskMesh = mesh;
                 }
             }
 
-            if (bodyVisible && !shareBodyMesh)
+            if (bodyVisible && spikePresentation && !shareBodyMesh)
                 simulation.PrepareMeshPositions();
         }
 

@@ -87,6 +87,7 @@ namespace ChromaGLS.Settings
             destination.FerrofluidCubeFaceDampingExponent = source.FerrofluidCubeFaceDampingExponent;
             destination.FerrofluidCubeFaceDampingStartAngle = source.FerrofluidCubeFaceDampingStartAngle;
             destination.FerrofluidSphereChartYaw = source.FerrofluidSphereChartYaw;
+            destination.FerrofluidSphereCompressionStrength = source.FerrofluidSphereCompressionStrength;
             destination.FerrofluidHomeElasticityGain = source.FerrofluidHomeElasticityGain;
             destination.FerrofluidHomeQuadraticPower = source.FerrofluidHomeQuadraticPower;
             destination.FerrofluidHomeSoftRange = source.FerrofluidHomeSoftRange;

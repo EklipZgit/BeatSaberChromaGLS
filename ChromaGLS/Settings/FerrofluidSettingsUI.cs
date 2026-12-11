@@ -243,6 +243,14 @@ namespace ChromaGLS.Settings
         }
 
         [UsedImplicitly]
+        [UIValue("ferrofluid-sphere-compression-strength")]
+        public float FerrofluidSphereCompressionStrength
+        {
+            get => _config.FerrofluidSphereCompressionStrength;
+            set => Preview(config => config.FerrofluidSphereCompressionStrength = value);
+        }
+
+        [UsedImplicitly]
         [UIValue("ferrofluid-home-elasticity-gain")]
         public float FerrofluidHomeElasticityGain
         {

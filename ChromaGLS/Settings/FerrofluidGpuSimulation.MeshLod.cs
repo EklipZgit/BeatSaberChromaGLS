@@ -115,10 +115,13 @@ namespace ChromaGLS.Settings
         internal void EnableCameraPresentation()
         {
             _deferPrimitiveNormals = true;
+            RefreshPresentationBounds();
+            if (!_spikesAllowed)
+                return;
+
             ConfigureSurfaceSmoothing(_config);
             if (_adaptiveSurfaceSmoothing)
                 ConfigureSurfaceNormals(true);
-            RefreshPresentationBounds();
             InitializeMeshPositions();
             InitializeSurfaceVisibility();
         }

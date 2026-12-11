@@ -1525,8 +1525,7 @@ namespace ChromaGLS.Settings
                 return null;
             }
 
-            if (!fluid)
-                effect.EnableCameraPresentation();
+            effect.EnableCameraPresentation();
             effect.ConfigureMeshLod(config);
             effect._lastUpdateAt = Time.unscaledTime;
             primitiveObject.AddComponent<FerrofluidPrimitiveRaycaster>().Initialize(effect);
@@ -1564,7 +1563,7 @@ namespace ChromaGLS.Settings
 
         private void ConfigureMeshLod(Config config)
         {
-            _useMeshLod = _presentationPlanes != null && config.FerroAdaptiveMeshResolution;
+            _useMeshLod = _presentationPlanes != null && _simulation!.SupportsSpikePresentation && config.FerroAdaptiveMeshResolution;
             _simulation!.SetPrimitiveMeshLodEnabled(_useMeshLod);
         }
 
