@@ -1,6 +1,7 @@
 using System;
 using System.Reflection;
 using NUnit.Framework;
+using UnityEngine;
 
 namespace ChromaGLS.Tests;
 
@@ -56,6 +57,58 @@ internal sealed class FerrofluidMeshLodTests
         Assert.That(Size(1.45f), Is.EqualTo(320));
         Assert.That(Size(2.5f), Is.EqualTo(256));
         Assert.That(select(0.9f, 0.3f, 0.9f, 2f, 512, 224, 128), Is.EqualTo(224));
+    }
+
+    [Test]
+    public void DefaultSurfaceCacheKeepsFullResolutionThroughInteractiveViewingRange()
+    {
+        Assembly plugin = Assembly.Load("ChromaGLS");
+        Type configType = plugin.GetType("ChromaGLS.Settings.Config", throwOnError: true)!;
+        object config = Activator.CreateInstance(configType, nonPublic: true)!;
+        float closeDistance = (float)configType.GetProperty("FerroCacheCloseDistance")!.GetValue(config)!;
+        float mediumDistance = (float)configType.GetProperty("FerroCacheMediumDistance")!.GetValue(config)!;
+        float farDistance = (float)configType.GetProperty("FerroCacheFarDistance")!.GetValue(config)!;
+        int closeSize = (int)configType.GetProperty("FerroCacheCloseSize")!.GetValue(config)!;
+        int mediumSize = (int)configType.GetProperty("FerroCacheMediumSize")!.GetValue(config)!;
+        int farSize = (int)configType.GetProperty("FerroCacheFarSize")!.GetValue(config)!;
+
+        Type simulation = plugin.GetType("ChromaGLS.Settings.FerrofluidGpuSimulation", throwOnError: true)!;
+        MethodInfo method = simulation.GetMethod("SelectSurfaceCacheSize", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var select = (Func<float, float, float, float, int, int, int, int>)method.CreateDelegate(
+            typeof(Func<float, float, float, float, int, int, int, int>));
+        int Size(float distance) => select(distance, closeDistance, mediumDistance, farDistance, closeSize, mediumSize, farSize);
+
+        // Interactive viewing distances must keep the full-resolution cache so normal-map
+        // texels stay crisp and never pixelate the surface reflections up close.
+        foreach (float distance in new[] { 0.5f, 0.9f, 1.5f, 2f, 2.5f })
+            Assert.That(Size(distance), Is.EqualTo(512), $"cache resolution at {distance} m");
+
+        Assert.That(Size(5f), Is.GreaterThanOrEqualTo(384), "the far cache must still hold enough resolution for the enclosure view");
+    }
+
+    [Test]
+    public void EnclosureWallMeshMaintainsSubTenthMillimeterCircularFidelity()
+    {
+        Type contacts = Assembly.Load("ChromaGLS").GetType("ChromaGLS.Settings.FerrofluidEnclosureContacts", throwOnError: false)!;
+        if (contacts == null)
+            return;
+
+        // The wall outline is a polygon of ArcSegments chords around the enclosure radius;
+        // each mid-edge must stay within 0.15 mm of the true circle so fast spheres cannot
+        // snag or drop through the flattened wall segments.
+        const float radius = 4.27f;
+        int segments = (int)contacts.GetField("ArcSegments", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+        MethodInfo arcPoint = contacts.GetMethod("ArcPoint", BindingFlags.Static | BindingFlags.NonPublic)!;
+        float maxSagitta = 0f;
+        for (int i = 0; i < segments; i++)
+        {
+            Vector3 a = (Vector3)arcPoint.Invoke(null, new object[] { radius, (-Mathf.PI * .5f) + (i * Mathf.PI / segments) })!;
+            Vector3 b = (Vector3)arcPoint.Invoke(null, new object[] { radius, (-Mathf.PI * .5f) + ((i + 1) * Mathf.PI / segments) })!;
+            Vector3 middle = (a + b) * 0.5f;
+            maxSagitta = Mathf.Max(maxSagitta, radius - Mathf.Sqrt((middle.x * middle.x) + (middle.z * middle.z)));
+        }
+
+        Assert.That(maxSagitta, Is.LessThan(0.00015f), $"wall chord sagitta {maxSagitta * 1000f:F3} mm flattens the enclosure circle");
     }
 
     [TestCase(3, 3)]

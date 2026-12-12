@@ -155,7 +155,9 @@ namespace ChromaGLS.Settings
 
             float gap = Mathf.Max(0f, position.y - _floorY - supportDown);
             float softness = 0.04f + (0.16f * gap);
-            float opacity = 0.32f / (1f + (0.7f * gap));
+            float gapDivisor = 1f + (0.7f * gap);
+            float opacity = 0.32f / gapDivisor;
+            float reflectionStrength = 0.45f / gapDivisor;
             _block.SetFloat(SoftnessId, softness);
             _block.SetFloat(OpacityId, opacity);
 
@@ -183,13 +185,13 @@ namespace ChromaGLS.Settings
                 _block.SetVector(MaskBoundsId, maskBounds);
 
                 // Reflection dimming reads the same world bounds off the surface material;
-                // the fade reaches one support distance up and the flag follows visibility.
+                // strength follows the ground shadow lift falloff and the flag follows visibility.
                 Material surface = _simulation!.SurfaceMaterial;
                 surface.SetVector(ReflectionShadowBoundsId, maskBounds);
                 _reflectionParameters = new Vector4(
                     _floorY,
-                    1f / Mathf.Max(0.05f, supportDown),
-                    0.85f,
+                    0f,
+                    reflectionStrength,
                     _visible ? 1f : 0f);
                 surface.SetVector(ReflectionShadowParametersId, _reflectionParameters);
                 quadExtent = maskExtent;

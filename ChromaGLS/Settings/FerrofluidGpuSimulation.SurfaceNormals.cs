@@ -14,6 +14,9 @@ namespace ChromaGLS.Settings
         private static readonly int SurfaceNormalTextureId = Shader.PropertyToID("_SurfaceNormalTex");
         private static readonly int SurfacePositionTextureId = Shader.PropertyToID("_SurfacePositionTex");
         private static readonly int SurfaceNormalLogicalSizeId = Shader.PropertyToID("_SurfaceNormalLogicalSize");
+        private const string ResolvedTapsKeyword = "FERROFLUID_RESOLVED_TAPS";
+        private static readonly int ResolvedOffsetTextureId = Shader.PropertyToID("_ResolvedOffsetTex");
+        private static readonly int ResolvedFilmTextureId = Shader.PropertyToID("_ResolvedFilmTex");
 
         private RenderTexture? _surfaceNormalCache;
         private RenderTexture? _surfacePositionCache;
@@ -23,6 +26,13 @@ namespace ChromaGLS.Settings
         private int _surfaceCacheSize;
         private bool _useSurfaceNormals;
         private bool _surfaceNormalsReady;
+        private RenderTexture? _resolvedOffsetTex;
+        private RenderTexture? _resolvedFilmTex;
+        private RenderTargetIdentifier[]? _resolvedTapTargets;
+        private CommandBuffer? _resolvedTapCommands;
+        private int _resolvedTapPass = -1;
+        private bool _resolvedTapsEnabled;
+        private bool _resolvedTapsPending;
 
         // Allocates or frees the baked continuous-normal cache on spikes/lifecycle transitions only.
         private void ConfigureSurfaceNormals(bool wanted)
@@ -79,6 +89,111 @@ namespace ChromaGLS.Settings
             _surfaceMaterial.SetTexture(SurfacePositionTextureId, _surfacePositionCache);
             RecordSnapshotTexture(_surfaceMaterial, SurfacePositionTextureId, _surfacePositionCache);
             _surfaceNormalsReady = false;
+
+            if (_shape != FerrofluidSurfaceShape.Torus
+                && _spikesAllowed
+                && SystemInfo.supportedRenderTargetCount >= 2
+                && SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.RFloat))
+            {
+                _resolvedTapPass = _surfaceMaterial.FindPass("FERROFLUID_RESOLVE_SURFACE_TAPS");
+                if (_resolvedTapPass < 0)
+                {
+                    throw new System.InvalidOperationException("The ferrofluid surface shader lacks the resolved tap pass; rebuild the shader bundle.");
+                }
+
+                _resolvedOffsetTex = CreateResolvedTapTexture(RenderTextureFormat.ARGBFloat, "ChromaGLS Ferrofluid Resolved Offsets");
+                _resolvedFilmTex = CreateResolvedTapTexture(RenderTextureFormat.RFloat, "ChromaGLS Ferrofluid Resolved Film");
+                _resolvedTapTargets = new[] { (RenderTargetIdentifier)_resolvedOffsetTex, (RenderTargetIdentifier)_resolvedFilmTex };
+                _resolvedTapCommands = new CommandBuffer { name = "ChromaGLS Ferrofluid Resolved Taps" };
+                _surfaceMaterial.SetTexture(ResolvedOffsetTextureId, _resolvedOffsetTex);
+                RecordSnapshotTexture(_surfaceMaterial, ResolvedOffsetTextureId, _resolvedOffsetTex);
+                _surfaceMaterial.SetTexture(ResolvedFilmTextureId, _resolvedFilmTex);
+                RecordSnapshotTexture(_surfaceMaterial, ResolvedFilmTextureId, _resolvedFilmTex);
+                _resolvedTapsPending = true;
+            }
+        }
+
+        private RenderTexture CreateResolvedTapTexture(RenderTextureFormat format, string name)
+        {
+            RenderTexture texture = new(
+                _heightMap!.width,
+                _heightMap.height,
+                0,
+                format,
+                RenderTextureReadWrite.Linear)
+            {
+                name = name,
+                filterMode = FilterMode.Point,
+                wrapMode = TextureWrapMode.Clamp,
+                useMipMap = false,
+            };
+            texture.Create();
+            return texture;
+        }
+
+        internal void InvalidateResolvedSurfaceTaps() => _resolvedTapsPending = true;
+
+        internal void EnsureResolvedSurfaceTaps(bool force = false)
+        {
+            if (_resolvedTapCommands == null)
+            {
+                return;
+            }
+
+            if (_resolvedOffsetTex == null || _resolvedOffsetTex.width != _heightMap!.width || _resolvedOffsetTex.height != _heightMap.height)
+            {
+                if (_resolvedOffsetTex != null)
+                {
+                    _resolvedOffsetTex.Release();
+                    UnityEngine.Object.Destroy(_resolvedOffsetTex);
+                }
+
+                if (_resolvedFilmTex != null)
+                {
+                    _resolvedFilmTex.Release();
+                    UnityEngine.Object.Destroy(_resolvedFilmTex);
+                }
+
+                _resolvedOffsetTex = CreateResolvedTapTexture(RenderTextureFormat.ARGBFloat, "ChromaGLS Ferrofluid Resolved Offsets");
+                _resolvedFilmTex = CreateResolvedTapTexture(RenderTextureFormat.RFloat, "ChromaGLS Ferrofluid Resolved Film");
+                _resolvedTapTargets = new[] { (RenderTargetIdentifier)_resolvedOffsetTex, (RenderTargetIdentifier)_resolvedFilmTex };
+                _surfaceMaterial.SetTexture(ResolvedOffsetTextureId, _resolvedOffsetTex);
+                RecordSnapshotTexture(_surfaceMaterial, ResolvedOffsetTextureId, _resolvedOffsetTex);
+                _surfaceMaterial.SetTexture(ResolvedFilmTextureId, _resolvedFilmTex);
+                RecordSnapshotTexture(_surfaceMaterial, ResolvedFilmTextureId, _resolvedFilmTex);
+                force = true;
+            }
+
+            if (!force && !_resolvedTapsPending)
+            {
+                return;
+            }
+
+            RenderTexture previous = RenderTexture.active;
+            try
+            {
+                _resolvedTapCommands.Clear();
+                _resolvedTapCommands.SetRenderTarget(_resolvedTapTargets!, BuiltinRenderTextureType.None);
+                _resolvedTapCommands.SetViewport(new Rect(0f, 0f, _heightMap!.width, _heightMap.height));
+                _resolvedTapCommands.DrawProcedural(
+                    _renderer.localToWorldMatrix,
+                    _surfaceMaterial,
+                    _resolvedTapPass,
+                    MeshTopology.Triangles,
+                    3);
+                Graphics.ExecuteCommandBuffer(_resolvedTapCommands);
+            }
+            finally
+            {
+                RenderTexture.active = previous;
+            }
+
+            _resolvedTapsPending = false;
+            if (!_resolvedTapsEnabled)
+            {
+                _surfaceMaterial.EnableKeyword(ResolvedTapsKeyword);
+                _resolvedTapsEnabled = true;
+            }
         }
 
         internal static int SelectSurfaceCacheSize(
@@ -115,6 +230,7 @@ namespace ChromaGLS.Settings
                 return;
             }
 
+            EnsureResolvedSurfaceTaps(force: true);
             RenderTexture previous = RenderTexture.active;
             try
             {
@@ -146,6 +262,35 @@ namespace ChromaGLS.Settings
 
         private void ReleaseSurfaceNormals()
         {
+            _surfaceMaterial.DisableKeyword(ResolvedTapsKeyword);
+            _surfaceMaterial.SetTexture(ResolvedOffsetTextureId, (Texture?)null);
+            RecordSnapshotTexture(_surfaceMaterial, ResolvedOffsetTextureId, null);
+            _surfaceMaterial.SetTexture(ResolvedFilmTextureId, (Texture?)null);
+            RecordSnapshotTexture(_surfaceMaterial, ResolvedFilmTextureId, null);
+            _resolvedTapTargets = null;
+            _resolvedTapsEnabled = false;
+            _resolvedTapsPending = false;
+            if (_resolvedTapCommands != null)
+            {
+                _resolvedTapCommands.Release();
+                _resolvedTapCommands = null;
+            }
+
+            if (_resolvedOffsetTex != null)
+            {
+                _resolvedOffsetTex.Release();
+                UnityEngine.Object.Destroy(_resolvedOffsetTex);
+                _resolvedOffsetTex = null;
+            }
+
+            if (_resolvedFilmTex != null)
+            {
+                _resolvedFilmTex.Release();
+                UnityEngine.Object.Destroy(_resolvedFilmTex);
+                _resolvedFilmTex = null;
+            }
+
+            _resolvedTapPass = -1;
             _surfaceMaterial.DisableKeyword("FERROFLUID_CACHED_NORMALS");
             _surfaceMaterial.SetTexture(SurfaceNormalTextureId, (Texture?)null);
             RecordSnapshotTexture(_surfaceMaterial, SurfaceNormalTextureId, null);

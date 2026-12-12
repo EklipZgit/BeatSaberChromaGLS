@@ -800,6 +800,7 @@ namespace ChromaGLS.Settings
 
         internal void ApplyConfiguration(Config config)
         {
+            InvalidateResolvedSurfaceTaps();
             _config = config;
             if (_shape != FerrofluidSurfaceShape.Torus)
                 ApplyPrimitiveResolution(config);
@@ -977,6 +978,7 @@ namespace ChromaGLS.Settings
         // Update visibility, spike springs, and lighting live while retaining the torus's other authored settings.
         internal void ApplyEnabledState(Config config)
         {
+            InvalidateResolvedSurfaceTaps();
             _renderEnabled = _shape != FerrofluidSurfaceShape.Torus || ShouldRun(config.FerrofluidBodyEnabled);
             float spikesEnabled = _spikesAllowed && config.FerrofluidSpikesEnabled ? 1f : 0f;
             _surfaceMaterial.SetFloat("_SpikesEnabled", spikesEnabled);
@@ -1261,7 +1263,8 @@ namespace ChromaGLS.Settings
             // The physical substep consumes the same sampled motion interval the interpolation
             // uses, capped at the authored integration budget so hitches keep the old limit.
             float poseStepSeconds = motionSeconds / totalSteps;
-            float primitiveStepSeconds = Mathf.Min(poseStepSeconds, FerrofluidSimulationTiming.IntervalSeconds);
+            float maxPrimitiveStepSeconds = FerrofluidSimulationTiming.IntervalSeconds / stepCount;
+            float primitiveStepSeconds = Mathf.Min(poseStepSeconds, maxPrimitiveStepSeconds);
             if (_shape == FerrofluidSurfaceShape.Sphere)
             {
                 // Great-circle motion covers the pose interval even when pressure and spring integration are capped.
@@ -1751,6 +1754,7 @@ namespace ChromaGLS.Settings
 
         private void RenderHeightMap(float deltaTimeMilliseconds)
         {
+            InvalidateResolvedSurfaceTaps();
             PrepareSurfaceState();
             if (_shape != FerrofluidSurfaceShape.Torus)
                 Graphics.Blit(Texture2D.blackTexture, _siteBulge, _surfaceMaterial, 3);
@@ -1881,6 +1885,8 @@ namespace ChromaGLS.Settings
 
         private void RenderPrimitiveDeformation()
         {
+            InvalidateResolvedSurfaceTaps();
+
             // Magnet positions change between simulation ticks, so refresh the shared site responses every presentation frame.
             Graphics.Blit(Texture2D.blackTexture, _siteDeformation, _surfaceMaterial, 2);
         }
@@ -2271,6 +2277,7 @@ namespace ChromaGLS.Settings
 
         private void ResizePrimitiveHeightMap()
         {
+            InvalidateResolvedSurfaceTaps();
             RenderTexture previous = _heightMap;
             _heightMap = CreateHeightMap(_pendingHeightMapSize);
             _pendingHeightMapSize = 0;

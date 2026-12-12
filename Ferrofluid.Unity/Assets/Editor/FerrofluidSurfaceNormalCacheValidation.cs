@@ -101,6 +101,9 @@ namespace ChromaGLS.FerrofluidBundle
             FerrofluidValidationRuntime.SetConfig(config, "FerroCacheCloseDistance", 1f);
             FerrofluidValidationRuntime.SetConfig(config, "FerroCacheMediumDistance", 2f);
             FerrofluidValidationRuntime.SetConfig(config, "FerroCacheFarDistance", 3f);
+            config.GetType().GetProperty("FerroCacheCloseSize")!.SetValue(config, 512);
+            config.GetType().GetProperty("FerroCacheMediumSize")!.SetValue(config, 384);
+            config.GetType().GetProperty("FerroCacheFarSize")!.SetValue(config, 256);
             runtime.Apply(config);
             runtime.Invoke("EnableCameraPresentation");
             var cameraObject = new GameObject("Surface cache camera");

@@ -297,10 +297,90 @@ namespace ChromaGLS.FerrofluidBundle
                     FerrofluidSurfaceNormalCacheValidation.ValidateAdaptiveBakes(shapeName, ferro, config, failures);
                 }
 
+                ValidateSpherePerturbationStability(failures);
+
                 if (failures.Count != 0)
                     throw new Exception($"[FerrofluidPerformanceValidation] {string.Join("; ", failures)}");
 
                 Debug.Log("[FerrofluidPerformanceValidation] PASS: density-only resources, resolution resize, height-map parity, camera bounds, mesh LOD, and mesh and surface cache bakes verified.");
+            }
+
+            // Strong impacts and frame hitches must not leave the sphere locked in a permanent
+            // oscillation: after settling, every site has to come to rest instead of bouncing
+            // between its neighbors every substep.
+            private static void ValidateSpherePerturbationStability(List<string> failures)
+            {
+                foreach (string shapeName in new[] { "Sphere", "RoundedCube" })
+                {
+                    using (var runtime = new FerrofluidValidationRuntime(shapeName, FerrofluidValidationRuntime.CreateConfig()))
+                    {
+                        PerturbCluster(runtime, 12, 13, 20f);
+                        PerturbCluster(runtime, 80, 81, 20f);
+                        AdvanceQuiet(runtime, 180, 1f / 120f);
+                        (float maxSpeed, float maxForce) = MeasurePeak(runtime);
+                        if (maxSpeed > 0.1f || maxForce > 10f)
+                            failures.Add($"{shapeName} impact stability: sites keep oscillating after a strong impact (maxSpeed={maxSpeed:F3}, maxForce={maxForce:F1}).");
+                    }
+
+                    using (var runtime = new FerrofluidValidationRuntime(shapeName, FerrofluidValidationRuntime.CreateConfig()))
+                    {
+                        PerturbCluster(runtime, 12, 13, 50f);
+                        PerturbCluster(runtime, 80, 81, 50f);
+                        AdvanceQuiet(runtime, 180, 1f / 120f);
+                        (float maxSpeed, float maxForce) = MeasurePeak(runtime);
+                        if (maxSpeed > 0.1f || maxForce > 10f)
+                            failures.Add($"{shapeName} extreme impact stability: sites keep oscillating after an extreme impact (maxSpeed={maxSpeed:F3}, maxForce={maxForce:F1}).");
+                    }
+                }
+
+                using (var runtime = new FerrofluidValidationRuntime("Sphere", FerrofluidValidationRuntime.CreateConfig()))
+                {
+                    var surfaceMaterial = (Material)runtime.Get("_surfaceMaterial");
+                    var simulationMaterial = (Material)runtime.Get("_simulationMaterial");
+                    surfaceMaterial.SetVector("_MagneticFieldPosition", new Vector3(0f, 0.5f, 0f));
+                    surfaceMaterial.SetFloat("_MagneticFieldStrength", 0.95f);
+                    simulationMaterial.SetVector("_PrimitiveMagnetPosition", new Vector3(0f, 0.5f, 0f));
+                    simulationMaterial.SetFloat("_PointerStrength", 0.95f);
+                    AdvanceQuiet(runtime, 30, 1f / 120f);
+                    runtime.Invoke("AdvancePrimitiveSimulation", 0.05f);
+                    surfaceMaterial.SetFloat("_MagneticFieldStrength", 0f);
+                    simulationMaterial.SetFloat("_PointerStrength", 0f);
+                    AdvanceQuiet(runtime, 180, 1f / 120f);
+                    (float maxSpeed, float maxForce) = MeasurePeak(runtime);
+                    if (maxSpeed > 0.1f || maxForce > 10f)
+                        failures.Add($"Sphere hitch stability: sites keep oscillating after a 50 ms hitch during magnet pull (maxSpeed={maxSpeed:F3}, maxForce={maxForce:F1}).");
+                }
+            }
+
+            private static void PerturbCluster(FerrofluidValidationRuntime runtime, int lowIndex, int highIndex, float speed)
+            {
+                Color[] pixels = FerrofluidValidationRuntime.Read((Texture)runtime.Get("_currentState"));
+                Color anchor = pixels[highIndex];
+                pixels[lowIndex] = new Color(anchor.r + 0.03f, anchor.g, speed, 0f);
+                pixels[highIndex] = new Color(anchor.r, anchor.g, -speed, 0f);
+                runtime.WriteState(pixels);
+            }
+
+            private static void AdvanceQuiet(FerrofluidValidationRuntime runtime, int frames, float elapsed)
+            {
+                runtime.Invoke("SetPrimitiveMotion", Vector3.zero, Vector3.zero);
+                for (int frame = 0; frame < frames; frame++)
+                    runtime.Invoke("AdvancePrimitiveSimulation", elapsed);
+            }
+
+            private static (float MaxSpeed, float MaxForce) MeasurePeak(FerrofluidValidationRuntime runtime)
+            {
+                Color[] states = FerrofluidValidationRuntime.Read((Texture)runtime.Get("_currentState"));
+                Color[] forces = FerrofluidValidationRuntime.Read((Texture)runtime.Get("_force"));
+                float maxSpeed = 0f;
+                float maxForce = 0f;
+                for (int index = 0; index < runtime.Count; index++)
+                {
+                    maxSpeed = Mathf.Max(maxSpeed, new Vector2(states[index].b, states[index].a).magnitude);
+                    maxForce = Mathf.Max(maxForce, new Vector2(forces[index].r, forces[index].g).magnitude);
+                }
+
+                return (maxSpeed, maxForce);
             }
 
             private static void ValidateFluidMeshCache(string shapeName, FerrofluidValidationRuntime fluid, List<string> failures)

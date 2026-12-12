@@ -14,6 +14,9 @@ namespace ChromaGLS.Settings
         public void Initialize()
         {
             _host = new GameObject("ChromaGLS Ferrofluid Snapshots", typeof(FerrofluidSnapshotBehaviour));
+            string? stutterOutput = Environment.GetEnvironmentVariable("CHROMAGLS_STUTTER_OUTPUT");
+            if (!string.IsNullOrEmpty(stutterOutput))
+                _host.AddComponent<FerrofluidStutterProfiler>().Configure(stutterOutput!);
         }
 
         public void Dispose()

@@ -41,6 +41,9 @@ namespace ChromaGLS.Settings
         // carries the analytical shading inputs used by beauty.
         internal void PrepareMeshPositions()
         {
+            if (_spikesAllowed)
+                EnsureResolvedSurfaceTaps();
+
             // Keep the full-size cache on the high-detail meshes.
             if (_meshPositionCommands == null || (_spikesAllowed && !_useSurfaceNormals) || _surfaceMesh.vertexCount < MeshPositionMinimumVertexCount)
             {
@@ -104,6 +107,9 @@ namespace ChromaGLS.Settings
                 return _meshPositionTexture;
 
             ReleaseMeshPositionTexture();
+#if FERROFLUID_TWEAKS
+            FerrofluidStutterCounters.IncrementMeshCacheAlloc();
+#endif
             RenderTexture texture = CreateRenderTexture(
                 "ChromaGLS Ferrofluid Mesh Positions",
                 size,
