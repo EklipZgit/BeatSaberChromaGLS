@@ -1581,6 +1581,9 @@ namespace ChromaGLS.Settings
         // Smooth world positions before converting to UVs so crossing a chart seam cannot jump the magnet.
         private void LateUpdate()
         {
+#if FERROFLUID_TWEAKS
+            long lateStart = FerrofluidStutterCounters.BeginTimer();
+#endif
             float now = Time.unscaledTime;
             float deltaTime = Mathf.Clamp(now - _lastUpdateAt, 0f, 0.1f);
             _lastUpdateAt = now;
@@ -1671,6 +1674,9 @@ namespace ChromaGLS.Settings
                 Grabbable != null ? Grabbable.MagnetHeightAmplification : 1f);
 
             UpdatePresentation();
+#if FERROFLUID_TWEAKS
+            FerrofluidStutterCounters.AddLateUpdate(lateStart);
+#endif
         }
 
         private void OnEnable()

@@ -8,6 +8,8 @@ namespace ChromaGLS.Settings
     {
         internal FerrofluidMagnetController MagnetController => _magnetController;
 
+        internal FerrofluidGpuSimulation? StutterSimulation => _simulation;
+
         internal bool IsRendered()
         {
             MeshRenderer renderer = GetComponent<MeshRenderer>();

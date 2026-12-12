@@ -98,6 +98,9 @@ namespace ChromaGLS.Settings
             if (_bodyCount == 0)
                 return;
 
+#if FERROFLUID_TWEAKS
+            long stepStartTicks = FerrofluidStutterCounters.BeginTimer();
+#endif
             for (int i = 0; i < _bodyCount; i++)
                 _bodies[i]!.CapturePreviousPhysicsPose();
 
@@ -129,7 +132,13 @@ namespace ChromaGLS.Settings
                     float subSampleTime = stepStart + (subUnscaledDt * (i + 1));
                     for (int b = 0; b < _bodyCount; b++)
                         _bodies[b]!.AdvancePhysics(subDt, subSampleTime);
+#if FERROFLUID_TWEAKS
+                    long simStartTicks = FerrofluidStutterCounters.BeginTimer();
+#endif
                     _physicsScene.Simulate(subDt);
+#if FERROFLUID_TWEAKS
+                    FerrofluidStutterCounters.AddPhysXSimulate(simStartTicks);
+#endif
                     for (int b = 0; b < _bodyCount; b++)
                     {
                         _bodies[b]!.CompletePhysicsContacts();
@@ -148,6 +157,9 @@ namespace ChromaGLS.Settings
 
             for (int b = 0; b < _bodyCount; b++)
                 _bodies[b]!.CompleteSurfaceMotion(deltaTime);
+#if FERROFLUID_TWEAKS
+            FerrofluidStutterCounters.AddPhysicsStep(stepStartTicks, stepCount);
+#endif
         }
 
         internal void Render(float alpha)

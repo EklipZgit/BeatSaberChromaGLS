@@ -65,6 +65,8 @@ Shader "ChromaGLS/FerrofluidSurface"
         #include "FerrofluidSurfaceCorrespondence.cginc"
 
         sampler2D _HeightMapTex;
+        Texture2D<float4> _ResolvedOffsetTex;
+        Texture2D<float> _ResolvedFilmTex;
         sampler2D _SurfaceNormalTex;
         sampler2D _SurfacePositionTex;
         float4 _SurfaceNormalTex_TexelSize;
@@ -1264,6 +1266,42 @@ Shader "ChromaGLS/FerrofluidSurface"
             field.densityDv = 0.0;
             field.film = 0.0;
 
+#if defined(FERROFLUID_RESOLVED_TAPS) && defined(FERROFLUID_PRIMITIVE_ATLAS) && !defined(FERROFLUID_DENSITY_ONLY)
+            int2 maxTexel = int2(_HeightMapTex_TexelSize.zw) - 1;
+            int2 baseTexel = int2(texelBase) + first;
+            [loop]
+            for (int row = 0; row < width; row++)
+            {
+                float2 y = FerrofluidSurfaceWeight(axisY, width, row);
+                int ty = clamp(baseTexel.y + row, 0, maxTexel.y);
+                float3 rowOffset = 0.0;
+                float3 rowOffsetDu = 0.0;
+                float rowDensity = 0.0;
+                float rowDensityDu = 0.0;
+                float rowFilm = 0.0;
+                [loop]
+                for (int column = 0; column < width; column++)
+                {
+                    float2 x = FerrofluidSurfaceWeight(axisX, width, column);
+                    int tx = clamp(baseTexel.x + column, 0, maxTexel.x);
+                    float4 resolved = _ResolvedOffsetTex.Load(int3(tx, ty, 0));
+                    float tapFilm = _ResolvedFilmTex.Load(int3(tx, ty, 0));
+                    rowOffset += resolved.xyz * x.x;
+                    rowOffsetDu += resolved.xyz * x.y;
+                    rowDensity += resolved.w * x.x;
+                    rowDensityDu += resolved.w * x.y;
+                    rowFilm += tapFilm * x.x;
+                }
+
+                field.offset += rowOffset * y.x;
+                field.offsetDu += rowOffsetDu * y.x;
+                field.offsetDv += rowOffset * y.y;
+                field.density += rowDensity * y.x;
+                field.densityDu += rowDensityDu * y.x;
+                field.densityDv += rowDensity * y.y;
+                field.film += rowFilm * y.x;
+            }
+#else
             [loop]
             for (int row = 0; row < width; row++)
             {
@@ -1307,6 +1345,7 @@ Shader "ChromaGLS/FerrofluidSurface"
 #endif
                 }
             }
+#endif
 
 #if !defined(FERROFLUID_DENSITY_ONLY)
             field.film /= max(_HeightFactor * _MaximumHeight, 0.000001);
@@ -1762,19 +1801,15 @@ Shader "ChromaGLS/FerrofluidSurface"
         }
 
         // Attenuates only the captured floor image where the body shadow mask covers the
-        // reflection's floor hit, fading to nothing about one support height above ground.
+        // reflection's floor hit, without fading out by fragment height.
         float FerrofluidReflectionShadowFactor(float3 worldPosition, float3 reflectionRay)
         {
             if (_FerrofluidReflectionShadowParameters.w < 0.5f
                 || reflectionRay.y >= -0.0001f
-                || worldPosition.y <= _FerrofluidReflectionShadowParameters.x)
+                || worldPosition.y < _FerrofluidReflectionShadowParameters.x)
             {
                 return 1.0f;
             }
-
-            float normalizedHeight = (worldPosition.y - _FerrofluidReflectionShadowParameters.x) * _FerrofluidReflectionShadowParameters.y;
-            if (normalizedHeight >= 1.0f)
-                return 1.0f;
 
             // Project the sample's reflection ray onto the floor plane inside the mask's
             // shared world bounds; hits outside the footprint keep full brightness.
@@ -1785,8 +1820,7 @@ Shader "ChromaGLS/FerrofluidSurface"
                 return 1.0f;
 
             float coverage = _FerrofluidReflectionShadowMask.SampleLevel(sampler_FerrofluidMenuLightReflections, shadowUV, 0).r;
-            float nearWeight = 1.0f - smoothstep(0.0f, 1.0f, normalizedHeight);
-            return 1.0f - (_FerrofluidReflectionShadowParameters.z * coverage * nearWeight);
+            return 1.0f - (_FerrofluidReflectionShadowParameters.z * coverage);
         }
 
         float3 FerrofluidSampleViewReflection(float3 worldPosition, float3 viewDirection, float3 lightingNormal)
@@ -2079,6 +2113,36 @@ Shader "ChromaGLS/FerrofluidSurface"
             return output;
         }
 
+        struct FerrofluidResolvedTapOutput
+        {
+            float4 offsetDensity : SV_Target0;
+            float film : SV_Target1;
+        };
+
+        FerrofluidResolvedTapOutput FerrofluidResolveSurfaceTapsFragment(FerrofluidNormalCacheVaryings input)
+        {
+            float2 tapUv = (floor(input.vertex.xy) + 0.5) * _HeightMapTex_TexelSize.xy;
+            float4 height = tex2Dlod(_HeightMapTex, float4(tapUv, 0.0, 0.0));
+            float bulgeFieldStrength = min(_MagneticFieldStrength, _MagnetHeightStrengthCap);
+            float globalSpikeFlatten = _SurfaceShapeMode > 0.5
+                ? saturate(_PrimitiveGlobalSpikeFlatten * bulgeFieldStrength)
+                : 0.0;
+            float2 particleUv = FerrofluidParticleUv((int)round(height.g));
+            float3 direction;
+            float instantHeightScale;
+            float sharpening;
+            SpikeDeformation(particleUv, direction, instantHeightScale, sharpening);
+            float spring = tex2Dlod(_SpringStateTex, float4(particleUv, 0.0, 0.0)).x;
+            float selectedHeight = lerp(height.r, height.a, sharpening) * _SpikesEnabled;
+            float3 tapOffset = direction * selectedHeight * spring * _FluidHeightScale * (1.0 - globalSpikeFlatten);
+            float lutHeightScale = _SurfaceShapeMode > 0.5 ? max(spring - 0.26, 0.0) : spring;
+            float tapFilm = selectedHeight * lutHeightScale * (1.0 - globalSpikeFlatten);
+            FerrofluidResolvedTapOutput output;
+            output.offsetDensity = float4(tapOffset, height.b);
+            output.film = tapFilm;
+            return output;
+        }
+
         float4 FerrofluidDepthFragment(FerrofluidSurfaceVaryings input) : SV_Target
         {
             UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
@@ -2269,6 +2333,7 @@ Shader "ChromaGLS/FerrofluidSurface"
             CGPROGRAM
             #pragma vertex FerrofluidShadowMaskVertex
             #pragma multi_compile_local_vertex _ FERROFLUID_PRIMITIVE_ATLAS
+            #pragma multi_compile_local_vertex _ FERROFLUID_RESOLVED_TAPS
             #pragma fragment FerrofluidShadowMaskFragment
             #pragma multi_compile_local _ FERROFLUID_CACHED_DEFORMATION
             #pragma multi_compile_local _ FERROFLUID_DENSITY_ONLY
@@ -2289,6 +2354,7 @@ Shader "ChromaGLS/FerrofluidSurface"
             CGPROGRAM
             #pragma vertex FerrofluidNormalCacheVertex
             #pragma multi_compile_local_fragment _ FERROFLUID_PRIMITIVE_ATLAS
+            #pragma multi_compile_local_fragment _ FERROFLUID_RESOLVED_TAPS
             #pragma fragment FerrofluidNormalCacheFragment
             #pragma multi_compile_local _ FERROFLUID_CACHED_DEFORMATION
             ENDCG
@@ -2329,9 +2395,24 @@ Shader "ChromaGLS/FerrofluidSurface"
             CGPROGRAM
             #pragma vertex FerrofluidNormalCacheVertex
             #pragma multi_compile_local_fragment _ FERROFLUID_PRIMITIVE_ATLAS
+            #pragma multi_compile_local_fragment _ FERROFLUID_RESOLVED_TAPS
             #pragma fragment FerrofluidBakeMeshPosition
             #pragma multi_compile_local _ FERROFLUID_CACHED_DEFORMATION
             #pragma multi_compile_local _ FERROFLUID_DENSITY_ONLY
+            ENDCG
+        }
+
+        Pass
+        {
+            Name "FERROFLUID_RESOLVE_SURFACE_TAPS"
+            Tags { "LightMode"="FerrofluidResolveSurfaceTaps" }
+            Cull Off
+            ZWrite Off
+            ZTest Always
+            CGPROGRAM
+            #pragma vertex FerrofluidNormalCacheVertex
+            #pragma fragment FerrofluidResolveSurfaceTapsFragment
+            #pragma multi_compile_local _ FERROFLUID_CACHED_DEFORMATION
             ENDCG
         }
 

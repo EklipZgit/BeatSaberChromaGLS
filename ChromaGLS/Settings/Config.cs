@@ -311,22 +311,22 @@ namespace ChromaGLS.Settings
         public virtual float FerroSmoothingFarDistance { get; set; } = 2f;
 
         [Ignore]
-        public virtual float FerroCacheCloseDistance { get; set; } = 0.3f;
+        public virtual float FerroCacheCloseDistance { get; set; } = 0.5f;
 
         [Ignore]
-        public virtual float FerroCacheMediumDistance { get; set; } = 0.9f;
+        public virtual float FerroCacheMediumDistance { get; set; } = 2.5f;
 
         [Ignore]
-        public virtual float FerroCacheFarDistance { get; set; } = 2f;
+        public virtual float FerroCacheFarDistance { get; set; } = 5f;
 
         [Ignore]
         public virtual int FerroCacheCloseSize { get; set; } = 512;
 
         [Ignore]
-        public virtual int FerroCacheMediumSize { get; set; } = 384;
+        public virtual int FerroCacheMediumSize { get; set; } = 512;
 
         [Ignore]
-        public virtual int FerroCacheFarSize { get; set; } = 256;
+        public virtual int FerroCacheFarSize { get; set; } = 384;
 
         [Ignore]
         public virtual int FerroHeightMapSize { get; set; } = FerrofluidGpuSimulation.PrimitiveHeightMapSize;

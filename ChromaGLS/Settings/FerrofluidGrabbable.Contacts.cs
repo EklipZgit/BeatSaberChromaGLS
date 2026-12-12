@@ -94,6 +94,9 @@ namespace ChromaGLS.Settings
         // Physics-thread callback: only cached IDs, mass, offset, and the volatile spin state may be read here.
         private void OnContactModify(PhysicsScene scene, NativeArray<ModifiableContactPair> contacts)
         {
+#if FERROFLUID_TWEAKS
+            FerrofluidStutterCounters.IncrementContactModify(contacts.Length);
+#endif
             if (_sphereContactBody)
             {
                 OnSphereContactModify(contacts);

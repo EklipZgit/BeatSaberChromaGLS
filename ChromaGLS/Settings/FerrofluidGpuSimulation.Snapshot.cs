@@ -61,6 +61,8 @@ namespace ChromaGLS.Settings
             [Shader.PropertyToID("_CoarseCandidateTex")] = "_CoarseCandidateTex",
             [Shader.PropertyToID("_CoarseCandidateSize")] = "_CoarseCandidateSize",
             [Shader.PropertyToID("_SpringStateTex")] = "_SpringStateTex",
+            [Shader.PropertyToID("_ResolvedOffsetTex")] = "_ResolvedOffsetTex",
+            [Shader.PropertyToID("_ResolvedFilmTex")] = "_ResolvedFilmTex",
             [Shader.PropertyToID("_SurfaceNormalTex")] = "_SurfaceNormalTex",
             [Shader.PropertyToID("_SurfacePositionTex")] = "_SurfacePositionTex",
             [Shader.PropertyToID("_SurfaceNormalLogicalSize")] = "_SurfaceNormalLogicalSize",

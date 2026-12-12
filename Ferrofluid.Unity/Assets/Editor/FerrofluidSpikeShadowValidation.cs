@@ -214,13 +214,14 @@ namespace ChromaGLS.FerrofluidBundle
             float supportDown = shapeName == "RoundedCube"
                 ? Mathf.Abs(halfX.y) + Mathf.Abs(halfY.y) + Mathf.Abs(halfZ.y)
                 : Mathf.Sqrt((halfX.y * halfX.y) + (halfY.y * halfY.y) + (halfZ.y * halfZ.y));
-            float expectedInvFade = 1f / Mathf.Max(0.05f, supportDown);
+            float expectedGap = Mathf.Max(0f, bodyAt.y - FloorY - supportDown);
+            float expectedStrength = 0.45f / (1f + (0.7f * expectedGap));
             if (shadowParameters.x != FloorY
-                || Mathf.Abs(shadowParameters.y - expectedInvFade) > 0.001f
-                || Mathf.Abs(shadowParameters.z - 0.85f) > 0.001f
+                || shadowParameters.y != 0f
+                || Mathf.Abs(shadowParameters.z - expectedStrength) > 0.001f
                 || shadowParameters.w != 1f)
             {
-                throw new Exception($"{shapeName}: reflection parameters {shadowParameters} must carry floor {FloorY}, inverse fade {expectedInvFade}, strength .85, enabled.");
+                throw new Exception($"{shapeName}: reflection parameters {shadowParameters} must carry floor {FloorY}, unused fade 0, strength {expectedStrength:F4}, enabled.");
             }
 
             // Motion and rotation must recompute the mask's world mapping.
@@ -374,8 +375,20 @@ namespace ChromaGLS.FerrofluidBundle
             float raisedDarkest = 1f;
             for (int index = 0; index < raised.Length; index++)
                 raisedDarkest = Mathf.Min(raisedDarkest, raised[index].r);
+            float raisedGap = Mathf.Max(0f, at.y + 1.2f - FloorY - supportDown);
+            float raisedStrength = 0.45f / (1f + (0.7f * raisedGap));
+            Vector4 raisedParameters = material.GetVector("_FerrofluidReflectionShadowParameters");
+            if (Mathf.Abs(raisedParameters.z - raisedStrength) > 0.001f
+                || raisedParameters.z >= expectedStrength)
+            {
+                throw new Exception($"{shapeName}: raised reflection strength {raisedParameters.z:F4} must equal {raisedStrength:F4} and stay below {expectedStrength:F4}.");
+            }
+
             body.transform.position = at;
             update.Invoke(shadow, null);
+            Vector4 restoredParameters = material.GetVector("_FerrofluidReflectionShadowParameters");
+            if (Mathf.Abs(restoredParameters.z - expectedStrength) > 0.001f)
+                throw new Exception($"{shapeName}: reflection strength must restore to {expectedStrength:F4}, got {restoredParameters.z:F4}.");
             if (raisedDarkest <= darkest + 0.02f)
                 throw new Exception($"{shapeName}: raising the body did not soften the shadow (low={darkest:F3} raised={raisedDarkest:F3}).");
 
@@ -552,9 +565,11 @@ namespace ChromaGLS.FerrofluidBundle
             }
         }
 
-        // A near-floor fragment must lose up to 85 percent of its captured floor
-        // reflection through the real deformed-body mask; an airborne fragment keeps
-        // the full image. The room pack path is exercised through _ValidationOutput 4.
+        // A near-floor fragment must lose up to 45 percent of its captured floor
+        // reflection through the real deformed-body mask; fragments keep that dimming
+        // at any height while their reflection ray lands inside the mask footprint,
+        // and lifting the body weakens it through the shared gap falloff.
+        // The room pack path is exercised through _ValidationOutput 4.
         private static void ValidateNearFloorReflection(
             Material material,
             Vector2 footprint,
@@ -600,25 +615,42 @@ namespace ChromaGLS.FerrofluidBundle
                 material.SetVector("_FerrofluidReflectionStrengths", new Vector4(0f, 1f, 0f, 1f));
                 material.SetFloat("_ValidationOutput", 4f);
                 Vector3 down = Vector3.down;
+                Vector3 bodyAt = body.transform.position;
                 Color nearFloor = SampleReflection(material, "near-" + shapeName, new Vector3(footprint.x, 0.05f, footprint.y), down);
-                Color airborne = SampleReflection(material, "air-" + shapeName, new Vector3(footprint.x, 2f, footprint.y), down);
-                if (airborne.r < 1.9f)
-                    throw new Exception($"{shapeName}: an airborne fragment must keep the unshadowed floor reflection, got {airborne}.");
-                if (nearFloor.r > airborne.r - 0.4f)
-                    throw new Exception($"{shapeName}: the real mask must dim a near-floor reflection ({nearFloor.r:F3} vs {airborne.r:F3}).");
+                Color upperBody = SampleReflection(material, "upper-" + shapeName, new Vector3(footprint.x, 0.8f, footprint.y), down);
+                Color outsideFootprint = SampleReflection(material, "outside-" + shapeName, new Vector3(1.5f, 0.45f, 1.5f), down);
+                if (outsideFootprint.r < 1.9f)
+                    throw new Exception($"{shapeName}: a floor reflection outside the mask footprint must stay unshadowed, got {outsideFootprint}.");
+                if (nearFloor.r > outsideFootprint.r - 0.4f)
+                    throw new Exception($"{shapeName}: the real mask must dim a near-floor reflection ({nearFloor.r:F3} vs {outsideFootprint.r:F3}).");
+                if (Mathf.Abs(upperBody.r - nearFloor.r) > 0.02f)
+                    throw new Exception($"{shapeName}: reflection dimming must not fade with fragment height ({nearFloor.r:F3} vs {upperBody.r:F3}).");
+
+                body.transform.position = bodyAt + new Vector3(0f, 1.2f, 0f);
+                update.Invoke(shadow, null);
+                Vector3 raisedAt = body.transform.position;
+                Vector2 raisedFootprint = new(raisedAt.x - ((raisedAt.y - FloorY) * Slope.x), raisedAt.z - ((raisedAt.y - FloorY) * Slope.y));
+                Color raisedReflection = SampleReflection(material, "raised-" + shapeName, new Vector3(raisedFootprint.x, 0.45f, raisedFootprint.y), down);
+                body.transform.position = bodyAt;
+                update.Invoke(shadow, null);
+                if (raisedReflection.r < nearFloor.r + 0.2f)
+                    throw new Exception($"{shapeName}: lifting the body must lighten the floor reflection ({nearFloor.r:F3} -> {raisedReflection.r:F3}).");
+                if (raisedReflection.r > outsideFootprint.r - 0.2f)
+                    throw new Exception($"{shapeName}: a lifted body must still dim the floor reflection ({raisedReflection.r:F3} vs {outsideFootprint.r:F3}).");
+
                 if (shapeName == "RoundedCube")
                 {
                     // Point-down: the lowest corner still lands inside the footprint.
                     body.transform.rotation = Quaternion.Euler(45f, 0f, 45f);
                     update.Invoke(shadow, null);
                     Color cornerDown = SampleReflection(material, "corner-" + shapeName, new Vector3(footprint.x, 0.05f, footprint.y), down);
-                    if (cornerDown.r > airborne.r - 0.4f)
-                        throw new Exception($"{shapeName}: a corner-down body must still dim the floor reflection ({cornerDown.r:F3} vs {airborne.r:F3}).");
+                    if (cornerDown.r > outsideFootprint.r - 0.4f)
+                        throw new Exception($"{shapeName}: a corner-down body must still dim the floor reflection ({cornerDown.r:F3} vs {outsideFootprint.r:F3}).");
                     body.transform.rotation = Quaternion.identity;
                     update.Invoke(shadow, null);
                 }
 
-                Debug.Log($"[FerrofluidSpikeShadowValidation] {shapeName} reflection near={nearFloor.r:F3} airborne={airborne.r:F3}");
+                Debug.Log($"[FerrofluidSpikeShadowValidation] {shapeName} reflection near={nearFloor.r:F3} upper={upperBody.r:F3} raised={raisedReflection.r:F3} outside={outsideFootprint.r:F3}");
             }
             finally
             {

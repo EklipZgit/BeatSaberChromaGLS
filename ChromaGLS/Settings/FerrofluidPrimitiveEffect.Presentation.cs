@@ -28,13 +28,17 @@ namespace ChromaGLS.Settings
 
             _normalsPending = true;
             _shadowMaskMesh = null;
-            _simulation!.InvalidateMeshPositions();
+            _simulation!.InvalidateResolvedSurfaceTaps();
+            _simulation.InvalidateMeshPositions();
             _simulation.InvalidateSurfaceDisplacementBounds();
             _floorShadow?.UpdateGeometry();
         }
 
         private void PrepareCameraPresentation(Camera camera)
         {
+#if FERROFLUID_TWEAKS
+            long preCullStart = FerrofluidStutterCounters.BeginTimer();
+#endif
             FerrofluidGpuSimulation simulation = _simulation!;
             FerrofluidFloorShadow? shadow = _floorShadow;
             int layers = camera.cullingMask;
@@ -91,6 +95,8 @@ namespace ChromaGLS.Settings
                     // A spike outside the view can still cast a visible shadow.
                     if (!bodyVisible || !shareBodyMesh)
                         simulation.DisableMeshPositions();
+                    if (simulation.SupportsSpikePresentation)
+                        simulation.EnsureResolvedSurfaceTaps();
                     shadow.RenderMask(mesh);
                     _shadowMaskMesh = mesh;
                 }
@@ -98,6 +104,9 @@ namespace ChromaGLS.Settings
 
             if (bodyVisible && !shareBodyMesh)
                 simulation.PrepareMeshPositions();
+#if FERROFLUID_TWEAKS
+            FerrofluidStutterCounters.AddPreCull(preCullStart);
+#endif
         }
 
         private void IncludeEye(

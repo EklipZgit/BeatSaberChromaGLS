@@ -580,37 +580,51 @@ void SolvePrimitiveStep(uint id : SV_GroupIndex)
         float farStretch = max(stretch - 0.16, 0.0);
         float extraElasticity = _Elasticity * _PrimitiveHomeElasticityGain * _PrimitiveHomeQuadraticGain
             * ((stretch * stretch) + (_PrimitiveHomeFarStretchGain * farStretch * farStretch));
-        float homeImpulse = extraElasticity * deltaTime;
         // The magnet target never expands the configured home limit.
         float bound = homeLimit;
         if (_SurfaceShapeMode > 1.5)
         {
-            float3 relative = (jx * state.z) + (jy * state.w);
-            relative += (jx * acceleration.x + jy * acceleration.y) * deltaTime;
-            relative += targetOffset * _Elasticity * deltaTime;
-            relative = (relative + (homePull * homeImpulse)) / (1.0 + (homeImpulse * deltaTime));
-            relative *= exp(-_Damping * _PrimitiveHomeDampingGain * deltaTime);
+            float3 initialRelative = (jx * state.z) + (jy * state.w);
+            float3 externalAcceleration = (jx * acceleration.x + jy * acceleration.y) + (targetOffset * _Elasticity);
+            float3 stepRelative;
+            float3 postRelative;
+            FerrofluidIntegrateBarrierSpring(
+                initialRelative,
+                externalAcceleration,
+                homePull,
+                extraElasticity,
+                deltaTime,
+                stepRelative,
+                postRelative);
+            float dampingFactor = exp(-_Damping * _PrimitiveHomeDampingGain * deltaTime);
+            stepRelative *= dampingFactor;
+            postRelative *= dampingFactor;
             float3 start = mul((float3x3)_PrimitiveFrameRotation, live);
-            float3 absolute = mul((float3x3)_PrimitiveFrameRotation, relative + cross(_PrimitivePreviousAngularVelocity, live))
-                + FerrofluidPrimitiveVelocityKick(start, _PrimitiveLinearVelocityDelta, _PrimitiveAngularVelocityDelta);
+            float3 prevBodyVelocity = cross(_PrimitivePreviousAngularVelocity, live);
+            float3 kick = FerrofluidPrimitiveVelocityKick(start, _PrimitiveLinearVelocityDelta, _PrimitiveAngularVelocityDelta);
+            float3 absolute = mul((float3x3)_PrimitiveFrameRotation, stepRelative + prevBodyVelocity) + kick;
+            float3 postAbsolute = mul((float3x3)_PrimitiveFrameRotation, postRelative + prevBodyVelocity) + kick;
             float radius = length(live);
             float3 startNormal = start / radius;
             absolute -= startNormal * dot(startNormal, absolute);
+            postAbsolute -= startNormal * dot(startNormal, postAbsolute);
             float speed = length(absolute);
             float angle = speed * (deltaTime * _SphereTransportStepScale) / radius;
             float3 nextPoint;
             float3 absoluteNext;
             if (speed > 0.0)
             {
+                float3 travelDir = absolute / speed;
                 float cosine = cos(angle);
                 float sine = sin(angle);
-                nextPoint = (start * cosine) + (absolute * (radius * sine / speed));
-                absoluteNext = (absolute * cosine) - (start * (speed * sine / radius));
+                nextPoint = (start * cosine) + (travelDir * (radius * sine));
+                float along = dot(postAbsolute, travelDir);
+                absoluteNext = postAbsolute + (along * ((travelDir * (cosine - 1.0)) - (startNormal * sine)));
             }
             else
             {
                 nextPoint = start;
-                absoluteNext = 0.0;
+                absoluteNext = postAbsolute;
             }
 
             float3 relativeNext = absoluteNext - cross(_PrimitiveAngularVelocity, nextPoint);
@@ -647,19 +661,30 @@ void SolvePrimitiveStep(uint id : SV_GroupIndex)
             float3 u = mul((float3x3)_PrimitiveFrameRotation, (jx * state.z) + (jy * state.w))
                 + bodyDelta;
             u -= liveNormal * dot(liveNormal, u);
-            float3 physical = u + (((jx * acceleration.x) + (jy * acceleration.y)) * deltaTime);
-            float3 restoringImpulse = (targetOffset * _Elasticity * deltaTime) + (homePull * homeImpulse);
-            restoringImpulse -= liveNormal * dot(liveNormal, restoringImpulse);
-            physical = (physical + restoringImpulse) / (1.0 + (homeImpulse * deltaTime));
-            physical *= exp(-_Damping * _PrimitiveHomeDampingGain * deltaTime);
-            float3 trial = FerrofluidProjectPrimitive(live + (physical * deltaTime), _SurfaceShapeMode, _SurfaceRoundness);
+            float3 externalAcceleration = ((jx * acceleration.x) + (jy * acceleration.y)) + (targetOffset * _Elasticity);
+            externalAcceleration -= liveNormal * dot(liveNormal, externalAcceleration);
+            float3 tangentHomePull = homePull - (liveNormal * dot(liveNormal, homePull));
+            float3 stepPhysical;
+            float3 postPhysical;
+            FerrofluidIntegrateBarrierSpring(
+                u,
+                externalAcceleration,
+                tangentHomePull,
+                extraElasticity,
+                deltaTime,
+                stepPhysical,
+                postPhysical);
+            float dampingFactor = exp(-_Damping * _PrimitiveHomeDampingGain * deltaTime);
+            stepPhysical *= dampingFactor;
+            postPhysical *= dampingFactor;
+            float3 trial = FerrofluidProjectPrimitive(live + (stepPhysical * deltaTime), _SurfaceShapeMode, _SurfaceRoundness);
             bool capped;
             float3 boundedSurface = FerrofluidComputeRetractToHome(trial, home, bound, capped);
             float2 position = (FerrofluidPrimitiveSurfaceUv(boundedSurface, _PrimitiveYawCosSin) * 2.0) - 1.0;
             FerrofluidPrimitiveFrame(position, _SurfaceShapeMode, _SurfaceRoundness, _PrimitiveYawCosSin, newSurface, newNormal, newJx, newJy);
             // A site sliding across the rotating surface leaves the body's velocity field: the
             // Coriolis term removes the body-surface speed gained by that relative motion.
-            physical -= cross(_PrimitiveAngularVelocity, newSurface - live);
+            postPhysical -= cross(_PrimitiveAngularVelocity, newSurface - live);
             if (capped)
             {
                 float3 outward = newSurface - home;
@@ -668,11 +693,11 @@ void SolvePrimitiveStep(uint id : SV_GroupIndex)
                 if (outwardLength > 0.000001)
                 {
                     float3 outwardDirection = outward / outwardLength;
-                    physical -= outwardDirection * max(0.0, dot(physical, outwardDirection));
+                    postPhysical -= outwardDirection * max(0.0, dot(postPhysical, outwardDirection));
                 }
             }
 
-            velocity = FerrofluidComputeTangentToChart(physical, newJx, newJy);
+            velocity = FerrofluidComputeTangentToChart(postPhysical, newJx, newJy);
             nextState = float4(position, velocity);
         }
     }

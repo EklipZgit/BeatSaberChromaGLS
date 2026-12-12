@@ -56,8 +56,12 @@ namespace ChromaGLS.Settings
 
         public void Dispose()
         {
-            _collider.enabled = false;
-            _collider.sharedMesh = null;
+            if (_collider != null)
+            {
+                _collider.enabled = false;
+                _collider.sharedMesh = null;
+            }
+
             Object.Destroy(_mesh);
             Object.Destroy(_material);
             Object.Destroy(_root);

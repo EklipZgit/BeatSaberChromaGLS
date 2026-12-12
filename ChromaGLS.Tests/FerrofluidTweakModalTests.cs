@@ -806,12 +806,12 @@ internal sealed class FerrofluidTweakModalTests
         var cacheAndScreenSettings = new (string Name, string Binding, object Default, object Edited)[]
         {
             ("FluidMeshScreenScale", "fluid-mesh-screen-scale", 1f, 0.6f),
-            ("FerroCacheCloseDistance", "ferro-cache-close-distance", 0.3f, 0.4f),
-            ("FerroCacheMediumDistance", "ferro-cache-medium-distance", 0.9f, 1.1f),
-            ("FerroCacheFarDistance", "ferro-cache-far-distance", 2f, 2.5f),
+            ("FerroCacheCloseDistance", "ferro-cache-close-distance", 0.5f, 0.4f),
+            ("FerroCacheMediumDistance", "ferro-cache-medium-distance", 2.5f, 1.1f),
+            ("FerroCacheFarDistance", "ferro-cache-far-distance", 5f, 4f),
             ("FerroCacheCloseSize", "ferro-cache-close-size", 512, 448),
-            ("FerroCacheMediumSize", "ferro-cache-medium-size", 384, 320),
-            ("FerroCacheFarSize", "ferro-cache-far-size", 256, 192),
+            ("FerroCacheMediumSize", "ferro-cache-medium-size", 512, 320),
+            ("FerroCacheFarSize", "ferro-cache-far-size", 384, 192),
         };
         Type ignoreType = typeof(IPA.Config.Stores.GeneratedStore).Assembly.GetType("IPA.Config.Stores.Attributes.IgnoreAttribute", true)!;
         foreach (var setting in cacheAndScreenSettings)
