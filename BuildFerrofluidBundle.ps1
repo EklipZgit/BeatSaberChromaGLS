@@ -1,6 +1,6 @@
 #Requires -Version 7.0
 param(
-    [string]$UnityEditorPath = "C:\Program Files\Unity\Hub\Editor\6000.3.13f1\Editor\Unity.exe",
+    [string]$UnityEditorPath,
     [switch]$Force,
     [switch]$VerifyOnly
 )
@@ -15,6 +15,7 @@ $SourceInputs = @(
     [pscustomobject]@{ Key = "common-hlsl"; Path = (Join-Path $ProjectPath "Assets/FerrofluidCommon.cginc") },
     [pscustomobject]@{ Key = "simulation-shader"; Path = (Join-Path $ProjectPath "Assets/FerrofluidSimulation.shader") },
     [pscustomobject]@{ Key = "surface-shader"; Path = (Join-Path $ProjectPath "Assets/FerrofluidSurface.shader") },
+    [pscustomobject]@{ Key = "bundle-launcher"; Path = $PSCommandPath },
     [pscustomobject]@{ Key = "bundle-builder"; Path = (Join-Path $ProjectPath "Assets/Editor/BuildFerrofluidBundle.cs") },
     [pscustomobject]@{ Key = "xr-setup"; Path = (Join-Path $ProjectPath "Assets/Editor/MockHmdProjectSetup.cs") },
     [pscustomobject]@{ Key = "packages"; Path = (Join-Path $ProjectPath "Packages/manifest.json") },
@@ -82,11 +83,42 @@ if (-not $Force -and $MismatchReasons.Count -eq 0)
     return
 }
 
+if ([string]::IsNullOrWhiteSpace($UnityEditorPath))
+{
+    # Follow the project upgrade instead of reopening it in an older editor and reimporting its assets.
+    $VersionPath = Join-Path $ProjectPath "ProjectSettings/ProjectVersion.txt"
+    $VersionLine = Get-Content -LiteralPath $VersionPath | Where-Object { $_ -match '^m_EditorVersion:' } | Select-Object -First 1
+    if ($VersionLine -notmatch '^m_EditorVersion:\s*(\S+)\s*$')
+    {
+        throw "Cannot determine the Unity editor version from $VersionPath. Pass -UnityEditorPath explicitly."
+    }
+
+    $EditorVersion = $Matches[1]
+    if ($IsWindows)
+    {
+        $EditorRoot = Join-Path $env:ProgramFiles "Unity/Hub/Editor"
+        $EditorExecutable = "Editor/Unity.exe"
+    }
+    elseif ($IsMacOS)
+    {
+        $EditorRoot = "/Applications/Unity/Hub/Editor"
+        $EditorExecutable = "Unity.app/Contents/MacOS/Unity"
+    }
+    else
+    {
+        $EditorRoot = Join-Path $HOME "Unity/Hub/Editor"
+        $EditorExecutable = "Editor/Unity"
+    }
+
+    $UnityEditorPath = Join-Path (Join-Path $EditorRoot $EditorVersion) $EditorExecutable
+}
+
 if (-not (Test-Path -LiteralPath $UnityEditorPath -PathType Leaf))
 {
     throw "Unity editor not found: $UnityEditorPath"
 }
 
+Write-Host "Building ferrofluid bundle with: $UnityEditorPath"
 $LogDirectory = Join-Path $ProjectPath "Logs"
 $LogPath = Join-Path $LogDirectory "ferrofluid-bundle-build.log"
 New-Item -ItemType Directory -Path $LogDirectory -Force | Out-Null

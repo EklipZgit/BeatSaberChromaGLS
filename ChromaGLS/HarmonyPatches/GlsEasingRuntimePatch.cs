@@ -29,7 +29,6 @@ namespace ChromaGLS.HarmonyPatches
             { 1, new ColorCurve(EaseType.InQuad) },
             { 2, new ColorCurve(EaseType.OutQuad) },
             { 3, new ColorCurve(EaseType.InOutQuad) },
-
             { 4, new ColorCurve(EaseType.InSine) },
             { 5, new ColorCurve(EaseType.OutSine) },
             { 6, new ColorCurve(EaseType.InOutSine) },
@@ -44,7 +43,6 @@ namespace ChromaGLS.HarmonyPatches
             { 13, new ColorCurve(EaseType.InQuint) },
             { 14, new ColorCurve(EaseType.OutQuint) },
             { 15, new ColorCurve(EaseType.InOutQuint) },
-
             { 16, new ColorCurve(EaseType.InExpo) },
             { 17, new ColorCurve(EaseType.OutExpo) },
             { 18, new ColorCurve(EaseType.InOutExpo) },

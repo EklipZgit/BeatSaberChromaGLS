@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using ChromaGLS.Helpers;
 using CustomJSONData.CustomBeatmap;
 using HarmonyLib;
 using UnityEngine;
@@ -265,32 +266,6 @@ namespace ChromaGLS.HarmonyPatches
                     continue;
                 }
 
-                if (customData != null && eventData is not CustomLightColorBeatmapEventData)
-                {
-                    CustomLightColorBeatmapEventData customEvent = new(
-                        eventData.time,
-                        eventData.groupId,
-                        eventData.elementId,
-#if PRE_V1_37_1
-                        eventData.transitionType,
-#else
-                        eventData.usePreviousValue,
-
-                        // Preserve Extend/usePrevious and its easing metadata while leaving the native tween clock linear.
-                        GlsEasingRuntimePatch.GetCustomRuntimeEase(customData.Get<object>("easing"), eventData.easeType),
-#endif
-                        eventData.colorType,
-                        eventData.brightness,
-                        eventData.strobeBeatFrequency,
-#if !V1_29_1
-                        eventData.strobeBrightness,
-                        eventData.strobeFade,
-#endif
-                        customData);
-                    outputList[outIdx] = customEvent;
-                    eventData = customEvent;
-                }
-
                 if (distributionContext != null)
                 {
                     // Box distributions still need an event wrapper when the node has no customData.
@@ -298,6 +273,23 @@ namespace ChromaGLS.HarmonyPatches
                         eventData,
                         customData ?? new CustomData(),
                         distributionContext);
+                    continue;
+                }
+
+                if (customData != null)
+                {
+#if PRE_V1_37_1
+                    if (eventData is not CustomLightColorBeatmapEventData existing || !ReferenceEquals(existing.customData, customData))
+                        outputList[outIdx] = CustomJsonDataCompat.CreateCustomLightColorEvent(eventData, customData);
+#else
+                    EaseType runtimeEase = GlsEasingRuntimePatch.GetCustomRuntimeEase(customData.Get<object>("easing"), eventData.easeType);
+                    if (eventData is not CustomLightColorBeatmapEventData existing
+                        || existing.easeType != runtimeEase
+                        || !ReferenceEquals(existing.customData, customData))
+                    {
+                        outputList[outIdx] = CustomJsonDataCompat.CreateCustomLightColorEvent(eventData, runtimeEase, customData);
+                    }
+#endif
                 }
             }
         }
@@ -328,7 +320,7 @@ namespace ChromaGLS.HarmonyPatches
                     source.transitionType,
 #else
                     source.usePreviousValue,
-                    source.easeType,
+                    GlsEasingRuntimePatch.GetCustomRuntimeEase(data.Get<object>("easing"), source.easeType),
 #endif
                     source.colorType,
                     source.brightness,

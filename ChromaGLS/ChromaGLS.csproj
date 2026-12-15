@@ -35,7 +35,7 @@
     <Author>EklipZ</Author>
     <Authors>EklipZ</Authors>
     <!-- GitHub Actions uses this version for the generated plugin manifest and release tag. Don't update this unless we're ready to ship a new version on github. -->
-    <Version Condition="'$(Version)' == ''">1.1.0</Version>
+    <Version Condition="'$(Version)' == ''">1.1.1</Version>
     <Description>Standalone plugin that carries beatmap customData colors through the V3 GLS (LightColorGroupEffect) lighting pipeline and applies them as Chroma-style RGB colors. Replicates the CustomJSONData + Heck/Chroma GLS branches without modifying either mod.</Description>
   </PropertyGroup>
   <ItemGroup>
