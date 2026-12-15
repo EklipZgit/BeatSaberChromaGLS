@@ -25,6 +25,9 @@
 .PARAMETER Release
     Build Release configurations instead of the default Debug configurations.
 
+.PARAMETER NoDeploy
+    Compile without installing into the game directory.
+
 .PARAMETER FerrofluidTweaks
     Compile the session-only ferrofluid tweak menu (FERROFLUID_TWEAKS).
     Main builds omit it and expose only the four public toggles.
@@ -42,7 +45,9 @@ param(
     # Match the project fallback so local builds cannot numerically downgrade an installed plugin.
     # The build task adds the Beat Saber version as SemVer build metadata.
     [ValidatePattern('^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$')]
-    [string]$PluginVersion = "1.0.0"  # stop touching this
+    [string]$PluginVersion = "1.0.0",  # stop touching this
+
+    [switch]$NoDeploy
 )
 
 Set-StrictMode -Version Latest
@@ -140,6 +145,10 @@ foreach ($ver in $versionsToBuild) {
         $buildArgs += "-p:FerrofluidTweaks=true"
         Write-Host "Ferrofluid tweak menu: ENABLED" -ForegroundColor Yellow
     }
+    if ($NoDeploy) {
+        $buildArgs += "-p:DisableCopyToGame=True"
+        Write-Host "Deploy to game directory: DISABLED" -ForegroundColor Yellow
+    }
 
     dotnet build @buildArgs
 
@@ -159,8 +168,10 @@ foreach ($ver in $versionsToBuild) {
             Write-Host "Built DLL: $($builtDll.FullName)" -ForegroundColor Green
             Write-Host "Built DLL timestamp (UTC): $($builtDll.LastWriteTimeUtc.ToString('O'))" -ForegroundColor Green
 
-            # BSMT has now deployed either live or pending; discard only a pending ChromaGLS older than the live copy.
-            Remove-StaleBsipaPendingPlugin -GameDirectory $beatSaberDir -PluginFileName "ChromaGLS.dll"
+            if (-not $NoDeploy) {
+                # BSMT has now deployed either live or pending; discard only a pending ChromaGLS older than the live copy.
+                Remove-StaleBsipaPendingPlugin -GameDirectory $beatSaberDir -PluginFileName "ChromaGLS.dll"
+            }
         } else {
             Write-Host "Built DLL timestamp: unavailable; expected artifact not found at $builtDllPath" -ForegroundColor Yellow
         }

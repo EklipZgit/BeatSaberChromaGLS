@@ -200,15 +200,14 @@ namespace ChromaGLS.HarmonyPatches
             float fromFrequency,
             float toFrequency,
             float duration,
-            bool fade,
-            float inheritedPhase = 0f)
+            bool fade)
         {
             if (!NeedsFadeInPhaseAlignment(fromFrequency, toFrequency, fade))
             {
                 return phase;
             }
 
-            return Mathf.Repeat(phase - inheritedPhase - ((fromFrequency + toFrequency) * duration * 0.5f), 1f);
+            return Mathf.Repeat(phase - ((fromFrequency + toFrequency) * duration * 0.5f), 1f);
         }
 
         private static bool HasColorTween(LightColorBeatmapEventData? nextEventData)
@@ -693,10 +692,7 @@ namespace ChromaGLS.HarmonyPatches
                         ? collapseToStrobe ? normalToColor.a : ResolveStrobeBrightness(nextEventData)
                         : ResolveStrobeBrightness(currentEventData),
                     GetStrobeFade(currentEventData),
-                    currentEventData.time,
-                    currentEventData.transitionType == BeatmapEventTransitionType.Extend,
-                    fromStrobeFrequency,
-                    toStrobeFrequency);
+                    currentEventData.time);
             }
             else
             {
@@ -858,19 +854,18 @@ namespace ChromaGLS.HarmonyPatches
                 float elapsedHalf = duration > 0f
                     ? elapsed * elapsed / (2f * duration)
                     : 0f;
-                // Extension callbacks restart the native tween at t=0, so add the completed predecessor phase to keep cycling continuous.
-                float phase = (state?.PhaseOffset ?? 0f)
-                    - (____fromStrobeFrequency * elapsedHalf)
+                // Match ChroMapper and the newer game: each tween starts its own strobe phase.
+                float phase = Mathf.Repeat(
+                    (-____fromStrobeFrequency * elapsedHalf)
                     + (____fromStrobeFrequency * elapsed)
-                    + (____toStrobeFrequency * elapsedHalf);
-                phase = Mathf.Repeat(phase, 1f);
+                    + (____toStrobeFrequency * elapsedHalf),
+                    1f);
                 phase = AlignStartingStrobePhase(
                     phase,
                     ____fromStrobeFrequency,
                     ____toStrobeFrequency,
                     duration,
-                    state is { Fade: true },
-                    state?.PhaseOffset ?? 0f);
+                    state is { Fade: true });
 
                 float strobeColorT = GetTrackProgress(easingState.StrobeColor, outputT, intervalT);
                 Color strobeColor = colorState is { RequiresCustomRendering: true } && state != null
@@ -983,14 +978,6 @@ namespace ChromaGLS.HarmonyPatches
 
             private float CurrentEventTime { get; set; }
 
-            private float FromFrequency { get; set; }
-
-            private float ToFrequency { get; set; }
-
-            private bool HasInterval { get; set; }
-
-            public float PhaseOffset { get; private set; }
-
             // Track whether the deferred legacy tween startup frame has been rendered for this interval.
             public bool InitialFrameRendered { get; set; }
 
@@ -998,18 +985,10 @@ namespace ChromaGLS.HarmonyPatches
                 float fromBrightness,
                 float toBrightness,
                 bool fade,
-                float currentEventTime,
-                bool isExtension,
-                float fromFrequency,
-                float toFrequency)
+                float currentEventTime)
             {
                 if (!Mathf.Approximately(CurrentEventTime, currentEventTime))
                 {
-                    // Extend starts a new tween but continues the predecessor's integrated strobe cycle at the boundary.
-                    float previousDuration = currentEventTime - CurrentEventTime;
-                    PhaseOffset = isExtension && HasInterval && previousDuration > 0f
-                        ? Mathf.Repeat(PhaseOffset + (((FromFrequency + ToFrequency) * previousDuration) / 2f), 1f)
-                        : 0f;
                     // A new tween interval needs one fresh synthetic t=0 startup frame.
                     InitialFrameRendered = false;
                 }
@@ -1018,9 +997,6 @@ namespace ChromaGLS.HarmonyPatches
                 ToBrightness = toBrightness;
                 Fade = fade;
                 CurrentEventTime = currentEventTime;
-                FromFrequency = fromFrequency;
-                ToFrequency = toFrequency;
-                HasInterval = true;
             }
         }
 #endif
