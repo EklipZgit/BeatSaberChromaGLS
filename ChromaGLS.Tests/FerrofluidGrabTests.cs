@@ -1149,6 +1149,27 @@ internal sealed class FerrofluidGrabTests
     }
 
 
+    [Test]
+    public void ReleaseClearsHeldSurfaceMotionState()
+    {
+        Type grabbable = GetPluginType("ChromaGLS.Settings.FerrofluidGrabbable");
+        BindingFlags instance = BindingFlags.Instance | BindingFlags.NonPublic;
+        FieldInfo valid = grabbable.GetField("_heldSurfaceMotionValid", instance)!;
+        FieldInfo velocity = grabbable.GetField("_heldSurfaceVelocity", instance)!;
+        FieldInfo angularVelocity = grabbable.GetField("_heldSurfaceAngularVelocity", instance)!;
+        MethodInfo release = grabbable.GetMethod("Release", instance)!;
+        object body = FormatterServices.GetUninitializedObject(grabbable);
+        valid.SetValue(body, true);
+        velocity.SetValue(body, new Vector3(1f, 2f, 3f));
+        angularVelocity.SetValue(body, new Vector3(4f, 5f, 6f));
+
+        release.Invoke(body, null);
+
+        Assert.That((bool)valid.GetValue(body)!, Is.False, "Release must invalidate held surface motion.");
+        Assert.That((Vector3)velocity.GetValue(body)!, Is.EqualTo(Vector3.zero), "Release must clear the held linear filter.");
+        Assert.That((Vector3)angularVelocity.GetValue(body)!, Is.EqualTo(Vector3.zero), "Release must clear the held angular filter.");
+    }
+
     private static object CreateProductionEnclosure(Vector3 center, float radius, Vector3 playerPosition, Vector3 forward)
     {
         MethodInfo create = GetGrabMethod("CreateEnclosure");

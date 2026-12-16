@@ -34,9 +34,21 @@ public class MenuSectionLayoutTests
         Assert.That(double.Parse(spacer.Attribute("min-height")?.Value ?? "0"), Is.GreaterThanOrEqualTo(4));
         Assert.That(spacer.Attribute("flexible-height")?.Value ?? "0", Is.EqualTo("0"), "the gap must not stretch");
         XElement header = children[3];
-        Assert.That(header.Name.LocalName, Is.EqualTo("text"));
-        Assert.That(header.Attribute("text")!.Value, Is.EqualTo("Main Menu Tweaks"));
-        Assert.That(header.Attribute("align")?.Value, Is.EqualTo("Left"));
+        Assert.That(header.Name.LocalName, Is.EqualTo("horizontal"));
+        Assert.That(header.Attribute("horizontal-fit")?.Value, Is.EqualTo("Unconstrained"));
+        List<XElement> headerChildren = header.Elements().ToList();
+        Assert.That(headerChildren.Count, Is.EqualTo(3));
+        Assert.That(headerChildren[0].Name.LocalName, Is.EqualTo("text"));
+        Assert.That(headerChildren[0].Attribute("text")!.Value, Is.EqualTo("Main Menu Tweaks"));
+        Assert.That(headerChildren[0].Attribute("align")?.Value, Is.EqualTo("Left"));
+        Assert.That(headerChildren[1].Name.LocalName, Is.EqualTo("horizontal"));
+        Assert.That(headerChildren[1].Attribute("flexible-width")?.Value, Is.EqualTo("1"));
+        Assert.That(headerChildren[1].Attribute("horizontal-fit")?.Value, Is.EqualTo("Unconstrained"));
+        Assert.That(headerChildren[2].Name.LocalName, Is.EqualTo("primary-button"));
+        Assert.That(headerChildren[2].Attribute("id")?.Value, Is.EqualTo("reflection-maps-button"));
+        Assert.That(headerChildren[2].Attribute("text")?.Value, Is.EqualTo("Reflection Maps"));
+        Assert.That(headerChildren[2].Attribute("on-click")?.Value, Is.EqualTo("reflection-maps-open"));
+        Assert.That(headerChildren[2].Attribute("flexible-width")?.Value, Is.EqualTo("0"));
     }
 
     [TestCase("ChromaGLS.Settings.modifiers.bsml")]
@@ -74,14 +86,24 @@ public class MenuSectionLayoutTests
     {
         List<XElement> children = MenuChildren(resource);
         int lastSwitch = children.FindIndex(e => e.Attribute("value")?.Value == "fluid-sphere-enabled");
-        XElement maps = children.Single(e => e.Attribute("id")?.Value == "reflection-maps-button");
-        Assert.That(children.IndexOf(maps), Is.EqualTo(children.Count - 1), "the reflection-maps entry point stays the last menu row");
-        Assert.That(children.IndexOf(maps), Is.GreaterThan(lastSwitch));
+        XElement header = children[3];
+        XElement maps = header.Elements().Single(e => e.Attribute("id")?.Value == "reflection-maps-button");
+        Assert.That(maps.Attribute("on-click")?.Value, Is.EqualTo("reflection-maps-open"), "the reflection-maps entry point stays in the header row");
+        bool mapsAfterSwitches = children.Skip(lastSwitch + 1)
+            .SelectMany(row => row.DescendantsAndSelf())
+            .Any(e => e.Attribute("id")?.Value == "reflection-maps-button");
+        Assert.That(mapsAfterSwitches, Is.False, "the reflection-maps button must not remain below the fidget switches");
         int tweakRow = children.FindIndex(row => row.DescendantsAndSelf().Any(e => e.Attribute("id")?.Value == "ferro-tweak-button"));
         if (tweakBuild)
-            Assert.That(tweakRow, Is.InRange(lastSwitch + 1, children.IndexOf(maps) - 1));
+        {
+            Assert.That(tweakRow, Is.EqualTo(children.Count - 1), "the ferro tweak action row stays last below the switches");
+            Assert.That(tweakRow, Is.GreaterThan(lastSwitch));
+        }
         else
+        {
             Assert.That(tweakRow, Is.EqualTo(-1), "only the session-tuning variant has a ferro tweak button");
+            Assert.That(lastSwitch, Is.EqualTo(children.Count - 1), "the fluid sphere switch is the last row when no tweak row exists");
+        }
     }
 
     [TestCase("ChromaGLS.Settings.modifiers.bsml")]

@@ -3,11 +3,18 @@ param(
     [string]$UnityEditorPath,
     [string]$ReleaseTag = "",
     [switch]$Force,
-    [switch]$VerifyOnly
+    [switch]$VerifyOnly,
+    [switch]$DeployToGame,
+    [string]$GameVersion = ""
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+
+if ($DeployToGame -and $VerifyOnly)
+{
+    throw "-DeployToGame cannot be combined with -VerifyOnly."
+}
 
 $ProjectPath = $PSScriptRoot
 $RepoRoot = Split-Path -Parent $PSScriptRoot
@@ -16,6 +23,55 @@ $HashManifestPath = $OutputPath + ".sources.sha256"
 $ReflectionDescriptorPath = Join-Path $RepoRoot "ChromaGLS/Settings/ferrofluid-reflections-pack.json"
 $DescriptorWriterPath = Join-Path $PSScriptRoot "WriteReflectionPackDescriptor.ps1"
 $ReflectionPackVersionPath = Join-Path $PSScriptRoot "ReflectionPackVersion.txt"
+
+function Deploy-ReflectionPackToGames
+{
+    $Descriptor = Get-Content -LiteralPath $ReflectionDescriptorPath -Raw | ConvertFrom-Json
+    $Targets = @()
+    if (-not [string]::IsNullOrWhiteSpace($GameVersion))
+    {
+        $EnvironmentName = "BEATSABER_" + ($GameVersion -replace '\.', '_')
+        $BeatSaberDir = [Environment]::GetEnvironmentVariable($EnvironmentName)
+        if ([string]::IsNullOrWhiteSpace($BeatSaberDir) -or -not (Test-Path -LiteralPath $BeatSaberDir -PathType Container))
+        {
+            throw "Beat Saber $GameVersion directory is unavailable through $EnvironmentName."
+        }
+
+        $Targets += [pscustomobject]@{ Name = $EnvironmentName; Path = $BeatSaberDir }
+    }
+    else
+    {
+        $Targets = @(Get-ChildItem Env:BEATSABER_* -ErrorAction SilentlyContinue |
+            Where-Object { Test-Path -LiteralPath $_.Value -PathType Container } |
+            Sort-Object -Property Name |
+            ForEach-Object { [pscustomobject]@{ Name = $_.Name; Path = $_.Value } })
+        if ($Targets.Count -eq 0)
+        {
+            throw "No BEATSABER_* environment variables point to existing Beat Saber directories."
+        }
+    }
+
+    foreach ($Target in $Targets)
+    {
+        $InstallDirectory = Join-Path $Target.Path "UserData/ChromaGLS/Ferrofluid"
+        New-Item -ItemType Directory -Path $InstallDirectory -Force | Out-Null
+        $BundleDestination = Join-Path $InstallDirectory $Descriptor.assetName
+        Copy-Item -LiteralPath $OutputPath -Destination $BundleDestination -Force
+        $InstalledDescriptor = [ordered]@{
+            schemaVersion = 1
+            version = [string]$Descriptor.version
+            assetName = [string]$Descriptor.assetName
+            sha256 = ([string]$Descriptor.sha256).ToLowerInvariant()
+            byteLength = [int64]$Descriptor.byteLength
+            downloadUrl = ""
+            localBuild = $true
+        }
+        $InstalledPath = Join-Path $InstallDirectory "installed-reflection-pack.json"
+        $InstalledJson = $InstalledDescriptor | ConvertTo-Json
+        [System.IO.File]::WriteAllText($InstalledPath, $InstalledJson, [System.Text.UTF8Encoding]::new($false))
+        Write-Host "Deployed ferrofluid reflections to $($Target.Path): $($Descriptor.assetName)" -ForegroundColor Green
+    }
+}
 $SourceInputs = @(
     [pscustomobject]@{ Key = "bundle-launcher"; Path = $PSCommandPath },
     [pscustomobject]@{ Key = "bundle-builder"; Path = (Join-Path $ProjectPath "Assets/Editor/BuildMainMenuReflectionMapsBundle.cs") },
@@ -107,8 +163,14 @@ elseif (Test-Path -LiteralPath $OutputPath -PathType Leaf)
     $Descriptor = Get-Content -LiteralPath $ReflectionDescriptorPath -Raw | ConvertFrom-Json
     $ExpectedVersion = (Get-Content -LiteralPath $ReflectionPackVersionPath -Raw).Trim()
     $ReflectionHash = (Get-FileHash -LiteralPath $OutputPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $DescriptorVersion = $null
+    if ($Descriptor.PSObject.Properties["version"] -ne $null)
+    {
+        $DescriptorVersion = $Descriptor.version
+    }
+
     if ($Descriptor.schemaVersion -ne 1 -or
-        $Descriptor.version -ne $ExpectedVersion -or
+        $DescriptorVersion -ne $ExpectedVersion -or
         $Descriptor.sha256 -ne $ReflectionHash -or
         $Descriptor.assetName -ne "ChromaGLS-Ferrofluid-Reflections-$ReflectionHash.bundle" -or
         $Descriptor.byteLength -ne (Get-Item -LiteralPath $OutputPath).Length)
@@ -131,6 +193,11 @@ if (-not $Force -and $MismatchReasons.Count -eq 0)
 {
     & $DescriptorWriterPath -ReleaseTag $ReleaseTag
     Write-Host "Ferrofluid reflections bundle is up to date: $OutputPath" -ForegroundColor Green
+    if ($DeployToGame)
+    {
+        Deploy-ReflectionPackToGames
+    }
+
     return
 }
 
@@ -214,3 +281,7 @@ $BundleHash = (Get-FileHash -LiteralPath $OutputPath -Algorithm SHA256).Hash
 @($CurrentHashes; "reflections-bundle $BundleHash") | Set-Content -LiteralPath $HashManifestPath -Encoding utf8NoBOM
 & $DescriptorWriterPath -ReleaseTag $ReleaseTag
 Write-Host "Built ferrofluid reflections bundle: $OutputPath" -ForegroundColor Green
+if ($DeployToGame)
+{
+    Deploy-ReflectionPackToGames
+}

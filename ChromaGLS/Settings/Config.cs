@@ -29,6 +29,8 @@ namespace ChromaGLS.Settings
 
         public virtual bool FerrofluidReflectionMapsDeclined { get; set; }
 
+        public virtual string DeclinedReflectionPackUpdateVersion { get; set; } = string.Empty;
+
         [Ignore]
         public virtual bool FerrofluidSpikesEnabled { get; set; } = true;
 
@@ -287,7 +289,7 @@ namespace ChromaGLS.Settings
         public virtual float FluidMeshScreenScale { get; set; } = 1f;
 
         [Ignore]
-        public virtual int FluidHeightMapSize { get; set; } = FerrofluidGpuSimulation.PrimitiveHeightMapSize;
+        public virtual int FluidHeightMapSize { get; set; } = FerrofluidGpuSimulation.DefaultFluidHeightMapSize;
 
         [Ignore]
         public virtual int FerroMeshResolution { get; set; } = FerrofluidGpuSimulation.PrimitiveSurfaceResolution;

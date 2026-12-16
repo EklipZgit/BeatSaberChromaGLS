@@ -59,11 +59,11 @@ namespace ChromaGLS.FerrofluidBundle
             Type qualityType = plugin.GetType("ChromaGLS.Settings.ReflectionQuality", true);
             try
             {
-                // The pack descriptor must travel inside the small core DLL so the app can
-                // locate and verify the content-addressed optional pack on disk.
+                // The small core DLL must not pin a compile-time reflection pack descriptor;
+                // discovery happens dynamically through the standalone reflection-map releases.
                 using Stream? descriptorStream = plugin.GetManifestResourceStream("ChromaGLS.Settings.ferrofluid-reflections-pack.json");
-                if (descriptorStream == null)
-                    throw new Exception("optional reflection pack descriptor missing");
+                if (descriptorStream != null)
+                    throw new Exception("optional reflection pack descriptor must not be embedded");
 
                 // The small core DLL must not carry the optional reflection assets.
                 using Stream stream = plugin.GetManifestResourceStream(BundleName)

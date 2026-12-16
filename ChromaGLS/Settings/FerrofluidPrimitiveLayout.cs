@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using UnityEngine;
 
 namespace ChromaGLS.Settings
@@ -256,14 +257,29 @@ namespace ChromaGLS.Settings
             SurfaceGrid grid = new(positions, spacing * 1.5f);
             Vector3[] sums = new Vector3[positions.Length];
             float[] masses = new float[positions.Length];
+            int[] owners = new int[samples.Length];
             for (int iteration = 0; iteration < 48; iteration++)
             {
                 grid.Rebuild();
                 Array.Clear(sums, 0, sums.Length);
                 Array.Clear(masses, 0, masses.Length);
+                int partitionCount = Math.Min(8, Math.Min(Environment.ProcessorCount, samples.Length));
+                Task[] assignments = new Task[partitionCount];
+                for (int partition = 0; partition < partitionCount; partition++)
+                {
+                    int start = partition * samples.Length / partitionCount;
+                    int end = (partition + 1) * samples.Length / partitionCount;
+                    assignments[partition] = Task.Run(() =>
+                    {
+                        for (int sample = start; sample < end; sample++)
+                            owners[sample] = grid.Nearest(samples[sample]);
+                    });
+                }
+
+                Task.WaitAll(assignments);
                 for (int sample = 0; sample < samples.Length; sample++)
                 {
-                    int owner = grid.Nearest(samples[sample]);
+                    int owner = owners[sample];
                     sums[owner] += samples[sample] * weights[sample];
                     masses[owner] += weights[sample];
                 }

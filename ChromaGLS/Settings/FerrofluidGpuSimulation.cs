@@ -40,6 +40,7 @@ namespace ChromaGLS.Settings
 
         internal const int HeightMapSize = 256;
         internal const int PrimitiveHeightMapSize = 256;
+        internal const int DefaultFluidHeightMapSize = 96;
 
         internal const int CoarseCandidateMapSize = 16;
         private const int PrimitiveCandidateMapSize = 64;

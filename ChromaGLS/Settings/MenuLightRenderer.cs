@@ -116,9 +116,9 @@ namespace ChromaGLS.Settings
                     name = "ChromaGLS Menu Light Coverage Material",
                     hideFlags = HideFlags.DontSave,
                     enableInstancing = true,
-                    renderQueue = (int)RenderQueue.Transparent - 1,
+                    renderQueue = (int)RenderQueue.Transparent - 3,
                 };
-                _haloMaterial.renderQueue = (int)RenderQueue.Transparent - 2;
+                _haloMaterial.renderQueue = (int)RenderQueue.Transparent - 4;
             }
 
             _root = new GameObject("ChromaGLS Menu Light", typeof(MeshFilter), typeof(MeshRenderer));
@@ -245,7 +245,7 @@ namespace ChromaGLS.Settings
             // replace the background to keep end fades opaque rather than additive.
             material.SetFloat("_BlendDstFactor", 0f);
             material.SetFloat("_BlendDstFactorA", 0f);
-            material.renderQueue = (int)RenderQueue.Transparent - 1;
+            material.renderQueue = (int)RenderQueue.Transparent - 3;
             material.SetFloat("_BloomMultiplier", appearance.EvaluateBloomMultiplier());
             material.SetFloat("_WhiteBoostType", 1f);
             material.SetFloat("_BlendSrcFactorA", 1f);
@@ -264,7 +264,7 @@ namespace ChromaGLS.Settings
                 color = appearance.EvaluateGlowColor(),
             };
             ConfigureParticleMaterial(material);
-            material.renderQueue = (int)RenderQueue.Transparent;
+            material.renderQueue = (int)RenderQueue.Transparent - 2;
             material.SetFloat("_WhiteBoostType", 0f);
             material.SetFloat("_BloomMultiplier", 0f);
             material.SetFloat("_BlendSrcFactorA", 0f);

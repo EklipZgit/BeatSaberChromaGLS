@@ -17,7 +17,7 @@ namespace ChromaGLS.Settings
         private const string Bsml = @"
 <modal id='reflection-pack-modal' click-off-closes='false' move-to-center='true' size-delta-x='110' size-delta-y='66'>
   <vertical preferred-width='100' preferred-height='62' pad='3' spacing='2' horizontal-fit='Unconstrained' vertical-fit='Unconstrained' child-control-width='true' child-expand-width='true' child-control-height='true' child-expand-height='false'>
-    <text text='ChromaGLS Ferrofluid reflection maps' font-size='5' preferred-height='10' min-height='10' flexible-height='0'/>
+    <text text='ChromaGLS fidget toy reflection-map pack' font-size='5' preferred-height='10' min-height='10' flexible-height='0'/>
     <text id='reflection-pack-info' text='' word-wrapping='true' font-size='3.5' preferred-height='28' min-height='28' flexible-height='0' align='TopLeft'/>
     <horizontal preferred-height='10' min-height='10' flexible-height='0' spacing='2'>
       <primary-button id='reflection-pack-download' text='Download' preferred-width='30' preferred-height='8' min-height='8' flexible-height='0' on-click='reflection-pack-download'/>
@@ -89,6 +89,12 @@ namespace ChromaGLS.Settings
             _service.RequestQuality(quality);
         }
 
+        internal void NotifyFirstFidgetToyEnabled(RectTransform? parent)
+        {
+            _requestedParent = parent;
+            _service.NotifyFirstFidgetToyEnabled();
+        }
+
         /// <summary>Menu exit hides and destroys the modal; an in-flight prompt cannot open it in a map.</summary>
         internal void SetMenuActive(bool active)
         {
@@ -135,24 +141,31 @@ namespace ChromaGLS.Settings
             Refresh();
         }
 
-        internal static string DescribeState(FerrofluidReflectionPackService.PackState state, FerrofluidReflectionPackManifest? manifest, string? lastError, int progress = 0, bool usesLocalSource = false)
+        internal static string DescribeState(FerrofluidReflectionPackService.PackState state, FerrofluidReflectionPackManifest? installed, FerrofluidReflectionPackManifest? update, string? lastError, int progress = 0)
         {
             switch (state)
             {
                 case FerrofluidReflectionPackService.PackState.Checking:
                     return "Checking installed reflection maps...";
                 case FerrofluidReflectionPackService.PackState.Downloading:
-                    return $"Downloading reflection maps... {progress}%";
+                    return update != null
+                        ? $"Downloading reflection maps update... {progress}%"
+                        : $"Downloading reflection maps... {progress}%";
                 case FerrofluidReflectionPackService.PackState.Ready:
+                    if (update != null)
+                    {
+                        if (!string.IsNullOrEmpty(lastError))
+                            return $"Update failed: {lastError} Installed reflection maps remain active.";
+                        return $"Reflection maps update available: version {update.Version}.";
+                    }
+
+                    if (installed?.IsLocalBuild == true)
+                        return "Locally built reflection maps installed.";
                     return "Reflection maps installed.";
                 case FerrofluidReflectionPackService.PackState.Failed:
                     return "Download failed: " + lastError;
                 case FerrofluidReflectionPackService.PackState.Missing:
-                    if (usesLocalSource)
-                        return $"Development local-file source: optional HDR room reflections (~{manifest?.ByteLength / 1000000m:F0} MB). Ferrofluid works without them.";
-                    if (manifest != null && manifest.CanDownload)
-                        return $"Optional HDR room reflections (~{manifest.ByteLength / 1000000m:F0} MB). Ferrofluid works without them.";
-                    return "Reflection maps are not published for this build. Install its matching local pack in UserData/ChromaGLS/Ferrofluid and restart.";
+                    return "These reflection maps are optional, but make the fidget toys reflections super fun and realistic. About 300mb. Without them, the Beat Saber logo, floor feet, and horizon bloom will not be visible in reflections.";  // Shown when user prompted to download reflection maps.
                 default:
                     return "Optional reflection maps are unavailable for this build.";
             }
@@ -238,21 +251,38 @@ namespace ChromaGLS.Settings
             if (_modal == null)
                 return;
             if (_info != null)
-                _info.text = DescribeState(_service.State, _service.Manifest, _service.LastError, _service.Progress, _service.UsesLocalSource);
+                _info.text = DescribeState(_service.State, _service.InstalledManifest, _service.AvailableUpdate, _service.LastError, _service.Progress);
             bool downloading = _service.State == FerrofluidReflectionPackService.PackState.Downloading;
             bool missing = _service.State == FerrofluidReflectionPackService.PackState.Missing && _service.CanDownload;
             bool failed = _service.State == FerrofluidReflectionPackService.PackState.Failed && _service.CanDownload;
+            bool updateAvailable = _service.State == FerrofluidReflectionPackService.PackState.Ready
+                && _service.HasUpdateAvailable
+                && _service.CanDownload;
+            bool updateFailed = updateAvailable && !string.IsNullOrEmpty(_service.LastError);
             if (_downloadButton != null)
-                _downloadButton.gameObject.SetActive(missing || failed);
+                _downloadButton.gameObject.SetActive(missing || failed || updateAvailable);
             if (_downloadLabel != null)
-                _downloadLabel.SetText(failed ? "Retry" : "Download");
+            {
+                if (failed || updateFailed)
+                    _downloadLabel.SetText("Retry");
+                else if (updateAvailable)
+                    _downloadLabel.SetText("Update");
+                else
+                    _downloadLabel.SetText("Download");
+            }
 
             if (_declineButton != null)
-                _declineButton.gameObject.SetActive(missing || downloading);
+                _declineButton.gameObject.SetActive(missing || updateAvailable || downloading);
             if (_declineLabel != null)
-                _declineLabel.SetText(downloading ? "Cancel download" : "No thanks");
+            {
+                if (downloading)
+                    _declineLabel.SetText("Cancel download");
+                else
+                    _declineLabel.SetText("No thanks");
+            }
+
             if (_closeButton != null)
-                _closeButton.gameObject.SetActive(!downloading && !missing);
+                _closeButton.gameObject.SetActive(!downloading && !missing && (!updateAvailable || updateFailed));
         }
 
         [UIAction("reflection-pack-download")]
@@ -274,6 +304,12 @@ namespace ChromaGLS.Settings
         [UIAction("reflection-pack-close")]
         private void CloseClicked()
         {
+            if (_service.HasInstalledPack)
+            {
+                Hide();
+                return;
+            }
+
             if (_service.State == FerrofluidReflectionPackService.PackState.Missing
                 || _service.State == FerrofluidReflectionPackService.PackState.Checking
                 || _service.State == FerrofluidReflectionPackService.PackState.Failed)

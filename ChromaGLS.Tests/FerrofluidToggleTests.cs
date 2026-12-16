@@ -361,6 +361,7 @@ internal sealed class FerrofluidToggleTests
 
     // PrimitiveRestPositionRelaxationMeetsLoadTimeBudget guards the user-reported multi-second menu stall: the relaxation ran a full O(N²) pairwise neighbor scan every one of its four hundred iterations (~2.1 billion inner steps at the 48-axis maximum lattice), freezing the main thread whenever a cube or sphere instance was created. The budget targets each call staying interactive-fast even at the largest supported lattice on the slow Mono test host.
     [Test]
+    [NonParallelizable]
     public void PrimitiveRestPositionRelaxationMeetsLoadTimeBudget()
     {
         Assembly pluginAssembly = Assembly.Load("ChromaGLS");
@@ -1395,6 +1396,7 @@ internal sealed class FerrofluidToggleTests
                 || property.Name == "FluidCubeEnabled"
                 || property.Name == "FluidSphereEnabled"
                 || property.Name == "FerrofluidReflectionMapsDeclined"
+                || property.Name == "DeclinedReflectionPackUpdateVersion"
                 || property.Name == "ReflectionsQuality"
                 || property.Name == "ReflectionsQualityInitialized"
                 || property.Name == "MenuLightsJson"

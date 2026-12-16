@@ -4,7 +4,7 @@ Shader "Hidden/ChromaGLS/MenuLightCoreOcclusion"
 {
     SubShader
     {
-        Tags { "Queue" = "Transparent-1" "RenderType" = "Transparent" "IgnoreProjector" = "True" }
+        Tags { "Queue" = "Transparent-3" "RenderType" = "Transparent" "IgnoreProjector" = "True" }
         Pass
         {
             Cull Back

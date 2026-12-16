@@ -182,7 +182,7 @@ internal sealed class FerrofluidMagnetBulgeTests
         object settings = Settings(2.4f, Sphere);
         Vector3 magnet = new(0f, 0.64f, 0f);
         float radius = Surface(Sphere, Vector3.up).magnitude;
-        float support = 0.9f * (0.13f + (1.5f * 0.31f));
+        float support = 1.35f * (0.13f + (1.5f * 0.31f));
         float theta = Mathf.Acos(((0.64f * 0.64f) + (radius * radius) - (support * support)) / (2f * 0.64f * radius));
         Assert.That(
             HeightAt(settings, Sphere, Surface(Sphere, new Vector3(Mathf.Sin(theta - 0.02f), Mathf.Cos(theta - 0.02f), 0f)), magnet, 0.8f),
@@ -217,7 +217,7 @@ internal sealed class FerrofluidMagnetBulgeTests
                 Vector3 anchor = Surface(shape, Vector3.up);
                 Vector3 magnet = anchor + (Vector3.up * gap);
                 float h0 = HeightAt(settings, shape, anchor, magnet, cap);
-                float outer = 0.9f * ((0.31f * 1.5f) + 0.13f);
+                float outer = 1.35f * ((0.31f * 1.5f) + 0.13f);
                 float kMin = float.MaxValue;
                 float kMax = float.MinValue;
                 foreach (float theta in new[] { 0.1f, 0.2f, 0.3f })
@@ -225,7 +225,7 @@ internal sealed class FerrofluidMagnetBulgeTests
                     Vector3 position = Surface(shape, new Vector3(Mathf.Sin(theta), Mathf.Cos(theta), 0f));
                     Vector3 delta = magnet - position;
                     Assert.That(Vector3.Dot(Normal(shape, position.normalized), delta), Is.GreaterThan(0f), $"probe must stay front-facing ({shape} {gap} {theta})");
-                    Assert.That(delta.magnitude, Is.LessThan(0.75f * outer), $"probe must sit inside the feather ({shape} {gap} {theta})");
+                    Assert.That(delta.magnitude, Is.LessThan(0.45f * outer), $"probe must sit inside the feather ({shape} {gap} {theta})");
                     float h = HeightAt(settings, shape, position, magnet, cap);
                     float k = -Mathf.Log(h / h0) / (delta.sqrMagnitude - (gap * gap));
                     Assert.That(k, Is.GreaterThan(0f), $"a single radial profile keeps k positive ({shape} {gap} {theta} k={k:F5})");
@@ -245,7 +245,7 @@ internal sealed class FerrofluidMagnetBulgeTests
         Vector3 magnet = new(0f, 0.57f, 0f);
         float radius = Surface(Sphere, Vector3.up).magnitude;
         float oldSupport = 0.13f + (1.5f * 0.31f);
-        float newSupport = 0.9f * oldSupport;
+        float newSupport = 1.35f * oldSupport;
         Vector3 At(float distance)
         {
             float theta = Mathf.Acos(((0.57f * 0.57f) + (radius * radius) - (distance * distance)) / (2f * 0.57f * radius));
@@ -254,9 +254,53 @@ internal sealed class FerrofluidMagnetBulgeTests
         float insideNew = HeightAt(settings, Sphere, At(newSupport - 0.01f), magnet, 0.74f);
         float pastNew = HeightAt(settings, Sphere, At(newSupport + 0.001f), magnet, 0.74f);
         float atOld = HeightAt(settings, Sphere, At(oldSupport - 0.01f), magnet, 0.74f);
-        Assert.That(insideNew, Is.GreaterThan(0f), "the new support still bulges just inside its boundary");
-        Assert.That(pastNew, Is.EqualTo(0f).Within(0.00000001f), "the dome ends at the new boundary");
-        Assert.That(atOld, Is.EqualTo(0f).Within(0.00000001f), "the old support radius is already feathered out");
+        Assert.That(insideNew, Is.GreaterThan(0f), "the widened skirt still bulges just inside its boundary");
+        Assert.That(pastNew, Is.EqualTo(0f).Within(0.00000001f), "the dome ends at the widened boundary");
+        Assert.That(atOld, Is.GreaterThan(0f), "the old support radius is still inside the gradual skirt");
+    }
+
+    [Test]
+    public void BulgeOuterSkirtHasNoCurvatureReversalOrHardRamp()
+    {
+        object settings = Settings(2.4f, Sphere);
+        Vector3 magnet = new(0f, 0.64f, 0f);
+        float cap = (float)settings.GetType().GetField("HeightStrengthCap", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(settings)!;
+        float radius = Surface(Sphere, Vector3.up).magnitude;
+
+        const int steps = 512;
+        float dTheta = Mathf.PI / 2f / steps;
+        float arcStep = radius * dTheta;
+        var heights = new float[steps + 1];
+        for (int i = 0; i <= steps; i++)
+        {
+            float theta = i * dTheta;
+            heights[i] = HeightAt(settings, Sphere, Surface(Sphere, new Vector3(Mathf.Sin(theta), Mathf.Cos(theta), 0f)), magnet, cap);
+        }
+
+        bool inflected = false;
+        float peakPositiveCurvature = 0f;
+        for (int i = 1; i < steps; i++)
+        {
+            float curvature = (heights[i - 1] - (2f * heights[i]) + heights[i + 1]) / (arcStep * arcStep);
+            if (!inflected && curvature >= 0f)
+            {
+                inflected = true;
+            }
+            else if (inflected)
+            {
+                peakPositiveCurvature = Mathf.Max(peakPositiveCurvature, curvature);
+                Assert.That(
+                    curvature,
+                    Is.GreaterThanOrEqualTo(-0.02f),
+                    $"the skirt curvature must not whip negative again (h''={curvature:F3} at theta={i * dTheta:F3})");
+            }
+        }
+
+        Assert.That(inflected, Is.True, "the Gaussian core must pass through its inflection point inside the sweep");
+        Assert.That(
+            peakPositiveCurvature,
+            Is.LessThanOrEqualTo(1.0f),
+            $"the skirt must feather out gradually instead of ramping hard (peak h''={peakPositiveCurvature:F3})");
     }
 
     [Test]

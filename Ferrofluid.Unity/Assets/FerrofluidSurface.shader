@@ -775,9 +775,9 @@ Shader "ChromaGLS/FerrofluidSurface"
             float radialDome = exp(
                 -0.5 * max(_HeightFalloffExponent, 0.25)
                 * distanceSquared / (_BulgeRadius * _BulgeRadius));
-            float outerRadius = 0.9 * ((_BulgeRadius * 1.5) + _MagnetHeightDeadZoneRadius);
+            float outerRadius = 1.35 * ((_BulgeRadius * 1.5) + _MagnetHeightDeadZoneRadius);
             float outerBlend = FerrofluidDomeEase(
-                saturate((outerRadius - distance) / (outerRadius * 0.25)));
+                saturate((outerRadius - distance) / (outerRadius * 0.55)));
             // Facing gates only the back-side skirt; it is constant across the front-facing dome.
             float backBlend = FerrofluidDomeEase(saturate(1.0 + facing));
             return _BulgeHeight
@@ -962,8 +962,10 @@ Shader "ChromaGLS/FerrofluidSurface"
 
             // Manual grabs limit the kick at the shell. Free motion still uses the tip's lever arm.
             float3 lever = field.localPosition + (_PrimitiveManualHold > 0.5 ? 0.0 : offset);
-            velocity += 0.5 * FerrofluidPrimitiveVelocityKick(lever,
+            float3 tipKick = FerrofluidPrimitiveVelocityKick(lever,
                 _PrimitiveLinearVelocityDelta, _PrimitiveAngularVelocityDelta);
+            float3 axialKick = axis * dot(axis, tipKick);
+            velocity += (0.7 * axialKick) + (0.5 * (tipKick - axialKick));
 
             float3 error = target - offset;
             float axialErrorLength = dot(axis, error);
@@ -1089,7 +1091,7 @@ Shader "ChromaGLS/FerrofluidSurface"
                     float3 kick = FerrofluidPrimitiveVelocityKick(localPosition, _PrimitiveLinearVelocityDelta, _PrimitiveAngularVelocityDelta);
                     float objectScale = length(mul((float3x3)_FerrofluidObjectToWorld, float3(1.0, 0.0, 0.0)));
                     float springUnits = objectScale / max(_FluidHeightScale * _HeightFactor, 0.000001);
-                    float heightKick = 0.5 * dot(kick, localNormal) * springUnits;
+                    float heightKick = 0.7 * dot(kick, localNormal) * springUnits;
 
                     float3 centrifugal;
                     float radialFacing;
@@ -1519,7 +1521,7 @@ Shader "ChromaGLS/FerrofluidSurface"
         #if defined(FERROFLUID_PRIMITIVE_ATLAS) && !defined(FERROFLUID_CACHED_NORMALS)
         float FerrofluidPrimitiveBulgeDerivative(float3 position, float3 normal, float3 dp, float3 dn)
         {
-            float step = _HeightMapTex_TexelSize.y;
+            float step = 0.002;
             float3 before = position - (dp * step);
             float3 after = position + (dp * step);
             float beforeHeight = FerrofluidSupportBulge(RenderedWorldPosition(before, unity_ObjectToWorld),

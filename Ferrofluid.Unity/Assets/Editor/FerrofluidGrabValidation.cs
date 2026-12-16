@@ -1,10 +1,12 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.SceneManagement;
 
 namespace ChromaGLS.FerrofluidBundle
 {
@@ -60,6 +62,40 @@ namespace ChromaGLS.FerrofluidBundle
                 grabbableType.GetMethod("Release", Instance).Invoke(cube, null);
                 var (freeLinear, _) = Sample(Vector3.zero, 0f, Vector3.up * 3f, Vector3.zero);
                 AssertClose(-3.005f, freeLinear.y, 0.02f, "a free rebound still sends its resolved velocity impulse");
+
+                PropertyInfo surfaceAngular = grabbableType.GetProperty("SurfaceBodyAngularVelocity", Instance)!;
+                MethodInfo releaseGrip = grabbableType.GetMethod("ReleaseGrip", Instance)!;
+                Vector3 steadySpin = new(0f, 60f, 0f);
+                body.angularVelocity = steadySpin;
+                grabbableType.GetMethod("Acquire", Instance).Invoke(cube, new object[] { anchor.transform, body.position });
+                AssertClose(
+                    steadySpin,
+                    (Vector3)surfaceAngular.GetValue(cube)!,
+                    0.01f,
+                    "acquiring a spinning body must seed the held surface spin");
+                var (_, steadyAngularKick) = Sample(
+                    Vector3.zero,
+                    60f * FixedDelta * Mathf.Rad2Deg,
+                    Vector3.zero,
+                    steadySpin);
+                AssertClose(Vector3.zero, steadyAngularKick, 0.05f, "a steady spinning grab must not inject a backward kick");
+                AssertClose(
+                    steadySpin,
+                    (Vector3)surfaceAngular.GetValue(cube)!,
+                    0.05f,
+                    "a steady spinning grab must preserve its surface spin");
+
+                GameObject secondAnchor = new("validation second grip");
+                resources.Add(secondAnchor);
+                secondAnchor.transform.position = body.position;
+                grabbableType.GetMethod("Acquire", Instance).Invoke(cube, new object[] { secondAnchor.transform, body.position });
+                body.angularVelocity = new Vector3(31f, -142f, 9f);
+                releaseGrip.Invoke(cube, new object[] { anchor.transform });
+                AssertClose(
+                    steadySpin,
+                    (Vector3)surfaceAngular.GetValue(cube)!,
+                    0.05f,
+                    "promoting a secondary grip must preserve the measured surface spin");
                 Debug.Log("[FerrofluidGrabValidation] PASS: held motion follows resolved poses and a free rebound follows its physics impulse.");
                 EditorApplication.Exit(0);
 
@@ -109,6 +145,296 @@ namespace ChromaGLS.FerrofluidBundle
             {
                 Debug.LogException(exception);
                 EditorApplication.Exit(1);
+            }
+        }
+
+        public static void RunSpinningTopGrab()
+            => FerrofluidValidationRunner.Run(typeof(FerrofluidGrabValidation));
+
+        private static IEnumerator RunRuntime()
+        {
+            SimulationMode previousMode = Physics.simulationMode;
+            float previousFixedDelta = Time.fixedDeltaTime;
+            Physics.simulationMode = SimulationMode.Script;
+            Time.fixedDeltaTime = FixedDelta;
+            int initialSceneCount = SceneManager.sceneCount;
+            List<string> failures = new();
+            List<UnityEngine.Object> sharedResources = new();
+            try
+            {
+                string repository = Directory.GetParent(Application.dataPath).Parent.FullName;
+                string dependencyDirectory = Path.Combine(repository, "ChromaGLS.Tests", "bin", "Release-1.44.1", "net48");
+                AppDomain.CurrentDomain.AssemblyResolve += (_, arguments) =>
+                {
+                    string dependency = Path.Combine(dependencyDirectory, new AssemblyName(arguments.Name).Name + ".dll");
+                    return File.Exists(dependency) ? Assembly.LoadFrom(dependency) : null;
+                };
+                Assembly plugin = Assembly.LoadFrom(Path.Combine(repository, "ChromaGLS/bin/Release-1.44.1/net48/ChromaGLS.dll"));
+                const BindingFlags Instance = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+                const BindingFlags Static = BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public;
+                Type grabbableType = plugin.GetType("ChromaGLS.Settings.FerrofluidGrabbable", true)!;
+                Type worldType = plugin.GetType("ChromaGLS.Settings.FerrofluidPhysicsWorld", true)!;
+                Type enclosureType = plugin.GetType("ChromaGLS.Settings.FerrofluidGrabEnclosure", true)!;
+                Type ownershipType = plugin.GetType("ChromaGLS.Settings.FerrofluidGrabOwnership", true)!;
+                Type environmentType = plugin.GetType("ChromaGLS.Settings.FerrofluidEnvironmentObjects", true)!;
+                object config = Activator.CreateInstance(plugin.GetType("ChromaGLS.Settings.Config", true)!, nonPublic: true)!;
+                object enclosure = enclosureType.GetConstructor(
+                    Instance,
+                    null,
+                    new[] { typeof(Vector3), typeof(float), typeof(Vector3), typeof(Vector3), typeof(float) },
+                    null)!
+                    .Invoke(new object[] { Vector3.zero, 3f, new Vector3(0f, 0f, -2f), Vector3.forward, 0f });
+                object ownership = Activator.CreateInstance(ownershipType, nonPublic: true)!;
+                PhysicsMaterial floorMaterial = (PhysicsMaterial)environmentType.GetMethod("CreateContactMaterial", Static)!.Invoke(null, new object[] { true })!;
+                PhysicsMaterial bodyMaterial = (PhysicsMaterial)environmentType.GetMethod("CreateContactMaterial", Static)!.Invoke(null, new object[] { false })!;
+                sharedResources.Add(floorMaterial);
+                sharedResources.Add(bodyMaterial);
+
+                MethodInfo configureWorld = grabbableType.GetMethod("ConfigurePhysicsWorld", Instance)!;
+                MethodInfo initialize = grabbableType.GetMethod("Initialize", Instance)!;
+                MethodInfo configureFloor = grabbableType.GetMethod("ConfigureFloorContact", Instance)!;
+                MethodInfo configureRoundness = grabbableType.GetMethod("ConfigureCubeRoundness", Instance)!;
+                MethodInfo configureContactPhysics = grabbableType.GetMethod("ConfigureContactPhysics", Instance)!;
+                MethodInfo warmUpGrab = grabbableType.GetMethod("WarmUpGrab", Instance)!;
+                MethodInfo acquire = grabbableType.GetMethod("Acquire", Instance)!;
+                MethodInfo sampleGrabTarget = grabbableType.GetMethod("SampleGrabTarget", Instance)!;
+                MethodInfo tryTakeSurfaceImpulse = grabbableType.GetMethod("TryTakeSurfaceImpulse", Instance)!;
+                MethodInfo moveRootToScene = worldType.GetMethod("MoveRootToScene", Instance)!;
+                MethodInfo stepWorld = worldType.GetMethod("Step", Instance)!;
+                MethodInfo renderWorld = worldType.GetMethod("Render", Instance)!;
+                MethodInfo disposeWorld = worldType.GetMethod("Dispose", Instance)!;
+                MethodInfo createFloorMesh = environmentType.GetMethod("CreateFloorContactMesh", Static)!;
+                FieldInfo bodyField = grabbableType.GetField("_body", Instance)!;
+                FieldInfo anchorField = grabbableType.GetField("_bodyAnchor", Instance)!;
+                PropertyInfo renderedAngular = grabbableType.GetProperty("RenderedBodyAngularVelocity", Instance)!;
+                PropertyInfo surfaceAngular = grabbableType.GetProperty("SurfaceBodyAngularVelocity", Instance)!;
+
+                object caseWorld = RunCase(
+                    "cube-centered",
+                    false,
+                    Quaternion.identity,
+                    new Vector3(0f, 0.275f, 0f),
+                    null,
+                    0f);
+                disposeWorld.Invoke(caseWorld, null);
+                while (SceneManager.sceneCount > initialSceneCount)
+                    yield return null;
+                caseWorld = RunCase(
+                    "cube-offcenter",
+                    false,
+                    Quaternion.identity,
+                    new Vector3(0f, 0.275f, 0f),
+                    null,
+                    0.03f);
+                disposeWorld.Invoke(caseWorld, null);
+                while (SceneManager.sceneCount > initialSceneCount)
+                    yield return null;
+                caseWorld = RunCase(
+                    "sphere-centered",
+                    true,
+                    Quaternion.identity,
+                    new Vector3(0f, 0.275f, 0f),
+                    new Vector3(0f, 0.55f, 0f),
+                    null);
+                disposeWorld.Invoke(caseWorld, null);
+                while (SceneManager.sceneCount > initialSceneCount)
+                    yield return null;
+                caseWorld = RunCase(
+                    "sphere-offcenter",
+                    true,
+                    Quaternion.identity,
+                    new Vector3(0f, 0.275f, 0f),
+                    new Vector3(0.03f, 0.55f, 0f),
+                    null);
+                disposeWorld.Invoke(caseWorld, null);
+                while (SceneManager.sceneCount > initialSceneCount)
+                    yield return null;
+                caseWorld = RunCase(
+                    "cube-corner",
+                    false,
+                    Quaternion.FromToRotation(Vector3.one.normalized, Vector3.up),
+                    new Vector3(0f, 0.275f * Mathf.Sqrt(3f), 0f),
+                    null,
+                    null);
+                disposeWorld.Invoke(caseWorld, null);
+                while (SceneManager.sceneCount > initialSceneCount)
+                    yield return null;
+
+                if (failures.Count > 0)
+                    throw new InvalidOperationException($"spinning top grab validation failed:{Environment.NewLine}{string.Join(Environment.NewLine, failures)}");
+
+                Debug.Log("[SpinGrab] COMPLETE: all centered-grab assertions passed.");
+
+                object RunCase(
+                    string name,
+                    bool sphere,
+                    Quaternion rotation,
+                    Vector3 position,
+                    Vector3? fixedGrabPoint,
+                    float? settledTopXOffset)
+                {
+                    object world = Activator.CreateInstance(worldType, nonPublic: true)!;
+                    List<UnityEngine.Object> resources = new();
+                    GameObject owner = null!;
+                    try
+                    {
+                        GameObject floorObject = new(name + " floor");
+                        resources.Add(floorObject);
+                        moveRootToScene.Invoke(world, new object[] { floorObject });
+                        floorObject.transform.position = new Vector3(0f, -0.5f, 0f);
+                        Mesh floorMesh = (Mesh)createFloorMesh.Invoke(null, new object[] { new Vector3(8f, 1f, 8f) })!;
+                        resources.Add(floorMesh);
+                        MeshCollider floor = floorObject.AddComponent<MeshCollider>();
+                        floor.sharedMesh = floorMesh;
+                        floor.sharedMaterial = floorMaterial;
+
+                        GameObject bodyObject = new(name + " body");
+                        resources.Add(bodyObject);
+                        owner = bodyObject;
+                        bodyObject.transform.SetPositionAndRotation(position, rotation);
+                        bodyObject.transform.localScale = Vector3.one * 0.55f;
+                        Component body = bodyObject.AddComponent(grabbableType);
+                        configureWorld.Invoke(body, new object[] { world });
+                        initialize.Invoke(body, new[] { enclosure, (object)sphere, bodyMaterial, ownership });
+                        configureFloor.Invoke(body, new object[] { floor });
+                        if (!sphere)
+                            configureRoundness.Invoke(body, new object[] { 0.48f });
+                        configureContactPhysics.Invoke(body, new[] { config });
+                        warmUpGrab.Invoke(body, null);
+
+                        Rigidbody rb = (Rigidbody)bodyField.GetValue(body)!;
+                        rb.position = position;
+                        rb.rotation = rotation;
+                        rb.linearVelocity = Vector3.zero;
+                        rb.angularVelocity = new Vector3(0f, 20f * Mathf.PI, 0f);
+                        Physics.SyncTransforms();
+
+                        float time = 0f;
+                        for (int preStep = 0; preStep < 5; preStep++)
+                        {
+                            time += FixedDelta;
+                            stepWorld.Invoke(world, new object[] { FixedDelta, FixedDelta, time });
+                            renderWorld.Invoke(world, new object[] { 1f });
+                            TakeImpulse(body);
+                        }
+
+                        Vector3 bodyOmega = rb.angularVelocity;
+                        Vector3 renderedOmega = (Vector3)renderedAngular.GetValue(body)!;
+                        Vector3 surfaceOmega = (Vector3)surfaceAngular.GetValue(body)!;
+                        Debug.Log($"[SpinGrab] {name} pregrab bodyOmega={Format(bodyOmega)} renderedOmega={Format(renderedOmega)} surfaceOmega={Format(surfaceOmega)} pos={Format(rb.position)}");
+
+                        Vector3 preGrabOmega = bodyOmega;
+                        Vector3 grabPoint;
+                        if (fixedGrabPoint.HasValue)
+                            grabPoint = fixedGrabPoint.Value;
+                        else if (settledTopXOffset.HasValue)
+                            grabPoint = rb.position + (Vector3.up * 0.275f) + (Vector3.right * settledTopXOffset.Value);
+                        else
+                            grabPoint = bodyObject.transform.TransformPoint(Vector3.one * 0.5f);
+                        GameObject attach = new(name + " attach");
+                        resources.Add(attach);
+                        attach.transform.position = grabPoint;
+                        acquire.Invoke(body, new object[] { attach.transform, grabPoint });
+                        sampleGrabTarget.Invoke(body, new object[] { FixedDelta, time });
+                        bodyOmega = rb.angularVelocity;
+                        renderedOmega = (Vector3)renderedAngular.GetValue(body)!;
+                        surfaceOmega = (Vector3)surfaceAngular.GetValue(body)!;
+                        Debug.Log($"[SpinGrab] {name} acquired bodyOmega={Format(bodyOmega)} renderedOmega={Format(renderedOmega)} surfaceOmega={Format(surfaceOmega)} grabPoint={Format(grabPoint)}");
+                        float acquireSurfaceError = Mathf.Abs(surfaceOmega.y - preGrabOmega.y);
+                        if (acquireSurfaceError >= 0.05f)
+                            failures.Add($"{name}: acquire surfaceOmega.y differed from pregrab by {acquireSurfaceError:F4} rad/s");
+
+                        float minimumBodyY = float.MaxValue;
+                        float minimumSurfaceY = float.MaxValue;
+                        float maximumAbsKickY = 0f;
+                        float minimumKickY = float.MaxValue;
+                        float maximumSurfaceBodyErrorY = 0f;
+                        Vector3 localAnchor = (Vector3)anchorField.GetValue(body)!;
+                        for (int step = 0; step < 25; step++)
+                        {
+                            time += FixedDelta;
+                            sampleGrabTarget.Invoke(body, new object[] { FixedDelta, time });
+                            stepWorld.Invoke(world, new object[] { FixedDelta, FixedDelta, time });
+                            renderWorld.Invoke(world, new object[] { 1f });
+                            Vector3 angularKick = TakeImpulse(body);
+                            bodyOmega = rb.angularVelocity;
+                            renderedOmega = (Vector3)renderedAngular.GetValue(body)!;
+                            surfaceOmega = (Vector3)surfaceAngular.GetValue(body)!;
+                            minimumBodyY = Mathf.Min(minimumBodyY, bodyOmega.y);
+                            minimumSurfaceY = Mathf.Min(minimumSurfaceY, surfaceOmega.y);
+                            maximumAbsKickY = Mathf.Max(maximumAbsKickY, Mathf.Abs(angularKick.y));
+                            minimumKickY = Mathf.Min(minimumKickY, angularKick.y);
+                            maximumSurfaceBodyErrorY = Mathf.Max(maximumSurfaceBodyErrorY, Mathf.Abs(surfaceOmega.y - bodyOmega.y));
+                            Vector3 pivot = rb.position + rb.rotation * Vector3.Scale(localAnchor, rb.transform.lossyScale);
+                            float pivotError = Vector3.Distance(pivot, grabPoint);
+                            if (step <= 10 || step == 15 || step == 20 || step == 24)
+                            {
+                                Debug.Log(
+                                    $"[SpinGrab] {name} step={step} bodyOmega.y={bodyOmega.y:F4} bodyOmega.mag={bodyOmega.magnitude:F4} "
+                                    + $"renderedOmega.y={renderedOmega.y:F4} surfaceOmega.y={surfaceOmega.y:F4} angularKick.y={angularKick.y:F4} "
+                                    + $"pivotErr={pivotError:F5} posY={rb.position.y:F5}");
+                            }
+                        }
+
+                        if (name is "sphere-centered" or "sphere-offcenter" or "cube-corner")
+                        {
+                            if (minimumBodyY <= 55f)
+                                failures.Add($"{name}: bodyOmega.y dipped to {minimumBodyY:F4} rad/s");
+                            if (minimumSurfaceY <= 55f)
+                                failures.Add($"{name}: surfaceOmega.y dipped to {minimumSurfaceY:F4} rad/s");
+                            float kickLimit = name == "sphere-offcenter" ? 2f : 0.5f;
+                            if (maximumAbsKickY >= kickLimit)
+                                failures.Add($"{name}: angularKick.y reached {maximumAbsKickY:F4} rad/s");
+                        }
+
+                        if (name == "cube-centered" && maximumSurfaceBodyErrorY >= 3f)
+                            failures.Add($"{name}: surfaceOmega.y differed from bodyOmega.y by {maximumSurfaceBodyErrorY:F4} rad/s");
+                        if ((name == "cube-centered" || name == "cube-offcenter") && minimumKickY <= -0.5f)
+                            failures.Add($"{name}: backward angularKick.y reached {minimumKickY:F4} rad/s");
+
+                        Debug.Log($"[SpinGrab] {name} done minBodyY={minimumBodyY:F4} minSurfaceY={minimumSurfaceY:F4} maxAbsKickY={maximumAbsKickY:F4} minKickY={minimumKickY:F4} maxSurfaceBodyErrorY={maximumSurfaceBodyErrorY:F4}");
+                    }
+                    catch (Exception exception)
+                    {
+                        Exception unwrapped = exception is TargetInvocationException { InnerException: not null } invocation
+                            ? invocation.InnerException!
+                            : exception;
+                        failures.Add($"{name}: {unwrapped.Message}");
+                        Debug.LogException(unwrapped);
+                    }
+                    finally
+                    {
+                        if (owner != null)
+                            owner.SetActive(false);
+                        foreach (UnityEngine.Object resource in resources)
+                        {
+                            if (resource != null)
+                                UnityEngine.Object.Destroy(resource);
+                        }
+                    }
+
+                    return world;
+                }
+
+                Vector3 TakeImpulse(Component body)
+                {
+                    object[] impulse = { Vector3.zero, Vector3.zero };
+                    tryTakeSurfaceImpulse.Invoke(body, impulse);
+                    return (Vector3)impulse[1];
+                }
+
+                static string Format(Vector3 value)
+                    => $"({value.x:F4},{value.y:F4},{value.z:F4})";
+            }
+            finally
+            {
+                Physics.simulationMode = previousMode;
+                Time.fixedDeltaTime = previousFixedDelta;
+                foreach (UnityEngine.Object resource in sharedResources)
+                {
+                    if (resource != null)
+                        UnityEngine.Object.Destroy(resource);
+                }
             }
         }
 

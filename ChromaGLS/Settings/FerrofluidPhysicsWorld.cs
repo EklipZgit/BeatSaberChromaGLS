@@ -39,6 +39,8 @@ namespace ChromaGLS.Settings
 
         internal Scene Scene => _scene;
 
+        internal FerrofluidMenuLightContacts MenuLightContacts => _menuLightContacts;
+
         // Only roots created for this world may move; visual and raycast roots never do.
         internal void MoveRootToScene(GameObject root)
             => SceneManager.MoveGameObjectToScene(root, _scene);
