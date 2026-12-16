@@ -804,6 +804,8 @@ namespace ChromaGLS.Settings
             private FerrofluidMagnetController? _grabInput;
             private FerrofluidGrabOwnership? _grabOwnership;
             private FerrofluidMenuNoteContacts? _menuNoteContacts;
+            private FerrofluidEnclosureGrid? _enclosureGrid;
+            private readonly Vector4[] _gridToyPositions = new Vector4[4];
             private FerrofluidPhysicsWorld? _physicsWorld;
             private FerrofluidPhysicsRenderDriver? _renderDriver;
             private readonly FerrofluidTriggerTracker _triggerTracker = new();
@@ -834,6 +836,7 @@ namespace ChromaGLS.Settings
                     _sphereCreationFailed = false;
                     _fluidCubeCreationFailed = false;
                     _fluidSphereCreationFailed = false;
+                    DisposeEnclosureGrid();
                     return;
                 }
 
@@ -855,6 +858,64 @@ namespace ChromaGLS.Settings
                     AttachDeferred(_fluidCube, isSphere: false, config);
                     AttachDeferred(_fluidSphere, isSphere: true, config);
                 }
+
+                ReconcileEnclosureGrid();
+            }
+
+            private void ReconcileEnclosureGrid()
+            {
+                bool anyLiveToy = _cube != null || _sphere != null || _fluidCube != null || _fluidSphere != null;
+                if (!_enclosureResolved || !anyLiveToy)
+                {
+                    DisposeEnclosureGrid();
+                    return;
+                }
+
+                if (_enclosureGrid == null)
+                {
+                    if (!FerrofluidGpuResources.TryGet(out FerrofluidGpuResources? resources)
+                        || resources!.EnclosureGridShader == null
+                        || !resources.EnclosureGridShader.isSupported)
+                    {
+                        return;
+                    }
+
+                    _enclosureGrid = new FerrofluidEnclosureGrid(_enclosure, _playerAnchor.gameObject.scene, resources.EnclosureGridShader);
+                }
+
+                UpdateEnclosureGrid();
+            }
+
+            private void DisposeEnclosureGrid()
+            {
+                if (_enclosureGrid == null)
+                    return;
+
+                _enclosureGrid.Dispose();
+                _enclosureGrid = null;
+            }
+
+            private void UpdateEnclosureGrid()
+            {
+                if (_enclosureGrid == null)
+                    return;
+
+                int count = 0;
+                GatherGridToy(_cube, ref count);
+                GatherGridToy(_sphere, ref count);
+                GatherGridToy(_fluidCube, ref count);
+                GatherGridToy(_fluidSphere, ref count);
+                _enclosureGrid.UpdateToys(_gridToyPositions, count);
+            }
+
+            private void GatherGridToy(FerrofluidPrimitiveEffect? effect, ref int count)
+            {
+                if (effect == null || count >= _gridToyPositions.Length)
+                    return;
+
+                Vector3 position = effect.transform.position;
+                _gridToyPositions[count] = new Vector4(position.x, position.y, position.z, effect.transform.lossyScale.x * 0.5f);
+                count++;
             }
 
             internal void ApplyConfiguration(Config config)
@@ -870,6 +931,7 @@ namespace ChromaGLS.Settings
             private void LateUpdate()
             {
                 UpdateGrabInteraction();
+                UpdateEnclosureGrid();
             }
 
             private FerrofluidGrabbable? FindHandGrab(Vector3 handPosition, out Vector3 grabPoint)
@@ -1405,6 +1467,7 @@ namespace ChromaGLS.Settings
                 DestroyPrimitive(ref _sphere);
                 DestroyPrimitive(ref _fluidCube);
                 DestroyPrimitive(ref _fluidSphere);
+                DisposeEnclosureGrid();
 
                 // Release the native mesh reference before the scene unloads asynchronously.
                 if (_floorCollider != null)

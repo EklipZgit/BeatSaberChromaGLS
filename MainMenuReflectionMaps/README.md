@@ -13,3 +13,7 @@ At runtime, ChromaGLS downloads and loads the pack through Unity's `AssetBundle`
 3. Optionally test locally with `pwsh ./MainMenuReflectionMaps/BuildReflectionMapsBundle.ps1` from the repository root.
 4. Push the change.
 5. Run **GitHub Actions** -> **Publish reflection maps** -> **Run workflow**.
+
+## Local game deployment
+
+- `pwsh ./MainMenuReflectionMaps/BuildReflectionMapsBundle.ps1 -DeployToGame` builds or verifies the local pack, then installs it into every Beat Saber directory exposed through `BEATSABER_*` environment variables. Use `-GameVersion 1.44.1` to deploy only that version. ChromaGLS uses the local pack immediately, while still offering the matching GitHub release as an update. Declining that prompt keeps the local pack active.

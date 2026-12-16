@@ -13,6 +13,7 @@ namespace ChromaGLS.FerrofluidBundle
         private const string SimulationShaderPath = "Assets/FerrofluidSimulation.shader";
         private const string SurfaceShaderPath = "Assets/FerrofluidSurface.shader";
         private const string FloorShadowShaderPath = "Assets/FerrofluidFloorShadow.shader";
+        private const string EnclosureGridShaderPath = "Assets/FerrofluidEnclosureGrid.shader";
         private const string ParabolicFloorReflectionShaderPath = "Assets/ParabolicFloorReflection.shader";
         private const string MenuLightCoreOcclusionShaderPath = "Assets/MenuLightCoreOcclusion.shader";
         private const string MenuLightCubeSpillShaderPath = "Assets/MenuLightCubeSpill.shader";
@@ -43,18 +44,16 @@ namespace ChromaGLS.FerrofluidBundle
             AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
             ConfigureTextures(ThinFilmPath, EnvironmentPath);
             AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
-            FerrofluidRoomReflectionAssets.Build(repositoryRoot);
-            AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
             ValidateShader(SimulationShaderPath);
             ValidateShader(SurfaceShaderPath);
             ValidateShader(FloorShadowShaderPath);
+            ValidateShader(EnclosureGridShaderPath);
             ValidateShader(ParabolicFloorReflectionShaderPath);
             ValidateShader(MenuLightCoreOcclusionShaderPath);
             ValidateShader(MenuLightCubeSpillShaderPath);
             ValidateShader(SnapshotReadbackShaderPath);
 
-            // The core bundle is embedded by the .NET project; the reflection cubemap pack is a
-            // separate optional download the runtime opens from disk, never embedded in the DLL.
+            // The core bundle is embedded by the .NET project. Optional reflection maps are built separately by MainMenuReflectionMaps.
             string outputDirectory = Path.Combine(repositoryRoot, "ChromaGLS", "Settings");
             Directory.CreateDirectory(outputDirectory);
             AssetBundleBuild coreBuild = new AssetBundleBuild
@@ -65,6 +64,7 @@ namespace ChromaGLS.FerrofluidBundle
                     SimulationShaderPath,
                     SurfaceShaderPath,
                     FloorShadowShaderPath,
+                    EnclosureGridShaderPath,
                     ParabolicFloorReflectionShaderPath,
                     MenuLightCoreOcclusionShaderPath,
                     MenuLightCubeSpillShaderPath,
@@ -74,41 +74,23 @@ namespace ChromaGLS.FerrofluidBundle
                     EnvironmentPath,
                 },
             };
-            AssetBundleBuild reflectionsBuild = new AssetBundleBuild
-            {
-                assetBundleName = "ferrofluid-reflections-windows.bundle",
-                assetNames = new[]
-                {
-                    FerrofluidRoomReflectionAssets.OnAssetPath,
-                    FerrofluidRoomReflectionAssets.OffAssetPath,
-                    FerrofluidRoomReflectionAssets.FloorFeetAssetPath,
-                    FerrofluidRoomReflectionAssets.RoomManifestPath,
-                    FerrofluidRoomReflectionAssets.HighOnAssetPath,
-                    FerrofluidRoomReflectionAssets.HighOffAssetPath,
-                    FerrofluidRoomReflectionAssets.HighFloorFeetAssetPath,
-                    FerrofluidRoomReflectionAssets.HighRoomManifestPath,
-                },
-            };
             AssetBundleManifest manifest = BuildPipeline.BuildAssetBundles(
                 outputDirectory,
-                new[] { coreBuild, reflectionsBuild },
+                new[] { coreBuild },
                 BuildAssetBundleOptions.ChunkBasedCompression | BuildAssetBundleOptions.StrictMode,
                 BuildTarget.StandaloneWindows64);
             string corePath = Path.Combine(outputDirectory, coreBuild.assetBundleName);
-            string reflectionsPath = Path.Combine(outputDirectory, reflectionsBuild.assetBundleName);
-            if (manifest == null || !File.Exists(corePath) || !File.Exists(reflectionsPath))
+            if (manifest == null || !File.Exists(corePath))
             {
-                throw new InvalidOperationException($"Ferrofluid AssetBundles were not produced at {corePath} and {reflectionsPath}.");
+                throw new InvalidOperationException($"Ferrofluid AssetBundle was not produced at {corePath}.");
             }
 
             // ChromaGLS does not consume Unity's loose bundle manifests, so remove those generated siblings instead of littering the source Settings directory.
             DeleteIfPresent(corePath + ".manifest");
-            DeleteIfPresent(reflectionsPath + ".manifest");
             string rootManifestPath = Path.Combine(outputDirectory, new DirectoryInfo(outputDirectory).Name);
             DeleteIfPresent(rootManifestPath);
             DeleteIfPresent(rootManifestPath + ".manifest");
             Debug.Log($"Built ChromaGLS ferrofluid bundle: {corePath} ({new FileInfo(corePath).Length} bytes)");
-            Debug.Log($"Built ChromaGLS ferrofluid reflections bundle: {reflectionsPath} ({new FileInfo(reflectionsPath).Length} bytes)");
             // GameCI validates this exact stdout marker even when Unity exits successfully after a custom build method.
             Console.WriteLine("Build succeeded!");
         }

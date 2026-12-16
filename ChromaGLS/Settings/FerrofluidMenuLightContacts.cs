@@ -11,6 +11,34 @@ using FerroMaterialCombine = UnityEngine.PhysicsMaterialCombine;
 
 namespace ChromaGLS.Settings
 {
+    internal readonly struct RibbonColliderInfo
+    {
+        internal readonly int ColliderInstanceId;
+        internal readonly Vector3 Position;
+        internal readonly Quaternion Rotation;
+        internal readonly Quaternion InverseRotation;
+        internal readonly float CurveCoefficient;
+        internal readonly float LeftExtent;
+        internal readonly float RightExtent;
+
+        internal RibbonColliderInfo(
+            int colliderInstanceId,
+            Vector3 position,
+            Quaternion rotation,
+            float curveCoefficient,
+            float leftExtent,
+            float rightExtent)
+        {
+            ColliderInstanceId = colliderInstanceId;
+            Position = position;
+            Rotation = rotation;
+            InverseRotation = Quaternion.Inverse(rotation);
+            CurveCoefficient = curveCoefficient;
+            LeftExtent = leftExtent;
+            RightExtent = rightExtent;
+        }
+    }
+
     // Committed menu lights publish their core geometry and visibility here; the physics world mirrors
     // each live source as a nonconvex MeshCollider inside its own local scene so fidget bodies can
     // collide with menu lights without colliders ever entering the visual/menu scene.
@@ -67,6 +95,7 @@ namespace ChromaGLS.Settings
         private readonly FerrofluidPhysicsWorld _world;
         private readonly FerroMaterial _material;
         private readonly Dictionary<MenuLightCollisionSource, Proxy> _proxies = new();
+        private volatile RibbonColliderInfo[] _ribbonColliders = Array.Empty<RibbonColliderInfo>();
         private bool _disposed;
 
         internal FerrofluidMenuLightContacts(FerrofluidPhysicsWorld world)
@@ -78,6 +107,8 @@ namespace ChromaGLS.Settings
             foreach (MenuLightCollisionSource source in MenuLightCollisionSource.Sources)
                 OnSourceChanged(source, true);
         }
+
+        internal RibbonColliderInfo[] RibbonColliders => _ribbonColliders;
 
         internal static FerroMaterial CreateContactMaterial()
             => new("ChromaGLS Menu Light Contact")
@@ -104,21 +135,20 @@ namespace ChromaGLS.Settings
             foreach (Proxy proxy in _proxies.Values)
                 proxy.Dispose();
             _proxies.Clear();
+            _ribbonColliders = Array.Empty<RibbonColliderInfo>();
             UnityEngine.Object.Destroy(_material);
         }
 
         private void OnSourceChanged(MenuLightCollisionSource source, bool geometryChanged)
         {
             if (!_proxies.TryGetValue(source, out Proxy? proxy))
-            {
                 _proxies.Add(source, new Proxy(_world, source, _material));
-                return;
-            }
-
-            if (geometryChanged)
+            else if (geometryChanged)
                 proxy.SetGeometry(source);
             else
                 proxy.SetEnabled(source.Enabled);
+
+            RebuildRibbonColliders();
         }
 
         private void OnSourceRemoved(MenuLightCollisionSource source)
@@ -128,6 +158,34 @@ namespace ChromaGLS.Settings
 
             _proxies.Remove(source);
             proxy.Dispose();
+            RebuildRibbonColliders();
+        }
+
+        private void RebuildRibbonColliders()
+        {
+            if (_proxies.Count == 0)
+            {
+                _ribbonColliders = Array.Empty<RibbonColliderInfo>();
+                return;
+            }
+
+            List<RibbonColliderInfo> ribbons = new();
+            foreach (Proxy proxy in _proxies.Values)
+            {
+                MenuLightRibbonProfile profile = proxy.Meshes.RibbonProfile;
+                if (!proxy.Enabled || !profile.IsParabola)
+                    continue;
+
+                ribbons.Add(new RibbonColliderInfo(
+                    proxy.ColliderInstanceId,
+                    proxy.Meshes.Position,
+                    proxy.Meshes.Rotation,
+                    profile.CurveCoefficient,
+                    profile.LeftExtent,
+                    profile.RightExtent));
+            }
+
+            _ribbonColliders = ribbons.ToArray();
         }
 
         private sealed class Proxy : IDisposable
@@ -153,10 +211,17 @@ namespace ChromaGLS.Settings
                 SetGeometry(source);
             }
 
+            internal MenuLightMeshes Meshes { get; private set; }
+
+            internal int ColliderInstanceId => _collider.GetInstanceID();
+
+            internal bool Enabled => _collider.enabled;
+
             // Rebasing sharedMesh around the vertex swap keeps the previous triangle batch from
             // being cooked against the new vertex data or vice versa.
             internal void SetGeometry(MenuLightCollisionSource source)
             {
+                Meshes = source.Meshes;
                 _collider.sharedMesh = null;
                 _mesh.Clear();
                 Vector3[] vertices = source.Meshes.Core.Vertices;

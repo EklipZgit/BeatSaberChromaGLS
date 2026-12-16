@@ -1,7 +1,6 @@
 using System;
 using System.IO;
 using System.Net.Http;
-using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using IPA.Utilities;
@@ -9,102 +8,46 @@ using Zenject;
 
 namespace ChromaGLS.Settings
 {
-    /// <summary>App-lifetime state for the optional ferrofluid reflection map pack: installed-path verification, consent-gated download, decline persistence.</summary>
+    /// <summary>App-lifetime state for the optional ferrofluid reflection map pack: installed-path verification, consent-gated download, decline persistence, and release updates.</summary>
     internal sealed class FerrofluidReflectionPackService : IInitializable, IDisposable
     {
-        private const string DescriptorResource = "ChromaGLS.Settings.ferrofluid-reflections-pack.json";
         private readonly Config _config;
         private readonly Action<string?> _pathCallback;
         private readonly HttpClient _client;
         private readonly CancellationTokenSource _lifetime = new();
-        private readonly FerrofluidReflectionPackManifest? _manifest;
-        private readonly FerrofluidReflectionPackInstaller? _installer;
+        private readonly FerrofluidReflectionPackInstaller _installer;
+        private string? _installedPath;
         private Task? _initializeTask;
+        private Task<FerrofluidReflectionPackManifest?>? _updateCheckTask;
         private Task<bool>? _downloadTask;
         private CancellationTokenSource? _downloadCancel;
         private bool _offerConsumed;
-        private ReflectionQuality _pendingQuality = ReflectionQuality.None;
+        private bool _updateOfferConsumed;
+        private bool _promptAfterInitialize;
         private bool _reflectionsRequested;
         private bool _disposed;
         private int _progress;
 
         [Inject]
         internal FerrofluidReflectionPackService(Config config)
-            : this(config, null, null, null, null)
+            : this(config, null, null, null)
         {
 #if FERROFLUID_REFLECTION_PACK_UNAVAILABLE
             State = PackState.Unavailable;
 #endif
         }
 
-        internal FerrofluidReflectionPackService(Config config, Action<string?>? pathCallback = null, HttpMessageHandler? handler = null, string? installDirectory = null, string? manifestJson = null)
+        internal FerrofluidReflectionPackService(Config config, Action<string?>? pathCallback = null, HttpMessageHandler? handler = null, string? installDirectory = null)
         {
             _config = config;
             _pathCallback = pathCallback ?? FerrofluidRoomReflections.SetReflectionPackPath;
             string directory = installDirectory ?? Path.Combine(UnityGame.UserDataPath, "ChromaGLS", "Ferrofluid");
-            _client = handler != null ? new HttpClient(handler) : new HttpClient();
-            string? json = manifestJson;
-            if (json == null)
-            {
-                Stream? stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(DescriptorResource);
-                if (stream != null)
-                {
-                    using (stream)
-                    using (StreamReader reader = new(stream))
-                    {
-                        json = reader.ReadToEnd();
-                    }
-                }
-            }
-
-            if (json == null || !FerrofluidReflectionPackManifest.TryParse(json, out _manifest))
-            {
-                _manifest = null;
-                Plugin.Log?.Warn("[ChromaGLS Ferrofluid] reflection pack descriptor missing or malformed; optional reflections unavailable.");
-            }
-
-            string? localSource = null;
-#if DEBUG
-            // Debug builds can test consent and installation from a local file before the pack is hosted.
-            try
-            {
-                string developmentSource = Path.Combine(directory, "reflection-pack-development-source.txt");
-                if (File.Exists(developmentSource))
-                {
-                    string? first;
-                    using (StreamReader reader = new(developmentSource))
-                        first = reader.ReadLine()?.Trim();
-                    if (!string.IsNullOrEmpty(first))
-                        localSource = first;
-                }
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                Plugin.Log?.Warn($"[ChromaGLS Ferrofluid] could not read reflection-pack-development-source.txt: {ex.Message}");
-            }
-
-            // Without an explicit override the Debug build tries its own assembly metadata so the
-            // repository bundle needs zero game-config setup; tests that inject a fake descriptor
-            // must not fall back to the real 300 MB pack.
-            if (localSource == null && manifestJson == null)
-            {
-                foreach (object attribute in Assembly.GetExecutingAssembly()
-                    .GetCustomAttributes(typeof(AssemblyMetadataAttribute), false))
-                {
-                    if (attribute is AssemblyMetadataAttribute metadata
-                        && metadata.Key == "ChromaGLS.FerrofluidReflectionDevelopmentSource"
-                        && !string.IsNullOrEmpty(metadata.Value)
-                        && File.Exists(metadata.Value))
-                    {
-                        localSource = metadata.Value;
-                    }
-                }
-            }
-#endif
-            if (_manifest != null)
-                _installer = new FerrofluidReflectionPackInstaller(_manifest, directory, _client, localSource);
-
-            State = _manifest == null ? PackState.Unavailable : PackState.Checking;
+            if (handler != null)
+                _client = new HttpClient(handler);
+            else
+                _client = new HttpClient();
+            _installer = new FerrofluidReflectionPackInstaller(directory, _client);
+            State = PackState.Checking;
         }
 
         internal event Action? StatusChanged;
@@ -125,18 +68,26 @@ namespace ChromaGLS.Settings
 
         internal PackState State { get; private set; }
 
-        internal bool UsesLocalSource => _installer?.UsesLocalSource == true;
+        internal FerrofluidReflectionPackManifest? InstalledManifest { get; private set; }
 
-        internal bool CanDownload => _installer?.CanDownload == true;
+        internal FerrofluidReflectionPackManifest? AvailableUpdate { get; private set; }
 
-        /// <summary>Actionable download states only; Checking stays hidden until verification resolves and Unavailable offers nothing.</summary>
-        internal bool NeedsDownload => State is PackState.Missing or PackState.Downloading or PackState.Failed;
+        internal FerrofluidReflectionPackManifest? Manifest => AvailableUpdate ?? InstalledManifest;
+
+        internal bool HasInstalledPack => InstalledManifest != null && _installedPath != null;
+
+        internal bool HasUpdateAvailable => HasInstalledPack && AvailableUpdate != null;
+
+        internal bool IsLocalBuildInstalled => InstalledManifest?.IsLocalBuild == true;
+
+        internal bool CanDownload => State != PackState.Unavailable;
+
+        /// <summary>Actionable download or update states only; Checking stays hidden until verification resolves and Unavailable offers nothing.</summary>
+        internal bool NeedsDownload => (State is PackState.Missing or PackState.Downloading or PackState.Failed) || HasUpdateAvailable;
 
         internal int Progress => _progress;
 
         internal string? LastError { get; private set; }
-
-        internal FerrofluidReflectionPackManifest? Manifest => _manifest;
 
         public void Dispose()
         {
@@ -154,6 +105,29 @@ namespace ChromaGLS.Settings
             Notify();
         }
 
+        internal void NotifyFirstFidgetToyEnabled()
+        {
+            if (_disposed
+                || HasInstalledPack
+                || State == PackState.Ready
+                || State == PackState.Downloading
+                || State == PackState.Unavailable
+                || _config.ReflectionsQuality == ReflectionQuality.None)
+            {
+                return;
+            }
+
+            if (State == PackState.Checking)
+            {
+                _promptAfterInitialize = true;
+                InitializeAsync();
+                return;
+            }
+
+            _offerConsumed = true;
+            DownloadPromptRequested?.Invoke();
+        }
+
         void IInitializable.Initialize()
         {
             FerrofluidRoomReflections.ReflectionsRequested += NotifyReflectionsRequested;
@@ -162,27 +136,45 @@ namespace ChromaGLS.Settings
             InitializeAsync();
         }
 
-        /// <summary>One-time startup check, cached; never downloads, even after a prior approval.</summary>
+        /// <summary>One-time startup check, cached; never downloads and never uses HTTP when no pack is installed.</summary>
         internal Task InitializeAsync() => _initializeTask ??= RunInitializeAsync();
 
-        /// <summary>One automatic offer per session: renderer actually requested, quality enabled, missing, not declined, downloadable.</summary>
-        internal bool TryOfferDownload()
+        /// <summary>Checks the standalone reflection releases only after an installed pack has been verified.</summary>
+        internal async Task<FerrofluidReflectionPackManifest?> CheckForUpdateAsync()
         {
-            if (_offerConsumed
-                || !_reflectionsRequested
-                || _config.FerrofluidReflectionMapsDeclined
-                || _config.ReflectionsQuality == ReflectionQuality.None
-                || !CanDownload
-                || State != PackState.Missing)
-            {
-                return false;
-            }
-
-            _offerConsumed = true;
-            return true;
+            await InitializeAsync();
+            if (!HasInstalledPack || State == PackState.Unavailable)
+                return null;
+            return await (_updateCheckTask ??= FetchAndApplyUpdateAsync());
         }
 
-        /// <summary>Explicit user consent; concurrent calls share the in-flight task. Ready returns immediately with no HTTP.</summary>
+        /// <summary>One automatic offer per session: renderer actually requested, quality enabled, missing or updatable, and not suppressed by a persisted decline.</summary>
+        internal bool TryOfferDownload()
+        {
+            if (!_reflectionsRequested || _config.ReflectionsQuality == ReflectionQuality.None || !CanDownload)
+                return false;
+            if (!_offerConsumed
+                && !_config.FerrofluidReflectionMapsDeclined
+                && State == PackState.Missing)
+            {
+                _offerConsumed = true;
+                return true;
+            }
+
+            if (!_updateOfferConsumed
+                && State == PackState.Ready
+                && HasUpdateAvailable)
+            {
+                if (!IsLocalBuildInstalled && string.Equals(_config.DeclinedReflectionPackUpdateVersion, AvailableUpdate!.Version, StringComparison.Ordinal))
+                    return false;
+                _updateOfferConsumed = true;
+                return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>Explicit user consent; concurrent calls share the in-flight task. Ready without an update returns immediately with no HTTP.</summary>
         internal Task<bool> DownloadAsync(IProgress<int>? progress = null, CancellationToken cancel = default)
         {
             if (_downloadTask is { IsCompleted: false })
@@ -194,12 +186,15 @@ namespace ChromaGLS.Settings
         private async Task<bool> RunDownloadFlowAsync(IProgress<int>? progress, CancellationToken cancel)
         {
             await InitializeAsync();
-            if (_manifest == null || _installer == null || State == PackState.Unavailable)
+            if (State == PackState.Unavailable)
                 return false;
-            if (State == PackState.Ready)
+            if (State == PackState.Ready && !HasUpdateAvailable)
                 return true;
-            _offerConsumed = true;
-            _config.FerrofluidReflectionMapsDeclined = false;
+            bool isUpdate = HasInstalledPack && HasUpdateAvailable;
+            if (isUpdate)
+                _updateOfferConsumed = true;
+            else
+                _offerConsumed = true;
             LastError = null;
             State = PackState.Downloading;
             _progress = 0;
@@ -207,7 +202,7 @@ namespace ChromaGLS.Settings
             _downloadCancel = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, cancel);
             try
             {
-                return await RunDownloadAsync(progress, _downloadCancel.Token);
+                return await RunDownloadAsync(isUpdate, progress, _downloadCancel.Token);
             }
             finally
             {
@@ -220,48 +215,40 @@ namespace ChromaGLS.Settings
 
         internal void Decline()
         {
+            if (HasInstalledPack)
+            {
+                _updateOfferConsumed = true;
+                LastError = null;
+                if (!IsLocalBuildInstalled && AvailableUpdate != null)
+                    _config.DeclinedReflectionPackUpdateVersion = AvailableUpdate.Version;
+                Notify();
+                return;
+            }
+
             _config.FerrofluidReflectionMapsDeclined = true;
             _offerConsumed = true;
-            _pendingQuality = ReflectionQuality.None;
-            SetQuality(ReflectionQuality.None);
+            _promptAfterInitialize = false;
             Notify();
         }
 
-        /// <summary>
-        /// Manual quality selection from the UI. Every attempt to enable while the pack is
-        /// missing re-opens consent regardless of a persisted decline; a successful download
-        /// applies the chosen quality. None and failed installs always stay None.
-        /// </summary>
+        /// <summary>Manual quality selection from the UI; applies immediately and re-opens consent while the optional pack is missing.</summary>
         internal void RequestQuality(ReflectionQuality quality)
         {
-            // Latest intent wins: a None request during a pending enable cancels it so a later
-            // Ready or download completion cannot resurrect the superseded selection.
-            _pendingQuality = quality;
-            if (quality == ReflectionQuality.None)
+            SetQuality(quality);
+            if (quality == ReflectionQuality.None || State == PackState.Ready)
             {
-                SetQuality(ReflectionQuality.None);
+                _promptAfterInitialize = false;
                 return;
             }
 
-            if (State == PackState.Ready)
+            if (State == PackState.Checking)
             {
-                SetQuality(quality);
-                _pendingQuality = ReflectionQuality.None;
+                _promptAfterInitialize = true;
+                InitializeAsync();
                 return;
             }
 
-            // Missing/Failed/Unavailable: keep None until a pack actually lands. Checking waits
-            // for the in-flight initialize; its completion either applies the pending choice or
-            // fires the prompt. Every other attempt re-prompts, even when nothing can download,
-            // so the user always gets an explanation.
-            SetQuality(ReflectionQuality.None);
-            bool wasChecking = State == PackState.Checking;
-            InitializeAsync();
-
-            // Init completion owns the prompt for a Checking request; firing here too would
-            // double-prompt when the cache check resolves synchronously.
-            if (!wasChecking)
-                DownloadPromptRequested?.Invoke();
+            DownloadPromptRequested?.Invoke();
         }
 
         private void SetQuality(ReflectionQuality quality)
@@ -276,40 +263,79 @@ namespace ChromaGLS.Settings
 
         private async Task RunInitializeAsync()
         {
-            if (_installer == null || State == PackState.Unavailable)
+            if (State == PackState.Unavailable)
                 return;
             try
             {
-                string? path = await _installer.GetInstalledPathAsync(_lifetime.Token);
+                (FerrofluidReflectionPackManifest Manifest, string Path)? installed = await _installer.GetInstalledPackAsync(_lifetime.Token);
                 if (_disposed || _lifetime.IsCancellationRequested)
                     return;
-                if (path != null)
+                if (installed.HasValue)
                 {
+                    InstalledManifest = installed.Value.Manifest;
+                    _installedPath = installed.Value.Path;
                     State = PackState.Ready;
-                    _pathCallback(path);
-                    if (_pendingQuality != ReflectionQuality.None)
-                    {
-                        SetQuality(_pendingQuality);
-                        _pendingQuality = ReflectionQuality.None;
-                    }
+                    _pathCallback(_installedPath);
+                    _promptAfterInitialize = false;
+                    Notify();
+                    if (!_disposed)
+                        _updateCheckTask ??= RunStartupUpdateCheckAsync();
+                    return;
                 }
-                else if (State == PackState.Checking)
-                {
+
+                if (State == PackState.Checking)
                     State = PackState.Missing;
-                    if (_config.FerrofluidReflectionMapsDeclined)
-                        SetQuality(ReflectionQuality.None);
-                }
             }
             catch (OperationCanceledException)
             {
             }
 
             Notify();
-            if (State == PackState.Missing && _pendingQuality != ReflectionQuality.None && !_disposed)
+            if (State == PackState.Missing && _promptAfterInitialize && !_disposed)
+            {
+                _promptAfterInitialize = false;
+                _offerConsumed = true;
                 DownloadPromptRequested?.Invoke();
+            }
         }
 
-        private async Task<bool> RunDownloadAsync(IProgress<int>? progress, CancellationToken cancel)
+        private async Task<FerrofluidReflectionPackManifest?> RunStartupUpdateCheckAsync() =>
+            await FetchAndApplyUpdateAsync();
+
+        private async Task<FerrofluidReflectionPackManifest?> FetchAndApplyUpdateAsync()
+        {
+            FerrofluidReflectionPackManifest? remote;
+            try
+            {
+                remote = await FerrofluidReflectionPackReleaseResolver.FetchLatestCompatibleAsync(_client, _lifetime.Token);
+            }
+            catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+            {
+                return null;
+            }
+            catch (Exception exception)
+            {
+                Plugin.Log?.Warn($"[ChromaGLS Ferrofluid] reflection pack update check failed: {exception.Message}");
+                return null;
+            }
+
+            if (remote != null
+                && InstalledManifest != null
+                && FerrofluidReflectionPackManifest.IsUpdateAvailable(InstalledManifest, remote))
+            {
+                AvailableUpdate = remote;
+                Notify();
+                return remote;
+            }
+
+            bool hadUpdate = AvailableUpdate != null;
+            AvailableUpdate = null;
+            if (hadUpdate)
+                Notify();
+            return null;
+        }
+
+        private async Task<bool> RunDownloadAsync(bool isUpdate, IProgress<int>? progress, CancellationToken cancel)
         {
             // The service always surfaces progress so UI and tests see updates even without a caller IProgress.
             IProgress<int> wrapped = new Progress<int>(percent =>
@@ -320,49 +346,60 @@ namespace ChromaGLS.Settings
                 progress?.Report(percent);
                 Notify();
             });
+            string? previousPath = _installedPath;
             try
             {
-                string? path = await _installer!.DownloadAsync(wrapped, cancel);
-                bool ready = path != null;
-                State = ready ? PackState.Ready : PackState.Failed;
-                if (!ready)
-                {
-                    LastError = "download did not match the expected content hash or length.";
-                    _pendingQuality = ReflectionQuality.None;
-                    SetQuality(ReflectionQuality.None);
-                }
+                FerrofluidReflectionPackManifest? target;
+                if (isUpdate)
+                    target = AvailableUpdate;
+                else
+                    target = await FerrofluidReflectionPackReleaseResolver.FetchLatestCompatibleAsync(_client, cancel);
+                if (target == null)
+                    return FinishDownloadFailure(isUpdate, "no compatible reflection pack release was found.", canceled: false);
+                string? path = await _installer.DownloadAndInstallAsync(target, wrapped, cancel);
+                if (path == null)
+                    return FinishDownloadFailure(isUpdate, "download did not match the expected content hash or length.", canceled: false);
 
-                if (ready && !_disposed)
-                {
+                InstalledManifest = target.WithLocalBuild(false);
+                _installedPath = path;
+                AvailableUpdate = null;
+                _config.FerrofluidReflectionMapsDeclined = false;
+                _config.DeclinedReflectionPackUpdateVersion = string.Empty;
+                State = PackState.Ready;
+                if (!_disposed)
                     _pathCallback(path);
-                    if (_pendingQuality != ReflectionQuality.None)
-                    {
-                        SetQuality(_pendingQuality);
-                        _pendingQuality = ReflectionQuality.None;
-                    }
-                }
-
+                _installer.TryDeleteSupersededBundle(previousPath, path);
                 Notify();
-                return ready;
+                return true;
             }
             catch (OperationCanceledException)
             {
-                State = PackState.Missing;
-                _pendingQuality = ReflectionQuality.None;
-                SetQuality(ReflectionQuality.None);
-                Notify();
-                return false;
+                return FinishDownloadFailure(isUpdate, null, canceled: true);
             }
             catch (Exception exception)
             {
-                LastError = exception.Message;
-                State = PackState.Failed;
-                _pendingQuality = ReflectionQuality.None;
-                SetQuality(ReflectionQuality.None);
                 Plugin.Log?.Warn($"[ChromaGLS Ferrofluid] reflection pack download failed: {exception.Message}");
+                return FinishDownloadFailure(isUpdate, exception.Message, canceled: false);
+            }
+        }
+
+        private bool FinishDownloadFailure(bool isUpdate, string? error, bool canceled)
+        {
+            if (canceled)
+                LastError = null;
+            else
+                LastError = error;
+            if (isUpdate && HasInstalledPack)
+            {
+                State = PackState.Ready;
                 Notify();
                 return false;
             }
+
+            State = canceled ? PackState.Missing : PackState.Failed;
+            _promptAfterInitialize = false;
+            Notify();
+            return false;
         }
 
         private void Notify()

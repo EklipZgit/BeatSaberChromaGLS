@@ -43,6 +43,65 @@ internal sealed class FerrofluidMeshLodTests
     }
 
     [Test]
+    public void SelectFluidMeshLodStepsGraduallyAndKeepsHighDetailAtViewingDistance()
+    {
+        Type simulation = Assembly.Load("ChromaGLS").GetType("ChromaGLS.Settings.FerrofluidGpuSimulation", throwOnError: true)!;
+        MethodInfo selectMethod = simulation.GetMethod(
+            "SelectFluidMeshLod",
+            BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
+            ?? throw new Exception("SelectFluidMeshLod missing from the compiled simulation.");
+        MethodInfo resolveMethod = simulation.GetMethod(
+            "ResolveFluidMeshResolution",
+            BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
+            ?? throw new Exception("ResolveFluidMeshResolution missing from the compiled simulation.");
+        int Select(int current, float relativeHeight) => (int)selectMethod.Invoke(null, new object[] { current, relativeHeight })!;
+        int Resolve(int lod, int configuredResolution) => (int)resolveMethod.Invoke(null, new object[] { lod, configuredResolution })!;
+
+        foreach ((int current, float relativeHeight, int expected) in new[]
+        {
+            (0, 0.5f, 0),
+            (0, 0.30f, 1),
+            (1, 0.18f, 2),
+            (2, 0.10f, 3),
+            (3, 0.06f, 4),
+            (4, 0.04f, 5),
+            (5, 0.05f, 5),
+            (5, 0.055f, 4),
+            (4, 0.078f, 4),
+            (4, 0.082f, 3),
+            (3, 0.12f, 3),
+            (3, 0.133f, 2),
+            (2, 0.23f, 2),
+            (2, 0.25f, 1),
+            (1, 0.40f, 1),
+            (1, 0.42f, 0),
+            (5, 1.0f, 0),
+            (0, 0.03f, 5),
+        })
+        {
+            Assert.That(Select(current, relativeHeight), Is.EqualTo(expected), $"fluid LOD from {current} at height {relativeHeight}");
+        }
+
+        int[] expectedResolutions = { 448, 384, 320, 256, 192, 128 };
+        for (int lod = 0; lod < expectedResolutions.Length; lod++)
+            Assert.That(Resolve(lod, 448), Is.EqualTo(expectedResolutions[lod]), $"fluid resolution at LOD {lod}");
+
+        for (int lod = 1; lod < expectedResolutions.Length; lod++)
+            Assert.That(expectedResolutions[lod - 1] - expectedResolutions[lod], Is.LessThanOrEqualTo(64), $"fluid LOD step {lod - 1} to {lod}");
+
+        Assert.That(Resolve(Select(0, 0.133f), 448), Is.EqualTo(320), "rounded cube receding at 2.46 m");
+        Assert.That(Resolve(Select(5, 0.133f), 448), Is.EqualTo(320), "rounded cube approaching at 2.46 m");
+        Assert.That(Resolve(Select(0, 0.100f), 448), Is.EqualTo(256), "sphere receding at 2.32 m");
+        Assert.That(Resolve(Select(5, 0.100f), 448), Is.EqualTo(256), "sphere approaching at 2.32 m");
+
+        for (int lod = 0; lod <= 3; lod++)
+            Assert.That(Resolve(lod, 224), Is.EqualTo(224), $"configured 224 resolution at LOD {lod}");
+
+        Assert.That(Resolve(4, 224), Is.EqualTo(192));
+        Assert.That(Resolve(5, 224), Is.EqualTo(128));
+    }
+
+    [Test]
     public void SelectSurfaceCacheSizeInterpolatesInTexelBuckets()
     {
         Type simulation = Assembly.Load("ChromaGLS").GetType("ChromaGLS.Settings.FerrofluidGpuSimulation", throwOnError: true)!;
@@ -84,6 +143,17 @@ internal sealed class FerrofluidMeshLodTests
             Assert.That(Size(distance), Is.EqualTo(512), $"cache resolution at {distance} m");
 
         Assert.That(Size(5f), Is.GreaterThanOrEqualTo(384), "the far cache must still hold enough resolution for the enclosure view");
+    }
+
+    [Test]
+    public void DefaultFluidHeightMapSizeIsNinetySix()
+    {
+        Type configType = Assembly.Load("ChromaGLS").GetType("ChromaGLS.Settings.Config", throwOnError: true)!;
+        object config = Activator.CreateInstance(configType, nonPublic: true)!;
+        Assert.That(
+            (int)configType.GetProperty("FluidHeightMapSize")!.GetValue(config)!,
+            Is.EqualTo(96),
+            "the plain-fluid height map defaults to 96 texels");
     }
 
     [Test]

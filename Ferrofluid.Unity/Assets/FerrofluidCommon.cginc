@@ -266,8 +266,8 @@ float2 FerrofluidPrimitiveInertialSpringStep(
 
 // Exact critically-damped barrier step for the nonlinear home spring (extraElasticity > 0).
 // Separates average step-transport velocity (stepVelocity) from end-of-step velocity
-// (postVelocity) so a stiff restoring barrier pulls a stretched site back smoothly without
-// catapulting it across the soft-range deadzone with excess kinetic energy.
+// (postVelocity) using the cancellation-free phi2(tau) form (no division by extraElasticity)
+// so sites crossing the soft-range boundary never suffer float32 cancellation warps.
 void FerrofluidIntegrateBarrierSpring(
     float3 initialVelocity,
     float3 externalAcceleration,
@@ -277,7 +277,7 @@ void FerrofluidIntegrateBarrierSpring(
     out float3 stepVelocity,
     out float3 postVelocity)
 {
-    if (extraElasticity <= 0.000001)
+    if (extraElasticity <= 0.0)
     {
         stepVelocity = initialVelocity + (externalAcceleration * deltaTime);
         postVelocity = stepVelocity;
@@ -287,10 +287,15 @@ void FerrofluidIntegrateBarrierSpring(
     float omega = sqrt(extraElasticity);
     float tau = omega * deltaTime;
     float decay = exp(-tau);
-    float3 u0 = (-homePull) - (externalAcceleration / extraElasticity);
-    float3 u1 = decay * ((u0 * (1.0 + tau)) + (initialVelocity * deltaTime));
-    stepVelocity = (u1 - u0) / deltaTime;
-    postVelocity = decay * ((initialVelocity * (1.0 - tau)) - (u0 * (extraElasticity * deltaTime)));
+    float phi2 = tau < 0.05
+        ? (0.5 + (tau * ((-1.0 / 3.0) + (tau * (0.125 - (tau * (1.0 / 30.0)))))))
+        : ((1.0 - (decay * (1.0 + tau))) / (tau * tau));
+    stepVelocity = ((phi2 * extraElasticity * deltaTime) * homePull)
+        + (phi2 * (externalAcceleration * deltaTime))
+        + (decay * initialVelocity);
+    postVelocity = ((decay * (1.0 - tau)) * initialVelocity)
+        + ((decay * extraElasticity * deltaTime) * homePull)
+        + ((decay * deltaTime) * externalAcceleration);
 }
 
 #endif

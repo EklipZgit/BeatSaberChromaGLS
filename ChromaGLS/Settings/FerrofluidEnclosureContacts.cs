@@ -16,7 +16,7 @@ namespace ChromaGLS.Settings
     internal sealed class FerrofluidEnclosureContacts : System.IDisposable
     {
         private const int ArcSegments = 256;
-        private const int VerticalSegments = 8;
+        private const int VerticalSegments = 5;
         private const float WallHalfHeight = 1000f;
 
         private readonly GameObject _root;

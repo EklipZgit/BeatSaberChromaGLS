@@ -298,6 +298,7 @@ namespace ChromaGLS.FerrofluidBundle
                 }
 
                 ValidateSpherePerturbationStability(failures);
+                ValidateBarrierThresholdContinuity(failures);
 
                 if (failures.Count != 0)
                     throw new Exception($"[FerrofluidPerformanceValidation] {string.Join("; ", failures)}");
@@ -350,6 +351,144 @@ namespace ChromaGLS.FerrofluidBundle
                     if (maxSpeed > 0.1f || maxForce > 10f)
                         failures.Add($"Sphere hitch stability: sites keep oscillating after a 50 ms hitch during magnet pull (maxSpeed={maxSpeed:F3}, maxForce={maxForce:F1}).");
                 }
+            }
+
+            // A site resting a hair past _PrimitiveHomeSoftRange must step smoothly: the
+            // barrier-spring integrator must not let float32 cancellation in its 1/extraElasticity
+            // form teleport it sideways on a single 8.33 ms frame.
+            private static void ValidateBarrierThresholdContinuity(List<string> failures)
+            {
+                int[] sites = { 40, 60, 90, 120, 150, 200 };
+                float[] displacements = { 0.08003f, 0.08005f, 0.08008f, 0.08012f, 0.0802f, 0.04f };
+                foreach (string shapeName in new[] { "Sphere", "RoundedCube" })
+                {
+                    // Compression resolves real overlaps in a single step; disable it so the
+                    // measured displacement comes only from the barrier-spring integrator.
+                    object config = FerrofluidValidationRuntime.CreateConfig();
+                    FerrofluidValidationRuntime.SetConfig(config, "FerrofluidSphereCompressionStrength", 0f);
+                    using var runtime = new FerrofluidValidationRuntime(shapeName, config);
+                    Color[] states = FerrofluidValidationRuntime.Read((Texture)runtime.Get("_currentState"));
+                    Color[] homes = FerrofluidValidationRuntime.Read((Texture)runtime.Get("_restSurface"));
+
+                    // Measure the local chart -> surface Jacobian at a probe site so each
+                    // displacement lands at its exact physical distance past the soft range.
+                    float chartProbe = 0.05f;
+                    Color probe = states[sites[0]];
+                    states[sites[0]] = new Color(probe.r + chartProbe, probe.g, 0f, 0f);
+                    runtime.WriteState(states);
+                    RefreshSiteSurface(runtime);
+                    Color[] measured = FerrofluidValidationRuntime.Read((Texture)runtime.Get("_siteSurface"));
+                    float chartScale = Vector3.Distance(
+                        new Vector3(measured[sites[0]].r, measured[sites[0]].g, measured[sites[0]].b),
+                        new Vector3(homes[sites[0]].r, homes[sites[0]].g, homes[sites[0]].b)) / chartProbe;
+                    if (chartScale < 0.0001f)
+                    {
+                        failures.Add($"{shapeName} barrier continuity: site surface did not respond to a chart displacement.");
+                        continue;
+                    }
+
+                    var simulationMaterial = (Material)runtime.Get("_simulationMaterial");
+                    for (int index = 0; index < sites.Length; index++)
+                    {
+                        int site = sites[index];
+                        Color home = homes[site];
+                        Color original = states[site];
+                        float target = displacements[index];
+
+                        // Try each chart axis direction and keep the displacement that lands
+                        // closest to the target without crossing a chart fold.
+                        float bestError = float.MaxValue;
+                        Color bestState = original;
+                        float bestMoved = 0f;
+                        Vector2 bestDirection = Vector2.zero;
+                        foreach ((float dx, float dy) in new[] { (1f, 0f), (-1f, 0f), (0f, 1f), (0f, -1f) })
+                        {
+                            states[site] = new Color(original.r + (dx * target / chartScale), original.g + (dy * target / chartScale), 0.05f, 0f);
+                            runtime.WriteState(states);
+                            RefreshSiteSurface(runtime);
+                            Color[] probed = FerrofluidValidationRuntime.Read((Texture)runtime.Get("_siteSurface"));
+                            float moved = Vector3.Distance(
+                                new Vector3(probed[site].r, probed[site].g, probed[site].b),
+                                new Vector3(home.r, home.g, home.b));
+                            float error = Mathf.Abs(moved - target);
+                            if (error < bestError)
+                            {
+                                bestError = error;
+                                bestState = states[site];
+                                bestMoved = moved;
+                                bestDirection = new Vector2(dx, dy);
+                            }
+                        }
+
+                        // Refine once along the winning direction: the local Jacobian is linear,
+                        // so scaling by target/landed lands within a few tenths of a millimeter.
+                        for (int refine = 0; refine < 3 && bestMoved > 0.0001f; refine++)
+                        {
+                            float scale = target / bestMoved;
+                            states[site] = new Color(original.r + (bestDirection.x * target * scale / chartScale), original.g + (bestDirection.y * target * scale / chartScale), 0.05f, 0f);
+                            runtime.WriteState(states);
+                            RefreshSiteSurface(runtime);
+                            Color[] probed = FerrofluidValidationRuntime.Read((Texture)runtime.Get("_siteSurface"));
+                            float moved = Vector3.Distance(
+                                new Vector3(probed[site].r, probed[site].g, probed[site].b),
+                                new Vector3(home.r, home.g, home.b));
+                            float error = Mathf.Abs(moved - target);
+                            if (error >= bestError)
+                                break;
+
+                            bestError = error;
+                            bestState = states[site];
+                            bestMoved = moved;
+                        }
+
+                        states[site] = bestState;
+                        if (index == 0)
+                        {
+                            simulationMaterial.SetVector("_PrimitiveMagnetPosition", new Vector4(home.r, home.g + 0.15f, home.b));
+                            simulationMaterial.SetFloat("_PointerStrength", 0.95f);
+                        }
+                    }
+
+                    runtime.WriteState(states);
+
+                    // Absorb the first-step frame/motion initialization before measuring.
+                    runtime.Invoke("SetPrimitiveMotion", Vector3.zero, Vector3.zero);
+                    for (int warmup = 0; warmup < 3; warmup++)
+                        runtime.Invoke("AdvancePrimitiveSimulation", 1f / 120f);
+
+                    // Re-apply the calibrated perturbation so the measured step starts at the
+                    // exact soft-range displacement with the authored small velocity.
+                    runtime.WriteState(states);
+                    RefreshSiteSurface(runtime);
+                    Color[] before = FerrofluidValidationRuntime.Read((Texture)runtime.Get("_siteSurface"));
+                    runtime.Invoke("AdvancePrimitiveSimulation", 1f / 120f);
+                    Color[] after = FerrofluidValidationRuntime.Read((Texture)runtime.Get("_siteSurface"));
+                    Color[] afterState = FerrofluidValidationRuntime.Read((Texture)runtime.Get("_currentState"));
+                    Color[] afterForce = FerrofluidValidationRuntime.Read((Texture)runtime.Get("_force"));
+                    RefreshSiteSurface(runtime);
+                    Color[] reproj = FerrofluidValidationRuntime.Read((Texture)runtime.Get("_siteSurface"));
+                    Color[] densityPressure = FerrofluidValidationRuntime.Read((Texture)runtime.Get("_densityPressure"));
+                    for (int index = 0; index < sites.Length; index++)
+                    {
+                        int site = sites[index];
+                        float stepDistance = Vector3.Distance(
+                            new Vector3(before[site].r, before[site].g, before[site].b),
+                            new Vector3(after[site].r, after[site].g, after[site].b));
+                        float reprojDelta = Vector3.Distance(
+                            new Vector3(after[site].r, after[site].g, after[site].b),
+                            new Vector3(reproj[site].r, reproj[site].g, reproj[site].b));
+                        float chartVelocity = new Vector2(afterState[site].b, afterState[site].a).magnitude;
+                        float force = new Vector2(afterForce[site].r, afterForce[site].g).magnitude;
+                        if (!float.IsFinite(stepDistance) || stepDistance > 0.005f)
+                            failures.Add($"{shapeName} barrier continuity: site {site} at soft-range threshold ({displacements[index]:F5} m) warped {stepDistance:F4} m in one 8.33 ms step (chartV={chartVelocity:F3}, force={force:F1}, density={densityPressure[site].r:F3}, state=({afterState[site].r:F4},{afterState[site].g:F4}), reprojDelta={reprojDelta:F4}).");
+                    }
+                }
+            }
+
+            private static void RefreshSiteSurface(FerrofluidValidationRuntime runtime)
+            {
+                runtime.Set("_siteKinematicsFresh", false);
+                runtime.Invoke("RenderSiteKinematics");
             }
 
             private static void PerturbCluster(FerrofluidValidationRuntime runtime, int lowIndex, int highIndex, float speed)
@@ -471,21 +610,28 @@ namespace ChromaGLS.FerrofluidBundle
                 var filter = ((MeshRenderer)fluid.Get("_renderer")).GetComponent<MeshFilter>();
                 Mesh fullMesh = filter.sharedMesh;
                 object state = fluid.Get("_currentState");
-                fluid.Invoke("UpdatePrimitiveMeshLod", 0.5f);
-                if (filter.sharedMesh.vertexCount != 225 * 225)
-                    failures.Add($"{shapeName} fluid: shrinking on screen must select the 224-quad mesh.");
+                fluid.Invoke("UpdatePrimitiveMeshLod", 0.30f);
+                if (filter.sharedMesh.vertexCount != 385 * 385)
+                    failures.Add($"{shapeName} fluid: shrinking on screen must select the 384-quad mesh.");
+
+                fluid.Invoke("UpdatePrimitiveMeshLod", 0.133f);
+                if (filter.sharedMesh.vertexCount != 321 * 321)
+                    failures.Add($"{shapeName} fluid: the menu viewing distance must select the 320-quad mesh.");
 
                 FerrofluidValidationRuntime.SetConfig(config, "FluidMeshScreenScale", 0.5f);
                 fluid.Apply(config);
-                fluid.Invoke("UpdatePrimitiveMeshLod", 0.5f);
-                if (filter.sharedMesh.vertexCount != 129 * 129)
-                    failures.Add($"{shapeName} fluid: lowering screen scale must select a coarser mesh at the same apparent height.");
+                fluid.Invoke("UpdatePrimitiveMeshLod", 0.133f);
+                if (filter.sharedMesh.vertexCount != 193 * 193)
+                    failures.Add($"{shapeName} fluid: lowering screen scale must select the 192-quad mesh at the same apparent height.");
 
                 FerrofluidValidationRuntime.SetConfig(config, "FluidMeshScreenScale", 2f);
                 fluid.Apply(config);
-                fluid.Invoke("UpdatePrimitiveMeshLod", 0.5f);
+                fluid.Invoke("UpdatePrimitiveMeshLod", 0.30f);
                 if (!ReferenceEquals(filter.sharedMesh, fullMesh) || !ReferenceEquals(fluid.Get("_currentState"), state))
                     failures.Add($"{shapeName} fluid: raising screen scale must restore the original mesh without replacing simulation state.");
+
+                FerrofluidValidationRuntime.SetConfig(config, "FluidMeshScreenScale", 1f);
+                fluid.Apply(config);
             }
 
             private struct CandidateTile
@@ -690,7 +836,7 @@ namespace ChromaGLS.FerrofluidBundle
                 if (fluidMesh.vertexCount != defaultVertices || ferroMesh.vertexCount != defaultVertices)
                     failures.Add($"{shapeName}: default meshes must hold {(defaultResolution + 1)} squared vertices, got {fluidMesh.vertexCount}/{ferroMesh.vertexCount}.");
 
-                CheckMapSize("default", 256);
+                CheckMapSize("default", 96);
 
                 Type configType = config.GetType();
                 configType.GetProperty("FluidMeshResolution")!.SetValue(config, 224);
@@ -709,7 +855,7 @@ namespace ChromaGLS.FerrofluidBundle
                     failures.Add($"{shapeName} fluid: resized mesh must reach the MeshFilter.");
                 if (ferroMesh.vertexCount != defaultVertices)
                     failures.Add($"{shapeName} ferro: mesh must not follow the fluid-only resolution.");
-                CheckMapSize("queued resize", 256);
+                CheckMapSize("queued resize", 96);
 
                 RenderTexture pendingMap = (RenderTexture)fluid.Get("_heightMap");
                 Step(fluid);
@@ -726,12 +872,12 @@ namespace ChromaGLS.FerrofluidBundle
                     failures.Add($"{shapeName} ferro: step must not resize the ferro height map.");
 
                 configType.GetProperty("FluidMeshResolution")!.SetValue(config, defaultResolution);
-                configType.GetProperty("FluidHeightMapSize")!.SetValue(config, 256);
+                configType.GetProperty("FluidHeightMapSize")!.SetValue(config, 96);
                 fluid.Apply(config);
                 if (((Mesh)fluid.Get("_surfaceMesh")).vertexCount != defaultVertices)
                     failures.Add($"{shapeName} fluid: restored mesh must return to 449 squared vertices.");
                 Step(fluid);
-                CheckMapSize("restored", 256);
+                CheckMapSize("restored", 96);
 
                 void CheckMapSize(string phase, int size)
                 {

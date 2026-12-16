@@ -10,12 +10,8 @@ $ErrorActionPreference = "Stop"
 
 $ProjectPath = Join-Path $PSScriptRoot "Ferrofluid.Unity"
 $OutputPath = Join-Path $PSScriptRoot "ChromaGLS/Settings/ferrofluid-windows.bundle"
-$ReflectionPackPath = Join-Path $PSScriptRoot "ChromaGLS/Settings/ferrofluid-reflections-windows.bundle"
-$ReflectionManifestPath = Join-Path $PSScriptRoot "ChromaGLS/Settings/ferrofluid-reflections-pack.json"
-$ManifestWriterPath = Join-Path $PSScriptRoot "WriteFerrofluidReflectionPackManifest.ps1"
 $Outputs = @(
-    [pscustomobject]@{ Key = "bundle"; Path = $OutputPath },
-    [pscustomobject]@{ Key = "reflections-bundle"; Path = $ReflectionPackPath }
+    [pscustomobject]@{ Key = "bundle"; Path = $OutputPath }
 )
 $HashManifestPath = $OutputPath + ".sources.sha256"
 $SourceInputs = @(
@@ -27,6 +23,7 @@ $SourceInputs = @(
     [pscustomobject]@{ Key = "neighbor-slabs-compute"; Path = (Join-Path $ProjectPath "Assets/FerrofluidNeighborSlabs.compute") },
     [pscustomobject]@{ Key = "surface-shader"; Path = (Join-Path $ProjectPath "Assets/FerrofluidSurface.shader") },
     [pscustomobject]@{ Key = "floor-shadow-shader"; Path = (Join-Path $ProjectPath "Assets/FerrofluidFloorShadow.shader") },
+    [pscustomobject]@{ Key = "enclosure-grid-shader"; Path = (Join-Path $ProjectPath "Assets/FerrofluidEnclosureGrid.shader") },
     [pscustomobject]@{ Key = "parabolic-floor-reflection-shader"; Path = (Join-Path $ProjectPath "Assets/ParabolicFloorReflection.shader") },
     [pscustomobject]@{ Key = "menu-light-core-occlusion-shader"; Path = (Join-Path $ProjectPath "Assets/MenuLightCoreOcclusion.shader") },
     [pscustomobject]@{ Key = "menu-light-cube-spill-shader"; Path = (Join-Path $ProjectPath "Assets/MenuLightCubeSpill.shader") },
@@ -38,36 +35,7 @@ $SourceInputs = @(
     [pscustomobject]@{ Key = "unity-version"; Path = (Join-Path $ProjectPath "ProjectSettings/ProjectVersion.txt") },
     [pscustomobject]@{ Key = "player-settings"; Path = (Join-Path $ProjectPath "ProjectSettings/ProjectSettings.asset") },
     [pscustomobject]@{ Key = "thin-film-lut"; Path = (Join-Path $ProjectPath "SourceTextures/FerroLUT.png") },
-    [pscustomobject]@{ Key = "environment-map"; Path = (Join-Path $ProjectPath "SourceTextures/env-map-01.jpg") },
-    [pscustomobject]@{ Key = "room-reflections-baker"; Path = (Join-Path $ProjectPath "Assets/Editor/FerrofluidRoomReflectionAssets.cs") },
-    [pscustomobject]@{ Key = "room-reflections-manifest"; Path = (Join-Path $ProjectPath "SourceTextures/RoomReflections/manifest.json") },
-    [pscustomobject]@{ Key = "floor-feet-capture"; Path = (Join-Path $ProjectPath "SourceTextures/RoomReflections/floor-feet.exr") },
-    [pscustomobject]@{ Key = "room-reflection-on-0"; Path = (Join-Path $ProjectPath "SourceTextures/RoomReflections/on-0-positiveX.exr") },
-    [pscustomobject]@{ Key = "room-reflection-on-1"; Path = (Join-Path $ProjectPath "SourceTextures/RoomReflections/on-1-negativeX.exr") },
-    [pscustomobject]@{ Key = "room-reflection-on-2"; Path = (Join-Path $ProjectPath "SourceTextures/RoomReflections/on-2-positiveY.exr") },
-    [pscustomobject]@{ Key = "room-reflection-on-3"; Path = (Join-Path $ProjectPath "SourceTextures/RoomReflections/on-3-negativeY.exr") },
-    [pscustomobject]@{ Key = "room-reflection-on-4"; Path = (Join-Path $ProjectPath "SourceTextures/RoomReflections/on-4-positiveZ.exr") },
-    [pscustomobject]@{ Key = "room-reflection-on-5"; Path = (Join-Path $ProjectPath "SourceTextures/RoomReflections/on-5-negativeZ.exr") },
-    [pscustomobject]@{ Key = "room-reflection-off-0"; Path = (Join-Path $ProjectPath "SourceTextures/RoomReflections/off-0-positiveX.exr") },
-    [pscustomobject]@{ Key = "room-reflection-off-1"; Path = (Join-Path $ProjectPath "SourceTextures/RoomReflections/off-1-negativeX.exr") },
-    [pscustomobject]@{ Key = "room-reflection-off-2"; Path = (Join-Path $ProjectPath "SourceTextures/RoomReflections/off-2-positiveY.exr") },
-    [pscustomobject]@{ Key = "room-reflection-off-3"; Path = (Join-Path $ProjectPath "SourceTextures/RoomReflections/off-3-negativeY.exr") },
-    [pscustomobject]@{ Key = "room-reflection-off-4"; Path = (Join-Path $ProjectPath "SourceTextures/RoomReflections/off-4-positiveZ.exr") },
-    [pscustomobject]@{ Key = "room-reflection-off-5"; Path = (Join-Path $ProjectPath "SourceTextures/RoomReflections/off-5-negativeZ.exr") },
-    [pscustomobject]@{ Key = "room-reflections-high-manifest"; Path = (Join-Path $ProjectPath "SourceTextures/RoomReflectionsHigh/manifest.json") },
-    [pscustomobject]@{ Key = "floor-feet-high-capture"; Path = (Join-Path $ProjectPath "SourceTextures/RoomReflectionsHigh/floor-feet.exr") },
-    [pscustomobject]@{ Key = "room-reflection-high-on-0"; Path = (Join-Path $ProjectPath "SourceTextures/RoomReflectionsHigh/on-0-positiveX.exr") },
-    [pscustomobject]@{ Key = "room-reflection-high-on-1"; Path = (Join-Path $ProjectPath "SourceTextures/RoomReflectionsHigh/on-1-negativeX.exr") },
-    [pscustomobject]@{ Key = "room-reflection-high-on-2"; Path = (Join-Path $ProjectPath "SourceTextures/RoomReflectionsHigh/on-2-positiveY.exr") },
-    [pscustomobject]@{ Key = "room-reflection-high-on-3"; Path = (Join-Path $ProjectPath "SourceTextures/RoomReflectionsHigh/on-3-negativeY.exr") },
-    [pscustomobject]@{ Key = "room-reflection-high-on-4"; Path = (Join-Path $ProjectPath "SourceTextures/RoomReflectionsHigh/on-4-positiveZ.exr") },
-    [pscustomobject]@{ Key = "room-reflection-high-on-5"; Path = (Join-Path $ProjectPath "SourceTextures/RoomReflectionsHigh/on-5-negativeZ.exr") },
-    [pscustomobject]@{ Key = "room-reflection-high-off-0"; Path = (Join-Path $ProjectPath "SourceTextures/RoomReflectionsHigh/off-0-positiveX.exr") },
-    [pscustomobject]@{ Key = "room-reflection-high-off-1"; Path = (Join-Path $ProjectPath "SourceTextures/RoomReflectionsHigh/off-1-negativeX.exr") },
-    [pscustomobject]@{ Key = "room-reflection-high-off-2"; Path = (Join-Path $ProjectPath "SourceTextures/RoomReflectionsHigh/off-2-positiveY.exr") },
-    [pscustomobject]@{ Key = "room-reflection-high-off-3"; Path = (Join-Path $ProjectPath "SourceTextures/RoomReflectionsHigh/off-3-negativeY.exr") },
-    [pscustomobject]@{ Key = "room-reflection-high-off-4"; Path = (Join-Path $ProjectPath "SourceTextures/RoomReflectionsHigh/off-4-positiveZ.exr") },
-    [pscustomobject]@{ Key = "room-reflection-high-off-5"; Path = (Join-Path $ProjectPath "SourceTextures/RoomReflectionsHigh/off-5-negativeZ.exr") }
+    [pscustomobject]@{ Key = "environment-map"; Path = (Join-Path $ProjectPath "SourceTextures/env-map-01.jpg") }
 )
 
 . (Join-Path $PSScriptRoot "AssertFerrofluidProjectDependencies.ps1")
@@ -122,23 +90,6 @@ foreach ($Output in $Outputs)
 
 if ($VerifyOnly)
 {
-    if (-not (Test-Path -LiteralPath $ReflectionManifestPath -PathType Leaf))
-    {
-        $MismatchReasons += "reflection pack descriptor is missing"
-    }
-    elseif ($OutputHashes.ContainsKey("reflections-bundle"))
-    {
-        $Descriptor = Get-Content -LiteralPath $ReflectionManifestPath -Raw | ConvertFrom-Json
-        $ReflectionHash = $OutputHashes["reflections-bundle"].ToLowerInvariant()
-        if ($Descriptor.schemaVersion -ne 1 -or
-            $Descriptor.sha256 -ne $ReflectionHash -or
-            $Descriptor.assetName -ne "ChromaGLS-Ferrofluid-Reflections-$ReflectionHash.bundle" -or
-            $Descriptor.byteLength -ne (Get-Item -LiteralPath $ReflectionPackPath).Length)
-        {
-            $MismatchReasons += "reflection pack descriptor does not match the bundle"
-        }
-    }
-
     if ($MismatchReasons.Count -gt 0)
     {
         throw "Ferrofluid bundle needs rebuilding:`n$($MismatchReasons -join "`n")`nRun pwsh ./BuildFerrofluidBundle.ps1 with Unity installed."
@@ -149,7 +100,6 @@ if ($VerifyOnly)
 }
 if (-not $Force -and $MismatchReasons.Count -eq 0)
 {
-    & $ManifestWriterPath
     Write-Host "Ferrofluid shader bundle is up to date: $OutputPath" -ForegroundColor Green
     return
 }
@@ -226,7 +176,6 @@ finally
 
 foreach ($Output in $Outputs)
 {
-    # Unity can reuse an unchanged reflection pack when only the core shaders changed.
     if (-not (Test-Path -LiteralPath $Output.Path -PathType Leaf) -or
         ($Output.Key -eq "bundle" -and (Get-Item -LiteralPath $Output.Path).LastWriteTimeUtc -lt $BuildStartedUtc))
     {
@@ -235,11 +184,10 @@ foreach ($Output in $Outputs)
     }
 }
 
-# This stamp is a local incremental-build cache. CI transfers both bundles separately.
+# This stamp is a local incremental-build cache.
 $OutputHashLines = foreach ($Output in $Outputs)
 {
     "$($Output.Key) $((Get-FileHash -LiteralPath $Output.Path -Algorithm SHA256).Hash)"
 }
 @($CurrentHashes; $OutputHashLines) | Set-Content -LiteralPath $HashManifestPath -Encoding utf8NoBOM
-& $ManifestWriterPath
 Write-Host "Built ferrofluid shader bundle: $OutputPath" -ForegroundColor Green

@@ -11,6 +11,22 @@ namespace ChromaGLS.Settings
         internal float InverseHeight;
     }
 
+    internal readonly struct MenuLightRibbonProfile
+    {
+        internal readonly bool IsParabola;
+        internal readonly float CurveCoefficient;
+        internal readonly float LeftExtent;
+        internal readonly float RightExtent;
+
+        internal MenuLightRibbonProfile(float curveCoefficient, float leftExtent, float rightExtent)
+        {
+            IsParabola = true;
+            CurveCoefficient = curveCoefficient;
+            LeftExtent = leftExtent;
+            RightExtent = rightExtent;
+        }
+    }
+
     internal readonly struct MenuLightMeshes
     {
         internal readonly ParabolicFloorLightMeshData Core;
@@ -20,6 +36,7 @@ namespace ChromaGLS.Settings
         internal readonly Quaternion Rotation;
         internal readonly MenuLightReflectionBounds Bounds;
         internal readonly bool IsFloorLight;
+        internal readonly MenuLightRibbonProfile RibbonProfile;
 
         internal MenuLightMeshes(
             ParabolicFloorLightMeshData core,
@@ -40,6 +57,19 @@ namespace ChromaGLS.Settings
             Quaternion rotation,
             MenuLightReflectionBounds bounds,
             bool isFloorLight)
+            : this(core, glow, reflectionCore, position, rotation, bounds, isFloorLight, default)
+        {
+        }
+
+        internal MenuLightMeshes(
+            ParabolicFloorLightMeshData core,
+            ParabolicFloorLightGlowMeshData glow,
+            ParabolicFloorLightMeshData reflectionCore,
+            Vector3 position,
+            Quaternion rotation,
+            MenuLightReflectionBounds bounds,
+            bool isFloorLight,
+            MenuLightRibbonProfile ribbonProfile)
         {
             Core = core;
             Glow = glow;
@@ -48,6 +78,7 @@ namespace ChromaGLS.Settings
             Rotation = rotation;
             Bounds = bounds;
             IsFloorLight = isFloorLight;
+            RibbonProfile = ribbonProfile;
         }
 
         internal Matrix4x4 GetLocalToWorld()
@@ -85,10 +116,11 @@ namespace ChromaGLS.Settings
             ParabolicFloorLightMeshData core;
             ParabolicFloorLightMeshData reflection;
             ParabolicFloorLightGlowMeshData glow;
+            MenuLightRibbonProfile ribbonProfile = default;
             if (definition.Type == MenuLightType.Parabola || definition.Type == MenuLightType.Floor)
             {
                 position -= flat * 0.35f;
-                if (!TryCreateParabola(enclosure, playerPosition, forward, definition, flat, yaw, renderHeight, out core, out glow))
+                if (!TryCreateParabola(enclosure, playerPosition, forward, definition, flat, yaw, renderHeight, out core, out glow, out ribbonProfile))
                 {
                     meshes = default;
                     return false;
@@ -106,7 +138,15 @@ namespace ChromaGLS.Settings
                 CreateClosedShape(definition, out core, out reflection, out glow);
             }
 
-            meshes = new MenuLightMeshes(core, glow, reflection, position, rotation, CalculateBounds(reflection, glow), definition.Type == MenuLightType.Floor);
+            meshes = new MenuLightMeshes(
+                core,
+                glow,
+                reflection,
+                position,
+                rotation,
+                CalculateBounds(reflection, glow),
+                definition.Type == MenuLightType.Floor,
+                ribbonProfile);
             return true;
         }
 
@@ -119,7 +159,8 @@ namespace ChromaGLS.Settings
             Quaternion yaw,
             float renderHeight,
             out ParabolicFloorLightMeshData core,
-            out ParabolicFloorLightGlowMeshData glow)
+            out ParabolicFloorLightGlowMeshData glow,
+            out MenuLightRibbonProfile ribbonProfile)
         {
             float coefficient = ParabolicFloorLightGeometry.BaseCurveScale
                 / (definition.Appearance.WidthScale * definition.Appearance.WidthScale);
@@ -138,6 +179,7 @@ namespace ChromaGLS.Settings
                 {
                     core = default;
                     glow = default;
+                    ribbonProfile = default;
                     return false;
                 }
 
@@ -191,6 +233,7 @@ namespace ChromaGLS.Settings
                     ParabolicFloorLightGeometry.GlowHeight - renderHeight,
                     longitudinal: spillAlpha)
                 : new ParabolicFloorLightGlowMeshData(Array.Empty<Vector3>(), Array.Empty<int>(), Array.Empty<Color>(), Array.Empty<Vector2>());
+            ribbonProfile = new MenuLightRibbonProfile(coefficient, left, right);
             return true;
         }
 

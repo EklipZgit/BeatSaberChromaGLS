@@ -78,8 +78,6 @@ namespace ChromaGLS.Settings
                 else
                     _light.SetReflectionQuality(value);
 
-                // A failed or declined attempt stays None with no QualityChanged; always pull the
-                // dropdown back to the config value so the label cannot lie.
                 RefreshQuality();
             }
         }

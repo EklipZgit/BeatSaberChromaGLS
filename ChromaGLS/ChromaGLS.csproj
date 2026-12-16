@@ -65,13 +65,6 @@
   <ItemDefinitionGroup>
     <Reference Private="False"/>
   </ItemDefinitionGroup>
-  <!-- Local Debug deployments can offer the source pack before a release URL exists. Release DLLs contain no developer path. -->
-  <ItemGroup Condition="$(Configuration.StartsWith('Debug-'))">
-    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
-      <_Parameter1>ChromaGLS.FerrofluidReflectionDevelopmentSource</_Parameter1>
-      <_Parameter2>$(MSBuildProjectDirectory)/Settings/ferrofluid-reflections-windows.bundle</_Parameter2>
-    </AssemblyAttribute>
-  </ItemGroup>
   <ItemGroup>
     <Reference Include="System.Net.Http"/>
     <Reference Include="AssetBundleLoadingTools" HintPath="$(AssetBundleLoadingToolsPath)" Condition="'$(Configuration)'!='Debug-1.29.1' And '$(Configuration)'!='Release-1.29.1' And '$(Configuration)'!='Debug-1.44.2' And '$(Configuration)'!='Release-1.44.2'"/>
@@ -129,7 +122,6 @@
     <EmbeddedResource Include="Settings\ferrofluid-windows.bundle"/>
     <EmbeddedResource Include="Settings\menu-light-circles.png"/>
     <EmbeddedResource Include="Settings\menu-light-circles.json"/>
-    <EmbeddedResource Include="Settings\ferrofluid-reflections-pack.json"/>
   </ItemGroup>
 
   <ItemGroup>

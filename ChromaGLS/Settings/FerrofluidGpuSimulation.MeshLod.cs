@@ -9,8 +9,9 @@ namespace ChromaGLS.Settings
         private const float PrimitiveLodReturnMargin = 1.15f;
         private const float PrimitivePrototypeWidth = 0.9f;
         private static readonly int[] PrimitiveLodResolutions = { 352, 256, 128 };
-        private static readonly int[] FluidLodResolutions = { 224, 128, 64 };
+        private static readonly int[] FluidLodResolutions = { 384, 320, 256, 192, 128 };
         private static readonly float[] PrimitiveLodDropHeights = { 0.75f, 0.35f, 0.16f };
+        private static readonly float[] FluidLodDropHeights = { 0.36f, 0.21f, 0.11f, 0.07f, 0.045f };
 
         private Mesh _configuredSurfaceMesh;
         private Mesh[]? _primitiveLodMeshes;
@@ -22,8 +23,10 @@ namespace ChromaGLS.Settings
 
         private int[] MeshLodResolutions => _spikesAllowed ? PrimitiveLodResolutions : FluidLodResolutions;
 
+        private float[] MeshLodDropHeights => _spikesAllowed ? PrimitiveLodDropHeights : FluidLodDropHeights;
+
         internal Mesh ShadowOnlyMesh
-            => _primitiveLodMeshes != null && PrimitiveLodResolutions[PrimitiveLodResolutions.Length - 1] < _surfaceResolution
+            => _primitiveLodMeshes != null && MeshLodResolutions[MeshLodResolutions.Length - 1] < _surfaceResolution
                 ? _primitiveLodMeshes[_primitiveLodMeshes.Length - 1]
                 : _configuredSurfaceMesh;
 
@@ -75,10 +78,21 @@ namespace ChromaGLS.Settings
         }
 
         internal static int SelectPrimitiveMeshLod(int current, float relativeHeight)
+            => SelectMeshLod(current, relativeHeight, PrimitiveLodDropHeights);
+
+        internal static int SelectFluidMeshLod(int current, float relativeHeight)
+            => SelectMeshLod(current, relativeHeight, FluidLodDropHeights);
+
+        internal static int ResolveFluidMeshResolution(int lod, int configuredResolution)
+            => lod > 0 && FluidLodResolutions[lod - 1] < configuredResolution
+                ? FluidLodResolutions[lod - 1]
+                : configuredResolution;
+
+        private static int SelectMeshLod(int current, float relativeHeight, float[] dropHeights)
         {
-            while (current > 0 && relativeHeight >= PrimitiveLodDropHeights[current - 1] * PrimitiveLodReturnMargin)
+            while (current > 0 && relativeHeight >= dropHeights[current - 1] * PrimitiveLodReturnMargin)
                 current--;
-            while (current < PrimitiveLodDropHeights.Length && relativeHeight < PrimitiveLodDropHeights[current])
+            while (current < dropHeights.Length && relativeHeight < dropHeights[current])
                 current++;
             return current;
         }
@@ -110,7 +124,7 @@ namespace ChromaGLS.Settings
         {
             if (!_spikesAllowed)
                 relativeHeight *= _config.FluidMeshScreenScale;
-            int lod = SelectPrimitiveMeshLod(_primitiveLod, relativeHeight);
+            int lod = SelectMeshLod(_primitiveLod, relativeHeight, MeshLodDropHeights);
             if (lod == _primitiveLod)
                 return;
 

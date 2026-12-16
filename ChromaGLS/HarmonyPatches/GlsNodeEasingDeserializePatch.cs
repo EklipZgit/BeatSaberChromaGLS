@@ -1,11 +1,8 @@
 using System;
+using System.Reflection;
+using ChromaGLS.Helpers;
 using HarmonyLib;
 using Newtonsoft.Json;
-#if !PRE_V1_37_1
-using _SaveData = CustomJSONData.CustomBeatmap.Version3CustomBeatmapSaveData;
-#else
-using _SaveData = CustomJSONData.CustomBeatmap.CustomBeatmapSaveData;
-#endif
 
 namespace ChromaGLS.HarmonyPatches
 {
@@ -22,18 +19,26 @@ namespace ChromaGLS.HarmonyPatches
         // parser and must stay open at the matching end token.
         private static void DisposeState(NodeEasingReader state) => ((IDisposable)state).Dispose();
 
-        [HarmonyPatch(typeof(_SaveData), nameof(_SaveData.DeserializeLightRotationEventBoxGroupArray))]
+        [HarmonyPatch]
         internal static class RotationPatch
         {
+            [HarmonyTargetMethod]
+            private static MethodBase TargetMethod() =>
+                CustomJsonDataCompat.GetRequiredSaveDataMethod("DeserializeLightRotationEventBoxGroupArray");
+
             private static void Prefix(ref JsonReader reader, out NodeEasingReader __state) =>
                 __state = WrapReader(ref reader, false);
 
             private static void Finalizer(NodeEasingReader __state) => DisposeState(__state);
         }
 
-        [HarmonyPatch(typeof(_SaveData), nameof(_SaveData.DeserializeLightTranslationEventBoxGroupArray))]
+        [HarmonyPatch]
         internal static class TranslationPatch
         {
+            [HarmonyTargetMethod]
+            private static MethodBase TargetMethod() =>
+                CustomJsonDataCompat.GetRequiredSaveDataMethod("DeserializeLightTranslationEventBoxGroupArray");
+
             private static void Prefix(ref JsonReader reader, out NodeEasingReader __state) =>
                 __state = WrapReader(ref reader, false);
 
@@ -41,9 +46,13 @@ namespace ChromaGLS.HarmonyPatches
         }
 
 #if !V1_29_1
-        [HarmonyPatch(typeof(_SaveData), nameof(_SaveData.DeserializeFxEventCollection))]
+        [HarmonyPatch]
         internal static class FloatFxPatch
         {
+            [HarmonyTargetMethod]
+            private static MethodBase TargetMethod() =>
+                CustomJsonDataCompat.GetRequiredSaveDataMethod("DeserializeFxEventCollection");
+
             private static void Prefix(ref JsonReader reader, out NodeEasingReader __state) =>
                 __state = WrapReader(ref reader, true);
 

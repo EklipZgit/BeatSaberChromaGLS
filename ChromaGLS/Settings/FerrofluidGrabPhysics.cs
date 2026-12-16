@@ -142,6 +142,13 @@ namespace ChromaGLS.Settings
         internal const float MenuEnclosureRadiusScale = 1.01648736f;
         internal const float WallFriction = .05f;
         private const float MinimumEnclosureRadius = 0.5f;
+        private const float MaximumTranslationalStepDisplacement = 0.04f;
+        private const int MaximumTranslationalSubsteps = 16;
+        internal const float WallContactNormalAlignmentThreshold = 0.985f;
+        internal const float SphereMeshContactSeparationWindow = 0.001f;
+        internal const float RibbonEndCapMargin = 0.04f;
+        internal const float RibbonSpeculativeTangentThreshold = 0.15f;
+        internal const float RibbonNormalTangentTolerance = 0.01f;
 
         private const float SphereFloorSpinDamping = 0.075f;
         private const float SphereSlowSpinDamping = 0.1875f;
@@ -555,6 +562,18 @@ namespace ChromaGLS.Settings
         internal static int EvaluateCubePhysicsSubsteps(float angularSpeed, float deltaTime)
             => Mathf.Max(1, Mathf.CeilToInt(angularSpeed * deltaTime / (Mathf.PI / 9f)));
 
+        internal static int EvaluateTranslationalPhysicsSubsteps(float linearSpeed, float deltaTime)
+        {
+            if (linearSpeed <= 0f || deltaTime <= 0f)
+                return 1;
+
+            float travel = linearSpeed * deltaTime;
+            if (travel <= MaximumTranslationalStepDisplacement)
+                return 1;
+
+            return Mathf.Min(MaximumTranslationalSubsteps, Mathf.CeilToInt(travel / MaximumTranslationalStepDisplacement));
+        }
+
         // Intentionally limits non-floor speculative reach to the translational closing budget so a
         // spinning collider's broadphase envelope cannot act as remote solid contacts. Very fast
         // angular-only grazes between steps are not continuously swept; this is not angular CCD.
@@ -564,6 +583,117 @@ namespace ChromaGLS.Settings
             float deltaTime,
             float contactOffset)
             => separation > contactOffset + (Mathf.Max(0f, linearClosingSpeed) * deltaTime);
+
+        internal static void EvaluateSphereEnclosureWallContact(
+            FerrofluidGrabEnclosure enclosure,
+            Vector3 sphereCenter,
+            float sphereRadius,
+            out Vector3 contactPoint,
+            out Vector3 inwardNormal,
+            out float separation)
+        {
+            Vector3 radial = EvaluateEnclosureRadial(enclosure, sphereCenter);
+            float radialDistance = radial.magnitude;
+            Vector3 radialInward = radialDistance > 0.000001f
+                ? -radial / radialDistance
+                : enclosure.RearNormal;
+            float radialSeparation = enclosure.Radius - (radialDistance + sphereRadius);
+            float rearSeparation = Vector3.Dot(sphereCenter - enclosure.RearPoint, enclosure.RearNormal) - sphereRadius;
+            if (rearSeparation < radialSeparation)
+            {
+                inwardNormal = enclosure.RearNormal;
+                separation = rearSeparation;
+            }
+            else
+            {
+                inwardNormal = radialInward;
+                separation = radialSeparation;
+            }
+
+            contactPoint = sphereCenter - (inwardNormal * (sphereRadius + separation));
+        }
+
+        internal static bool TryResolveCubeWallContactNormal(
+            FerrofluidGrabEnclosure enclosure,
+            Vector3 contactPoint,
+            Vector3 inwardNormal,
+            out Vector3 resolvedNormal)
+        {
+            Vector3 radial = EvaluateEnclosureRadial(enclosure, contactPoint);
+            float radialDistance = radial.magnitude;
+            Vector3 radialInward = radialDistance > 0.000001f
+                ? -radial / radialDistance
+                : enclosure.RearNormal;
+            float bestDot = Vector3.Dot(inwardNormal, radialInward);
+            resolvedNormal = radialInward;
+            if (Vector3.Dot(contactPoint - enclosure.RearPoint, enclosure.RearNormal) <= 0.02f)
+            {
+                float rearDot = Vector3.Dot(inwardNormal, enclosure.RearNormal);
+                if (rearDot > bestDot)
+                {
+                    bestDot = rearDot;
+                    resolvedNormal = enclosure.RearNormal;
+                }
+            }
+
+            return bestDot >= WallContactNormalAlignmentThreshold;
+        }
+
+        internal static bool TryCleanRibbonContactNormal(
+            Vector3 ribbonPosition,
+            Quaternion ribbonRotation,
+            Quaternion ribbonInverseRotation,
+            float curveCoefficient,
+            float leftExtent,
+            float rightExtent,
+            Vector3 contactPoint,
+            Vector3 inwardNormal,
+            float separation,
+            out Vector3 cleanedNormal)
+        {
+            Vector3 localPoint = ribbonInverseRotation * (contactPoint - ribbonPosition);
+            if (localPoint.x <= -leftExtent + RibbonEndCapMargin || localPoint.x >= rightExtent - RibbonEndCapMargin)
+            {
+                cleanedNormal = inwardNormal;
+                return true;
+            }
+
+            Vector3 localTangent = new Vector3(1f, 0f, 2f * curveCoefficient * localPoint.x).normalized;
+            Vector3 worldTangent = ribbonRotation * localTangent;
+            float tangentComponent = Vector3.Dot(inwardNormal, worldTangent);
+            float absTangent = Mathf.Abs(tangentComponent);
+            if (separation > 0f && absTangent > RibbonSpeculativeTangentThreshold)
+            {
+                cleanedNormal = inwardNormal;
+                return false;
+            }
+
+            if (absTangent <= RibbonNormalTangentTolerance)
+            {
+                cleanedNormal = inwardNormal;
+                return true;
+            }
+
+            Vector3 projected = inwardNormal - (worldTangent * tangentComponent);
+            float projectedSqr = projected.sqrMagnitude;
+            if (projectedSqr < 0.01f)
+            {
+                cleanedNormal = inwardNormal;
+                return false;
+            }
+
+            cleanedNormal = projected / Mathf.Sqrt(projectedSqr);
+            return true;
+        }
+
+        internal static bool ShouldIgnoreSphereSpeculativeContact(
+            float separation,
+            float minimumSeparation,
+            float linearClosingSpeed,
+            float deltaTime,
+            float contactOffset)
+            => separation > minimumSeparation + SphereMeshContactSeparationWindow
+                || separation > contactOffset + (Mathf.Max(0f, linearClosingSpeed) * deltaTime);
 
         internal static float EvaluateCubeImpactMaxImpulse(float mass, float linearClosingSpeed, float restitution, int contactCount)
             => EvaluateConfiguredCubeImpactMaxImpulse(mass, linearClosingSpeed, restitution, contactCount, DefaultCubeImpactMaximumKickSpeed);

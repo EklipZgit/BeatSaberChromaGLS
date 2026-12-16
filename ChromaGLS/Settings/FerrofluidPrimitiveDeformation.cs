@@ -394,12 +394,12 @@ namespace ChromaGLS.Settings
                 * Mathf.Max(settings.HeightFalloffExponent, 0.25f)
                 * fieldVector.sqrMagnitude
                 / (settings.BulgeRadius * settings.BulgeRadius));
-            float bulgeOuter = 0.9f * ((settings.BulgeRadius * 1.5f) + settings.DeadZoneRadius);
+            float bulgeOuter = 1.35f * ((settings.BulgeRadius * 1.5f) + settings.DeadZoneRadius);
 
             // One radial bell avoids a narrow facing-driven crest on a wider mound. The outer
-            // blend feathers the skirt 10% inside the old radius, and the facing blend gates only
-            // the back-side tail so the front keeps a coherent profile.
-            float bulgeOuterBlend = QuinticEase(Mathf.Clamp01((bulgeOuter - fieldDistance) / (bulgeOuter * 0.25f)));
+            // blend feathers the skirt over the outer 55% of a wider radius, and the facing
+            // blend gates only the back-side tail so the front keeps a coherent profile.
+            float bulgeOuterBlend = QuinticEase(Mathf.Clamp01((bulgeOuter - fieldDistance) / (bulgeOuter * 0.55f)));
             float bulgeBackBlend = QuinticEase(Mathf.Clamp01(1f + fieldFacing));
             float bulgeHeight = settings.BulgeHeight
                 * bulgeRadial

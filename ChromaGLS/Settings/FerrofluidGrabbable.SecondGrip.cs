@@ -102,9 +102,18 @@ namespace ChromaGLS.Settings
             Vector2 spinStick = _spinStick;
             FerrofluidGrabTargetHistory promotedHistory = _secondaryHistory;
             FerrofluidGrabTargetHistory previousHistory = _grabHistory;
+            Vector3 heldSurfaceVelocity = _heldSurfaceVelocity;
+            Vector3 heldSurfaceAngularVelocity = _heldSurfaceAngularVelocity;
+            bool heldSurfaceMotionValid = _heldSurfaceMotionValid;
             ClearSecondaryGrip();
             Release();
             AcquirePivot(promotedAttach, localAnchor);
+            if (heldSurfaceMotionValid)
+            {
+                _heldSurfaceVelocity = heldSurfaceVelocity;
+                _heldSurfaceAngularVelocity = heldSurfaceAngularVelocity;
+                _heldSurfaceMotionValid = true;
+            }
 
             // Keep the surviving grip's samples and reuse the cleared primary history for
             // the next secondary grip.

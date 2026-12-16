@@ -100,7 +100,7 @@ namespace ChromaGLS.Settings
         private float _incomingSphereFloorGap;
         private volatile bool _skipSphereFloorContacts;
 #endif
-        private readonly List<PhysicsRenderPose> _physicsPoseHistory = new(16);
+        private readonly List<PhysicsRenderPose> _physicsPoseHistory = new(24);
         private PhysicsRenderPose _renderPosePredecessor;
         private float _renderPredecessorDt;
         private bool _hasRenderPosePredecessor;
@@ -183,14 +183,15 @@ namespace ChromaGLS.Settings
 
         internal int EvaluatePhysicsSubsteps(float deltaTime)
         {
+            int substeps = FerrofluidGrabPhysics.EvaluateTranslationalPhysicsSubsteps(BodyVelocity.magnitude, deltaTime);
             if (_grabShape.IsSphere)
             {
                 // A spinning off-center grip needs smaller steps even though the sphere's collider does not.
                 if (_attachTransform != null && _bodyAnchor != Vector3.zero)
-                    return FerrofluidGrabPhysics.EvaluateCubePhysicsSubsteps(_body.angularVelocity.magnitude, deltaTime);
+                    return Mathf.Max(substeps, FerrofluidGrabPhysics.EvaluateCubePhysicsSubsteps(_body.angularVelocity.magnitude, deltaTime));
 
                 if (!CanAssistSphereRebound)
-                    return 1;
+                    return substeps;
 
                 bool tailActive = _sphereBounceTailTime > 0f;
 #if !V1_29_1
@@ -207,11 +208,11 @@ namespace ChromaGLS.Settings
                 }
 #endif
                 return tailActive
-                    ? Mathf.Max(1, Mathf.CeilToInt(deltaTime * SphereBounceTailStepRate))
-                    : 1;
+                    ? Mathf.Max(substeps, Mathf.Max(1, Mathf.CeilToInt(deltaTime * SphereBounceTailStepRate)))
+                    : substeps;
             }
 
-            return FerrofluidGrabPhysics.EvaluateCubePhysicsSubsteps(_body.angularVelocity.magnitude, deltaTime);
+            return Mathf.Max(substeps, FerrofluidGrabPhysics.EvaluateCubePhysicsSubsteps(_body.angularVelocity.magnitude, deltaTime));
         }
 
         internal void CapturePreviousPhysicsPose()
@@ -273,9 +274,10 @@ namespace ChromaGLS.Settings
             Vector3 angularVelocity = _heldSurfaceTurn / stepSeconds;
             if (!_heldSurfaceMotionValid)
             {
-                _heldSurfaceVelocity = Vector3.zero;
-                _heldSurfaceAngularVelocity = Vector3.zero;
+                _heldSurfaceVelocity = velocity;
+                _heldSurfaceAngularVelocity = angularVelocity;
                 _heldSurfaceMotionValid = true;
+                return;
             }
 
             float response = 1f - Mathf.Exp(-stepSeconds / HeldSurfaceResponseSeconds);
@@ -477,8 +479,6 @@ namespace ChromaGLS.Settings
                 collider.contactOffset = FerrofluidGrabPhysics.PrecisionContactOffset;
                 collider.sharedMaterial = _sphereMaterial;
 
-                // A sphere's rotation does not change its contact shape, so sweep CCD can cover its translation.
-                _body.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
                 _grabShape = FerrofluidGrabShape.ForSphere(0.5f * _body.transform.lossyScale.y);
             }
             else
@@ -1042,10 +1042,12 @@ namespace ChromaGLS.Settings
 #pragma warning disable CS0618 // Rigidbody.velocity spans every supported Unity version.
         private void AcquirePivot(Transform attachTransform, Vector3 localAnchor)
         {
+            Vector3 initialSurfaceVelocity = SurfaceBodyVelocity;
+            Vector3 initialSurfaceAngularVelocity = SurfaceBodyAngularVelocity;
             _attachTransform = attachTransform;
-            _heldSurfaceMotionValid = false;
-            _heldSurfaceVelocity = Vector3.zero;
-            _heldSurfaceAngularVelocity = Vector3.zero;
+            _heldSurfaceMotionValid = true;
+            _heldSurfaceVelocity = initialSurfaceVelocity;
+            _heldSurfaceAngularVelocity = initialSurfaceAngularVelocity;
             _bodyAnchor = localAnchor;
             Vector3 scaledLocalAnchor = Vector3.Scale(_bodyAnchor, _body.transform.lossyScale);
 
@@ -1149,6 +1151,9 @@ namespace ChromaGLS.Settings
         // Release only disables the grip drives; the body keeps its physical momentum.
         internal void Release()
         {
+            _heldSurfaceMotionValid = false;
+            _heldSurfaceVelocity = Vector3.zero;
+            _heldSurfaceAngularVelocity = Vector3.zero;
             ClearSecondaryGrip();
             _forceStick = Vector2.zero;
             _spinStick = Vector2.zero;

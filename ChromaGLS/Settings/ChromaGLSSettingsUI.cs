@@ -1,3 +1,4 @@
+using System;
 using BeatSaberMarkupLanguage.Attributes;
 using BeatSaberMarkupLanguage.Components;
 using BeatSaberMarkupLanguage.GameplaySetup;
@@ -124,8 +125,7 @@ namespace ChromaGLS.Settings
             get => _config.FerrofluidCubeEnabled;
             set
             {
-                _config.FerrofluidCubeEnabled = value;
-                Plugin.SetFerrofluidCubeEnabled(value);
+                SetFidgetToyEnabled(value, enabled => _config.FerrofluidCubeEnabled = enabled, Plugin.SetFerrofluidCubeEnabled);
             }
         }
 
@@ -136,8 +136,7 @@ namespace ChromaGLS.Settings
             get => _config.FerrofluidSphereEnabled;
             set
             {
-                _config.FerrofluidSphereEnabled = value;
-                Plugin.SetFerrofluidSphereEnabled(value);
+                SetFidgetToyEnabled(value, enabled => _config.FerrofluidSphereEnabled = enabled, Plugin.SetFerrofluidSphereEnabled);
             }
         }
 
@@ -148,8 +147,7 @@ namespace ChromaGLS.Settings
             get => _config.FluidCubeEnabled;
             set
             {
-                _config.FluidCubeEnabled = value;
-                Plugin.SetFluidCubeEnabled(value);
+                SetFidgetToyEnabled(value, enabled => _config.FluidCubeEnabled = enabled, Plugin.SetFluidCubeEnabled);
             }
         }
 
@@ -160,8 +158,7 @@ namespace ChromaGLS.Settings
             get => _config.FluidSphereEnabled;
             set
             {
-                _config.FluidSphereEnabled = value;
-                Plugin.SetFluidSphereEnabled(value);
+                SetFidgetToyEnabled(value, enabled => _config.FluidSphereEnabled = enabled, Plugin.SetFluidSphereEnabled);
             }
         }
 
@@ -171,6 +168,21 @@ namespace ChromaGLS.Settings
         {
             get => _config.ParabolicFloorLightEnabled;
             set => _parabolaUI.SetEnabled(value);
+        }
+
+        private bool HasAnyFidgetToyEnabled() =>
+            _config.FerrofluidCubeEnabled
+            || _config.FerrofluidSphereEnabled
+            || _config.FluidCubeEnabled
+            || _config.FluidSphereEnabled;
+
+        private void SetFidgetToyEnabled(bool value, Action<bool> applyConfig, Action<bool> applyPlugin)
+        {
+            bool hadAnyFidgetToy = HasAnyFidgetToyEnabled();
+            applyConfig(value);
+            applyPlugin(value);
+            if (!hadAnyFidgetToy && value)
+                _packUI?.NotifyFirstFidgetToyEnabled(_ferrofluidPreviewAnchor);
         }
 
         private void HandleSceneLoaded(Scene scene, LoadSceneMode _)
