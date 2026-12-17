@@ -222,7 +222,7 @@ namespace ChromaGLS.HarmonyPatches
                 axis.Tween?.Kill();
                 SetRotation(ref axis, direction, angle);
 
-                LightRotationBeatmapEventData? next = current.nextSameTypeEventData;
+                LightRotationBeatmapEventData? next = current.nextSameTypeEventData as LightRotationBeatmapEventData;
                 if (next == null || next.easeType == EaseType.None)
                 {
                     return;
