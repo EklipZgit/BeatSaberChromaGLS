@@ -72,7 +72,7 @@ internal sealed class GlsAxisUnlockTests
             metadata[key] = new List<object> { capability! };
         }
 
-        AssertManagerSetup(new CustomBeatmapData(4, metadata, new CustomData(), new CustomData(), new Version(3, 0)), unlock);
+        AssertManagerSetup(MakeBeatmap(metadata), unlock);
 
         if (unlock)
         {
@@ -91,9 +91,12 @@ internal sealed class GlsAxisUnlockTests
             prefix: new HarmonyMethod(typeof(GlsAxisUnlockTests), nameof(CaptureRotation)));
         _harmony.Patch(AccessTools.DeclaredMethod(typeof(Quaternion), nameof(Quaternion.AngleAxis)),
             prefix: new HarmonyMethod(typeof(GlsAxisUnlockTests), nameof(ComputeAngleAxis)));
+        _harmony.Patch(
+            AccessTools.DeclaredMethod(typeof(Quaternion), nameof(Quaternion.Euler), [typeof(Vector3)]),
+            prefix: new HarmonyMethod(typeof(GlsAxisUnlockTests), nameof(ComputeEuler)));
 
         CustomData metadata = new() { ["_suggestions"] = new List<object> { "ChromaGLS" } };
-        CustomBeatmapData beatmap = new(4, metadata, new CustomData(), new CustomData(), new Version(3, 0));
+        CustomBeatmapData beatmap = MakeBeatmap(metadata);
         using BeatmapCallbacksController callbacks = new(new BeatmapCallbacksController.InitData(beatmap, 0f, false));
         TestTweeningManager tweening = new();
         SetField(tweening, "m_CachedPtr", new IntPtr(5));
@@ -147,6 +150,15 @@ internal sealed class GlsAxisUnlockTests
         Assert.That(RotationWrites.Count, Is.EqualTo(writesBeforeCleanupCue), "Destroying the manager removes the unlocked callback.");
     }
 
+    private static CustomBeatmapData MakeBeatmap(CustomData metadata)
+    {
+#if PRE_V1_37_1
+        return new CustomBeatmapData(4, false, new CustomData(), metadata, new CustomData());
+#else
+        return new CustomBeatmapData(4, metadata, new CustomData(), new CustomData(), new Version(3, 0));
+#endif
+    }
+
     private static LightRotationBeatmapEventData RotationCue(float time, LightAxis axis, float angle, EaseType ease = EaseType.None) =>
         new(time, GroupId, 0, false, ease, axis, angle, 0, LightRotationDirection.Automatic);
 
@@ -175,6 +187,18 @@ internal sealed class GlsAxisUnlockTests
         double half = angle * Math.PI / 360d;
         float sine = (float)Math.Sin(half);
         __result = new Quaternion(axis.x * sine, axis.y * sine, axis.z * sine, (float)Math.Cos(half));
+        return false;
+    }
+
+    private static bool ComputeEuler(Vector3 euler, ref Quaternion __result)
+    {
+        Quaternion x = Quaternion.identity;
+        Quaternion y = Quaternion.identity;
+        Quaternion z = Quaternion.identity;
+        ComputeAngleAxis(euler.x, Vector3.right, ref x);
+        ComputeAngleAxis(euler.y, Vector3.up, ref y);
+        ComputeAngleAxis(euler.z, Vector3.forward, ref z);
+        __result = y * x * z;
         return false;
     }
 
