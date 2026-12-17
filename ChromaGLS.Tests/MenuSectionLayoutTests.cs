@@ -22,9 +22,9 @@ public class MenuSectionLayoutTests
         return root.Descendants("settings-container").Single().Elements().ToList();
     }
 
-    [TestCase("ChromaGLS.Settings.modifiers.bsml")]
-    [TestCase("ChromaGLS.Settings.modifiers-minimal.bsml")]
-    public void GlobalTogglesStayFirstThenFixedGapThenHeader(string resource)
+    [TestCase("ChromaGLS.Settings.modifiers.bsml", "Main Menu Tweaks")]
+    [TestCase("ChromaGLS.Settings.modifiers-minimal.bsml", "Main Menu Toys")]
+    public void GlobalTogglesStayFirstThenFixedGapThenHeader(string resource, string expectedHeader)
     {
         List<XElement> children = MenuChildren(resource);
         Assert.That(children[0].Attribute("value")?.Value, Is.EqualTo("enabled"));
@@ -39,7 +39,7 @@ public class MenuSectionLayoutTests
         List<XElement> headerChildren = header.Elements().ToList();
         Assert.That(headerChildren.Count, Is.EqualTo(3));
         Assert.That(headerChildren[0].Name.LocalName, Is.EqualTo("text"));
-        Assert.That(headerChildren[0].Attribute("text")!.Value, Is.EqualTo("Main Menu Tweaks"));
+        Assert.That(headerChildren[0].Attribute("text")!.Value, Is.EqualTo(expectedHeader));
         Assert.That(headerChildren[0].Attribute("align")?.Value, Is.EqualTo("Left"));
         Assert.That(headerChildren[1].Name.LocalName, Is.EqualTo("horizontal"));
         Assert.That(headerChildren[1].Attribute("flexible-width")?.Value, Is.EqualTo("1"));
@@ -93,16 +93,21 @@ public class MenuSectionLayoutTests
             .SelectMany(row => row.DescendantsAndSelf())
             .Any(e => e.Attribute("id")?.Value == "reflection-maps-button");
         Assert.That(mapsAfterSwitches, Is.False, "the reflection-maps button must not remain below the fidget switches");
+        XElement updateButton = children[children.Count - 1];
+        Assert.That(updateButton.Name.LocalName, Is.EqualTo("primary-button"));
+        Assert.That(updateButton.Attribute("id")?.Value, Is.EqualTo("plugin-update-button"));
+        Assert.That(updateButton.Attribute("on-click")?.Value, Is.EqualTo("plugin-update-open"));
+        Assert.That(children.Count - 1, Is.GreaterThan(lastSwitch), "the plugin update button stays below the fidget switches");
         int tweakRow = children.FindIndex(row => row.DescendantsAndSelf().Any(e => e.Attribute("id")?.Value == "ferro-tweak-button"));
         if (tweakBuild)
         {
-            Assert.That(tweakRow, Is.EqualTo(children.Count - 1), "the ferro tweak action row stays last below the switches");
+            Assert.That(tweakRow, Is.EqualTo(children.Count - 2), "the ferro tweak action row stays below the switches and above the update button");
             Assert.That(tweakRow, Is.GreaterThan(lastSwitch));
         }
         else
         {
             Assert.That(tweakRow, Is.EqualTo(-1), "only the session-tuning variant has a ferro tweak button");
-            Assert.That(lastSwitch, Is.EqualTo(children.Count - 1), "the fluid sphere switch is the last row when no tweak row exists");
+            Assert.That(lastSwitch, Is.EqualTo(children.Count - 2), "the fluid sphere switch is the last row before the update button when no tweak row exists");
         }
     }
 

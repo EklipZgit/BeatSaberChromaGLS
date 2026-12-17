@@ -146,14 +146,51 @@ internal sealed class FerrofluidMeshLodTests
     }
 
     [Test]
-    public void DefaultFluidHeightMapSizeIsNinetySix()
+    public void IntegrateFluidSpinFractionRisesSettlesWithoutUndershootAndSurvivesHitches()
     {
-        Type configType = Assembly.Load("ChromaGLS").GetType("ChromaGLS.Settings.Config", throwOnError: true)!;
-        object config = Activator.CreateInstance(configType, nonPublic: true)!;
-        Assert.That(
-            (int)configType.GetProperty("FluidHeightMapSize")!.GetValue(config)!,
-            Is.EqualTo(96),
-            "the plain-fluid height map defaults to 96 texels");
+        Type simulation = Assembly.Load("ChromaGLS").GetType("ChromaGLS.Settings.FerrofluidGpuSimulation", throwOnError: true)!;
+        MethodInfo method = simulation.GetMethod("IntegrateFluidSpinFraction", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var integrate = (Func<float, float, float, float, Vector2>)method.CreateDelegate(
+            typeof(Func<float, float, float, float, Vector2>));
+
+        // A spin-up must rise smoothly toward 1 and never overshoot it meaningfully.
+        float fraction = 0f;
+        float velocity = 0f;
+        float previous = 0f;
+        for (int step = 0; step < 240; step++)
+        {
+            Vector2 next = integrate(fraction, velocity, 1f, 1f / 120f);
+            fraction = next.x;
+            velocity = next.y;
+            Assert.That(fraction, Is.GreaterThanOrEqualTo(previous - 1e-5f), $"fraction regressed at step {step}");
+            Assert.That(fraction, Is.LessThanOrEqualTo(1.1f), $"fraction overshot at step {step}");
+            previous = fraction;
+        }
+
+        Assert.That(fraction, Is.GreaterThan(0.95f), "spin fraction should approach full amplitude");
+
+        // Spin-down must settle to exact zero without dipping negative.
+        for (int step = 0; step < 480; step++)
+        {
+            Vector2 next = integrate(fraction, velocity, 0f, 1f / 120f);
+            fraction = next.x;
+            velocity = next.y;
+            Assert.That(fraction, Is.GreaterThanOrEqualTo(-1e-5f), $"fraction undershot at step {step}");
+        }
+
+        Assert.That(fraction, Is.EqualTo(0f), "rest must snap to exact zero so the shader uniform shuts off");
+
+        // A half-second hitch must keep the spring finite and bounded.
+        fraction = 0.5f;
+        velocity = 3f;
+        for (int step = 0; step < 5; step++)
+        {
+            Vector2 next = integrate(fraction, velocity, 1f, 0.5f);
+            Assert.That(!float.IsNaN(next.x) && !float.IsInfinity(next.x) && !float.IsNaN(next.y) && !float.IsInfinity(next.y), "hitch produced a non-finite spring state");
+            Assert.That(Mathf.Abs(next.x), Is.LessThanOrEqualTo(2f), "hitch produced an unbounded spring state");
+            fraction = next.x;
+            velocity = next.y;
+        }
     }
 
     [Test]

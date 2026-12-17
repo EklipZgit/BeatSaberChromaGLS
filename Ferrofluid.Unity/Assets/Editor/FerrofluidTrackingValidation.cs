@@ -14,22 +14,7 @@ namespace ChromaGLS.FerrofluidBundle
     {
         private static ResolveEventHandler _resolver = null!;
 
-        public static void Run()
-        {
-            try
-            {
-                Execute();
-                EditorApplication.Exit(0);
-            }
-            catch (Exception exception)
-            {
-                Exception inner = exception is TargetInvocationException && exception.InnerException != null
-                    ? exception.InnerException
-                    : exception;
-                Debug.LogError($"[FerrofluidTrackingValidation] {inner.GetType().Name}: {inner.Message}\n{inner.StackTrace}");
-                EditorApplication.Exit(1);
-            }
-        }
+        public static void Run() => FerrofluidValidationRunner.RunImmediate(Execute);
 
         private static void Execute()
         {

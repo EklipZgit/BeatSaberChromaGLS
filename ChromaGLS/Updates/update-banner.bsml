@@ -2,4 +2,8 @@
   <text id='update-banner-message' text='ChromaGLS has an update available!' font-size='4' align='Center'/>
   <text id='update-banner-versions' text='' font-size='3.5' align='Center'/>
   <clickable-text id='update-banner-link' text='&lt;u&gt;Find the latest here&lt;/u&gt;' rich-text='true' font-size='3.5' align='Center' color='#7FD8FF' default-color='#7FD8FF' highlight-color='#FFFFFF' on-click='open-releases'/>
+  <text id='update-banner-ignore-label' text="Don't remind me" font-size='2.8' align='Center'/>
+  <text id='update-banner-close-label' text='X' font-size='3.2' align='Center'/>
+  <text id='update-patch-notes-header' text='' bold='true' font-size='4.5' align='Left' color='#7FD8FF'/>
+  <text id='update-patch-notes-body' text='' font-size='3' align='TopLeft' word-wrapping='true'/>
 </bg>

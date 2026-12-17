@@ -39,7 +39,7 @@ namespace ChromaGLS.Settings
 
         private static readonly string[] SurfaceDeclaredVectorSnapshotProperties =
         {
-            "_FerrofluidBaseColor", "_FerrofluidReflectionStrengths",
+            "_FerrofluidBaseColor", "_FerrofluidReflectionStrengths", "_FluidSpinDeformation",
         };
 
         private static readonly string[] SurfaceDeclaredTextureSnapshotProperties =
@@ -75,6 +75,7 @@ namespace ChromaGLS.Settings
             [Shader.PropertyToID("_ThinFilmAngleRate")] = "_ThinFilmAngleRate",
             [Shader.PropertyToID("_FadeAlpha")] = "_FadeAlpha",
             [Shader.PropertyToID("_FerrofluidObjectToWorld")] = "_FerrofluidObjectToWorld",
+            [Shader.PropertyToID("_FluidSpinDeformation")] = "_FluidSpinDeformation",
             [Shader.PropertyToID("_EnvironmentTex")] = "_EnvironmentTex",
             [Shader.PropertyToID("_ThinFilmTex")] = "_ThinFilmTex",
             [Shader.PropertyToID("_ThinFilmScale")] = "_ThinFilmScale",
@@ -218,7 +219,7 @@ namespace ChromaGLS.Settings
 
         private void RecordUniform(Material material, string name, in SnapshotUniformValue value)
         {
-            Dictionary<string, SnapshotUniformValue> store = ReferenceEquals(material, _simulationMaterial)
+            Dictionary<string, SnapshotUniformValue> store = ReferenceEquals(material, _simulationMaterial!)
                 ? _simulationUniforms
                 : _surfaceUniforms;
             store[name] = value;
@@ -248,12 +249,14 @@ namespace ChromaGLS.Settings
                     ["simulationMaterial"] = DumpAppliedUniforms(_simulationUniforms),
                     ["surfaceMaterial"] = DumpAppliedUniforms(_surfaceUniforms),
                 },
-                ["simulationMaterial"] = DumpMaterial(
-                    _simulationMaterial,
-                    SimulationDeclaredFloatSnapshotProperties,
-                    null,
-                    null,
-                    SimulationDeclaredTextureSnapshotProperties),
+                ["simulationMaterial"] = _simulationMaterial != null
+                    ? DumpMaterial(
+                        _simulationMaterial,
+                        SimulationDeclaredFloatSnapshotProperties,
+                        null,
+                        null,
+                        SimulationDeclaredTextureSnapshotProperties)
+                    : JValue.CreateNull(),
                 ["surfaceMaterial"] = DumpMaterial(
                     _surfaceMaterial,
                     SurfaceDeclaredFloatSnapshotProperties,
@@ -314,6 +317,12 @@ namespace ChromaGLS.Settings
             }
 
             snapshot["textures"] = textures;
+
+            if (!_spikesAllowed)
+            {
+                snapshot["spikes"] = new JArray();
+                return snapshot;
+            }
 
             Color[]? statePixels = ReadStoredPixels(pixels, "_currentState");
             JArray spikes = FerrofluidSnapshotData.DecodeSpikeList(
@@ -401,21 +410,21 @@ namespace ChromaGLS.Settings
 
         private JToken SnapshotTextureKey(Texture texture)
         {
-            if (ReferenceEquals(texture, _currentState))
+            if (ReferenceEquals(texture, _currentState!))
                 return "_currentState";
-            if (ReferenceEquals(texture, _restPositionTexture))
+            if (ReferenceEquals(texture, _restPositionTexture!))
                 return "_restPositionTexture";
             if (ReferenceEquals(texture, _springCurrent))
                 return "_springCurrent";
             if (ReferenceEquals(texture, _tipVelocityCurrent))
                 return "_tipVelocityCurrent";
-            if (ReferenceEquals(texture, _heightMap))
+            if (ReferenceEquals(texture, _heightMap!))
                 return "_heightMap";
-            if (ReferenceEquals(texture, _densityPressure))
+            if (ReferenceEquals(texture, _densityPressure!))
                 return "_densityPressure";
-            if (ReferenceEquals(texture, _force))
+            if (ReferenceEquals(texture, _force!))
                 return "_force";
-            if (ReferenceEquals(texture, _coarseCandidates))
+            if (ReferenceEquals(texture, _coarseCandidates!))
                 return "_coarseCandidates";
             if (ReferenceEquals(texture, _siteSurface))
                 return "_siteSurface";
@@ -447,14 +456,14 @@ namespace ChromaGLS.Settings
         {
             return key switch
             {
-                "_currentState" => _currentState,
-                "_restPositionTexture" => _restPositionTexture,
+                "_currentState" => _currentState!,
+                "_restPositionTexture" => _restPositionTexture!,
                 "_springCurrent" => _springCurrent,
                 "_tipVelocityCurrent" => _tipVelocityCurrent,
-                "_heightMap" => _heightMap,
-                "_densityPressure" => _densityPressure,
-                "_force" => _force,
-                "_coarseCandidates" => _coarseCandidates,
+                "_heightMap" => _heightMap!,
+                "_densityPressure" => _densityPressure!,
+                "_force" => _force!,
+                "_coarseCandidates" => _coarseCandidates!,
                 "_siteSurface" => _siteSurface,
                 "_siteVelocity" => _siteVelocity,
                 "_restSurface" => _restSurface,

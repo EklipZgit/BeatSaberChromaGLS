@@ -10,7 +10,9 @@ namespace ChromaGLS.FerrofluidBundle
     // Distinguish an actual joint-anchor orbit from the COM swinging around a stable grabbed point.
     internal static class FerrofluidOrbitValidation
     {
-        public static void Run()
+        public static void Run() => FerrofluidValidationRunner.RunImmediate(RunCore);
+
+        private static void RunCore()
         {
             string repository = Directory.GetParent(Application.dataPath)!.Parent!.FullName;
             string pluginPath = Environment.GetEnvironmentVariable("FERROFLUID_VALIDATION_PLUGIN")

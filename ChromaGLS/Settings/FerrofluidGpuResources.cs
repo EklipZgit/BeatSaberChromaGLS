@@ -18,6 +18,7 @@ namespace ChromaGLS.Settings
         private const string EnvironmentAsset = "assets/generated/env-map-01.jpg";
         private const string FloorShadowAsset = "assets/ferrofluidfloorshadow.shader";
         private const string EnclosureGridAsset = "assets/ferrofluidenclosuregrid.shader";
+        private const string SecondaryPointerAsset = "assets/ferrofluidsecondarypointer.shader";
         private const string ParabolicFloorReflectionAsset = "assets/parabolicfloorreflection.shader";
         private const string MenuLightCoreOcclusionAsset = "assets/menulightcoreocclusion.shader";
         private const string MenuLightCubeSpillAsset = "assets/menulightcubespill.shader";
@@ -72,6 +73,8 @@ namespace ChromaGLS.Settings
         internal Shader? FloorShadowShader { get; private set; }
 
         internal Shader? EnclosureGridShader { get; private set; }
+
+        internal Shader? SecondaryPointerShader { get; private set; }
 
         internal Shader? ParabolicFloorReflectionShader { get; private set; }
 
@@ -437,6 +440,7 @@ namespace ChromaGLS.Settings
                 {
                     FloorShadowShader = floorShadowShader,
                     EnclosureGridShader = _bundle.LoadAsset<Shader>(EnclosureGridAsset),
+                    SecondaryPointerShader = _bundle.LoadAsset<Shader>(SecondaryPointerAsset),
                     ParabolicFloorReflectionShader = parabolicFloorReflectionShader,
                     MenuLightCoreOcclusionShader = _bundle.LoadAsset<Shader>(MenuLightCoreOcclusionAsset),
                     MenuLightCubeSpillShader = _bundle.LoadAsset<Shader>(MenuLightCubeSpillAsset),

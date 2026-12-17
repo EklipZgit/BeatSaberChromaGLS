@@ -24,6 +24,8 @@ namespace ChromaGLS.Settings
 
         internal void OpenTuning() => OpenWith(FerrofluidTweakSettings.CopyTuning);
 
+        internal void OpenPhysics() => OpenWith(FerrofluidTweakSettings.CopyPhysics);
+
         internal void OpenPerformance() => OpenWith(FerrofluidTweakSettings.CopyPerformance);
 
         private void OpenWith(Action<Config, Config> copy)

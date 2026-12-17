@@ -728,8 +728,15 @@ namespace ChromaGLS.Tests
                 null,
                 null,
                 new object?[] { ready, installed, update, null, 0 })!;
-            StringAssert.Contains("locally built", localMessage);
-            StringAssert.Contains("1.1.0", localMessage);
+            StringAssert.Contains("Reflection maps update available: version 1.1.0.", localMessage);
+            object? noUpdate = null;
+            string installedLocalMessage = (string)ui.InvokeMember(
+                "DescribeState",
+                BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.InvokeMethod,
+                null,
+                null,
+                new object?[] { ready, installed, noUpdate, null, 0 })!;
+            StringAssert.Contains("Locally built reflection maps installed.", installedLocalMessage);
             string failureMessage = (string)ui.InvokeMember(
                 "DescribeState",
                 BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.InvokeMethod,

@@ -2,6 +2,7 @@ using System;
 using BeatSaberMarkupLanguage.Attributes;
 using BeatSaberMarkupLanguage.Components;
 using BeatSaberMarkupLanguage.GameplaySetup;
+using ChromaGLS.Updates;
 using JetBrains.Annotations;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -25,6 +26,9 @@ namespace ChromaGLS.Settings
 #endif
         private readonly GameplaySetup _gameplaySetup;
         private readonly FerrofluidReflectionDownloadUI _packUI;
+        private readonly StartupUpdateCheck _updateCheck;
+        private AvailablePluginUpdate? _availableUpdate;
+        private bool _disposed;
 
         [UIComponent("ferrofluid-preview-anchor")]
         private RectTransform _ferrofluidPreviewAnchor = null!;
@@ -41,22 +45,28 @@ namespace ChromaGLS.Settings
         [UIObject("reflection-maps-button")]
         private GameObject? _reflectionMapsButton;
 
+        [UIObject("plugin-update-button")]
+        private GameObject? _pluginUpdateButton;
+
         [UsedImplicitly]
 #if !V1_29_1
         private ChromaGLSSettingsUI(
             Config config,
             ParabolicFloorLight parabolicFloorLight,
             GameplaySetup gameplaySetup,
-            FerrofluidReflectionDownloadUI packUI)
+            FerrofluidReflectionDownloadUI packUI,
+            StartupUpdateCheck updateCheck)
 #else
         private ChromaGLSSettingsUI(
             Config config,
             ParabolicFloorLight parabolicFloorLight,
-            FerrofluidReflectionDownloadUI packUI)
+            FerrofluidReflectionDownloadUI packUI,
+            StartupUpdateCheck updateCheck)
 #endif
         {
             _config = config;
             _packUI = packUI;
+            _updateCheck = updateCheck;
             _parabolaUI = new ParabolicFloorLightSettingsUI(config, parabolicFloorLight, packUI);
 #if FERROFLUID_TWEAKS
             _ferroUI = new FerrofluidSettingsUI(config);
@@ -76,6 +86,7 @@ namespace ChromaGLS.Settings
             _packUI.StatusChanged += RefreshReflectionMapsButton;
             SceneManager.sceneLoaded += HandleSceneLoaded;
             SceneManager.activeSceneChanged += HandleActiveSceneChanged;
+            _ = InitializePluginUpdateButtonAsync();
         }
 
 #pragma warning disable CA1822
@@ -155,6 +166,10 @@ namespace ChromaGLS.Settings
             set => _parabolaUI.SetEnabled(value);
         }
 
+        internal bool PluginUpdateButtonVisible => _availableUpdate != null;
+
+        internal string PluginUpdateButtonText => _availableUpdate == null ? "Update" : $"Update ({_availableUpdate.Version})";
+
         private bool HasAnyFidgetToyEnabled() =>
             _config.FerrofluidCubeEnabled
             || _config.FerrofluidSphereEnabled
@@ -195,6 +210,7 @@ namespace ChromaGLS.Settings
 
         public void Dispose()
         {
+            _disposed = true;
             _packUI.StatusChanged -= RefreshReflectionMapsButton;
             SceneManager.sceneLoaded -= HandleSceneLoaded;
             SceneManager.activeSceneChanged -= HandleActiveSceneChanged;
@@ -214,6 +230,7 @@ namespace ChromaGLS.Settings
             ConfigureMenuViewport(_menuSettingsScrollView.viewportTransform);
             _menuSettingsScrollView.ScrollTo(0f, false);
             RefreshReflectionMapsButton();
+            RefreshPluginUpdateButton();
 
             ParabolicFloorLightAnchorLifecycle parabolaLifecycle = _ferrofluidPreviewAnchor.gameObject.AddComponent<ParabolicFloorLightAnchorLifecycle>();
             parabolaLifecycle.Initialize(_parabolaUI);
@@ -224,6 +241,39 @@ namespace ChromaGLS.Settings
             FerrofluidSettingsAnchorLifecycle lifecycle = _ferrofluidPreviewAnchor.gameObject.AddComponent<FerrofluidSettingsAnchorLifecycle>();
             lifecycle.Initialize(_ferroUI);
 #endif
+        }
+
+        private async System.Threading.Tasks.Task InitializePluginUpdateButtonAsync()
+        {
+            AvailablePluginUpdate? update = await _updateCheck.CheckOnceAsync();
+            if (_disposed)
+                return;
+
+            _availableUpdate = update;
+            RefreshPluginUpdateButton();
+        }
+
+        private void RefreshPluginUpdateButton()
+        {
+            if (_pluginUpdateButton == null)
+                return;
+
+            bool available = PluginUpdateButtonVisible;
+            _pluginUpdateButton.SetActive(available);
+            if (!available)
+                return;
+
+            TMPro.TMP_Text? label = _pluginUpdateButton.GetComponentInChildren<TMPro.TMP_Text>(true);
+            if (label != null)
+                label.text = PluginUpdateButtonText;
+        }
+
+        [UsedImplicitly]
+        [UIAction("plugin-update-open")]
+        private void OpenPluginUpdate()
+        {
+            if (_availableUpdate != null)
+                Application.OpenURL(UpdateBannerPresenter.ReleasesPageUrl);
         }
 
         private void RefreshReflectionMapsButton()
@@ -262,6 +312,10 @@ namespace ChromaGLS.Settings
         [UsedImplicitly]
         [UIAction("ferro-open")]
         private void OpenFerroTweaks() => _ferroUI.Open(_ferrofluidPreviewAnchor);
+
+        [UsedImplicitly]
+        [UIAction("physics-open")]
+        private void OpenPhysicsTweaks() => _ferroUI.OpenPhysics(_ferrofluidPreviewAnchor);
 
         [UsedImplicitly]
         [UIAction("performance-open")]

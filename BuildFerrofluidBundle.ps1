@@ -24,6 +24,7 @@ $SourceInputs = @(
     [pscustomobject]@{ Key = "surface-shader"; Path = (Join-Path $ProjectPath "Assets/FerrofluidSurface.shader") },
     [pscustomobject]@{ Key = "floor-shadow-shader"; Path = (Join-Path $ProjectPath "Assets/FerrofluidFloorShadow.shader") },
     [pscustomobject]@{ Key = "enclosure-grid-shader"; Path = (Join-Path $ProjectPath "Assets/FerrofluidEnclosureGrid.shader") },
+    [pscustomobject]@{ Key = "secondary-pointer-shader"; Path = (Join-Path $ProjectPath "Assets/FerrofluidSecondaryPointer.shader") },
     [pscustomobject]@{ Key = "parabolic-floor-reflection-shader"; Path = (Join-Path $ProjectPath "Assets/ParabolicFloorReflection.shader") },
     [pscustomobject]@{ Key = "menu-light-core-occlusion-shader"; Path = (Join-Path $ProjectPath "Assets/MenuLightCoreOcclusion.shader") },
     [pscustomobject]@{ Key = "menu-light-cube-spill-shader"; Path = (Join-Path $ProjectPath "Assets/MenuLightCubeSpill.shader") },

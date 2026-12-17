@@ -54,6 +54,13 @@ namespace ChromaGLS.Settings
 
         internal int ColliderInstanceId { get; }
 
+        internal void SetFriction(float friction)
+        {
+            float clamped = Mathf.Clamp01(friction);
+            _material.dynamicFriction = clamped;
+            _material.staticFriction = clamped;
+        }
+
         public void Dispose()
         {
             if (_collider != null)

@@ -811,8 +811,8 @@ namespace ChromaGLS.FerrofluidBundle
                 object config = FerrofluidValidationRuntime.CreateConfig();
                 _fluid = new FerrofluidValidationRuntime("RoundedCube", config, spikesAllowed: spikes);
                 _stationary = new FerrofluidValidationRuntime("RoundedCube", config, spikesAllowed: spikes);
-                Material simulationMaterial = (Material)_fluid.Get("_simulationMaterial");
-                Debug.Log($"[FerrofluidFloorContactValidation] default fluid elasticity={simulationMaterial.GetFloat("_Elasticity"):F4} damping={simulationMaterial.GetFloat("_Damping"):F4} homeElasticity={simulationMaterial.GetFloat("_PrimitiveHomeElasticityGain"):F4} homeDamping={simulationMaterial.GetFloat("_PrimitiveHomeDampingGain"):F4}");
+                if (_fluid.Get("_simulationMaterial") is Material simulationMaterial)
+                    Debug.Log($"[FerrofluidFloorContactValidation] default fluid elasticity={simulationMaterial.GetFloat("_Elasticity"):F4} damping={simulationMaterial.GetFloat("_Damping"):F4} homeElasticity={simulationMaterial.GetFloat("_PrimitiveHomeElasticityGain"):F4} homeDamping={simulationMaterial.GetFloat("_PrimitiveHomeDampingGain"):F4}");
                 Transform root = ((Component)_fluid.Get("_renderer")).transform;
                 Transform stationaryRoot = ((Component)_stationary.Get("_renderer")).transform;
                 root.localScale = stationaryRoot.localScale = Vector3.one * 0.55f;
@@ -845,7 +845,7 @@ namespace ChromaGLS.FerrofluidBundle
                         simulation.Invoke("RenderPrimitiveDeformation");
                 }
 
-                _homes = _fluid.ReadHomes();
+                _homes = spikes ? _fluid.ReadHomes() : Array.Empty<Vector3>();
                 _normals = new Vector3[_homes.Length];
                 _upperFace = new bool[_homes.Length];
                 for (int index = 0; index < _homes.Length; index++)
@@ -907,10 +907,20 @@ namespace ChromaGLS.FerrofluidBundle
                 _stationary.Invoke("SetPrimitiveMotion", Vector3.zero, Vector3.zero);
                 _fluid.Invoke("AdvancePrimitiveSimulation", dt);
                 _stationary.Invoke("AdvancePrimitiveSimulation", dt);
-                _fluid.Invoke("RenderPrimitiveDeformation");
-                _stationary.Invoke("RenderPrimitiveDeformation");
-                Vector3[] sites = _fluid.ReadSitePositions();
-                Vector3[] control = _stationary.ReadSitePositions();
+                Vector3[] sites;
+                Vector3[] control;
+                if (_trackTips)
+                {
+                    _fluid.Invoke("RenderPrimitiveDeformation");
+                    _stationary.Invoke("RenderPrimitiveDeformation");
+                    sites = _fluid.ReadSitePositions();
+                    control = _stationary.ReadSitePositions();
+                }
+                else
+                {
+                    sites = Array.Empty<Vector3>();
+                    control = Array.Empty<Vector3>();
+                }
                 Vector3[] surface = ReadSurface(_fluid);
                 Vector3[] controlSurface = ReadSurface(_stationary);
                 for (int index = 0; index < sites.Length; index++)
@@ -1070,7 +1080,8 @@ namespace ChromaGLS.FerrofluidBundle
                 Debug.Log($"[FerrofluidFloorContactValidation] {label}: stop={_stopStep}, particleMotion={PostStopMotion:F6}m, renderedSurfaceMotion={PostStopSurfaceMotion:F6}m, meanSurfaceMotion={PostStopMeanSurfaceMotion:F6}m, travel={MaximumTravel:F6} local");
                 AssertTrue(_bounded, $"{label}: fluid must stay finite and within its existing .5-local travel bound");
                 AssertTrue(_stopStep >= 0 && _stopStep < 135, $"{label}: body must stop early enough to test continued fluid motion");
-                AssertTrue(PostStopMotion >= 0.005f, $"{label}: upper-face fluid must continue moving at least 5mm after the core stops ({PostStopMotion:F6}m)");
+                if (_trackTips)
+                    AssertTrue(PostStopMotion >= 0.005f, $"{label}: upper-face fluid must continue moving at least 5mm after the core stops ({PostStopMotion:F6}m)");
                 AssertTrue(PostStopSurfaceMotion >= 0.003f, $"{label}: rendered slosh must move at least 3mm after the core stops ({PostStopSurfaceMotion:F6}m)");
                 AssertTrue(PostStopMeanSurfaceMotion >= 0.001f, $"{label}: mean rendered motion across the upper face must reach 1mm, not just one moving sample ({PostStopMeanSurfaceMotion:F6}m)");
             }

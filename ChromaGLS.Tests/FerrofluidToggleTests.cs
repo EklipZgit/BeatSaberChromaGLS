@@ -1397,6 +1397,7 @@ internal sealed class FerrofluidToggleTests
                 || property.Name == "FluidSphereEnabled"
                 || property.Name == "FerrofluidReflectionMapsDeclined"
                 || property.Name == "DeclinedReflectionPackUpdateVersion"
+                || property.Name == "IgnoredPluginUpdateVersion"
                 || property.Name == "ReflectionsQuality"
                 || property.Name == "ReflectionsQualityInitialized"
                 || property.Name == "MenuLightsJson"

@@ -14,7 +14,9 @@ namespace ChromaGLS.FerrofluidBundle
         private static readonly List<string> Failures = new();
         private static readonly List<FerrofluidValidationRuntime> RuntimeFixtures = new();
 
-        public static void Run()
+        public static void Run() => FerrofluidValidationRunner.RunImmediate(RunCore);
+
+        private static void RunCore()
         {
             Failures.Clear();
             List<UnityEngine.Object> resources = new();
@@ -60,12 +62,11 @@ namespace ChromaGLS.FerrofluidBundle
                 }
 
                 Debug.Log("[FerrofluidMomentumValidation] PASS: surface momentum persists through the integrator.");
-                EditorApplication.Exit(0);
+                return;
             }
             catch (Exception exception)
             {
-                Debug.LogException(exception);
-                EditorApplication.Exit(1);
+                throw;
             }
             finally
             {
@@ -96,22 +97,24 @@ namespace ChromaGLS.FerrofluidBundle
             }
         }
 
-        public static void RunHeight()
+        public static void RunHeight() => FerrofluidValidationRunner.RunImmediate(RunHeightCore);
+
+        private static void RunHeightCore()
         {
             Failures.Clear();
             ValidateHeightResponse();
-            foreach (string failure in Failures)
-                Debug.LogError(failure);
-            EditorApplication.Exit(Failures.Count == 0 ? 0 : 1);
+            if (Failures.Count > 0)
+                throw new Exception($"{Failures.Count} height cases failed: {string.Join(" | ", Failures)}");
         }
 
-        public static void RunTips()
+        public static void RunTips() => FerrofluidValidationRunner.RunImmediate(RunTipsCore);
+
+        private static void RunTipsCore()
         {
             Failures.Clear();
             ValidateTipMomentum();
-            foreach (string failure in Failures)
-                Debug.LogError(failure);
-            EditorApplication.Exit(Failures.Count == 0 ? 0 : 1);
+            if (Failures.Count > 0)
+                throw new Exception($"{Failures.Count} tip momentum cases failed: {string.Join(" | ", Failures)}");
         }
 
         private static void ValidateTipMomentum()

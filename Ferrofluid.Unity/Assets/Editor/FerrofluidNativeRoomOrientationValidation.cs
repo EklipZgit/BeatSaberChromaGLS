@@ -135,10 +135,10 @@ namespace ChromaGLS.FerrofluidBundle
                 {
                     surface.SetFloat("_SurfaceShapeMode", shape);
                     Shader.SetGlobalTexture("_FerrofluidRoomEnvironment", on);
-                    Color shadedOn = FerrofluidEnvironmentReflectionValidation.Sample(surface, Vector3.forward, worldRay);
-                    Color mirroredOn = FerrofluidEnvironmentReflectionValidation.Sample(surface, Vector3.forward, mirroredRay);
+                    Color shadedOn = FerrofluidValidationRuntime.Sample(surface, Vector3.forward, worldRay);
+                    Color mirroredOn = FerrofluidValidationRuntime.Sample(surface, Vector3.forward, mirroredRay);
                     Shader.SetGlobalTexture("_FerrofluidRoomEnvironment", off);
-                    Color shadedOff = FerrofluidEnvironmentReflectionValidation.Sample(surface, Vector3.forward, worldRay);
+                    Color shadedOff = FerrofluidValidationRuntime.Sample(surface, Vector3.forward, worldRay);
                     Debug.Log($"[FerrofluidNativeRoomOrientationValidation] seam shape={shape} on={shadedOn:F4} expectedOn={shadedExpectedOn:F4} off={shadedOff:F4} expectedOff={shadedExpectedOff:F4} mirroredOn={mirroredOn:F4}");
                     if (!Close(shadedOn, shadedExpectedOn, seamOnTol))
                         throw new Exception($"Production seam shape={shape} on-state sampled {shadedOn:F4} at the above-floor E ray, expected {shadedExpectedOn:F4}.");

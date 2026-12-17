@@ -30,7 +30,9 @@ namespace ChromaGLS.FerrofluidBundle
             internal List<Object> Resources = new();
         }
 
-        public static void Run()
+        public static void Run() => FerrofluidValidationRunner.RunImmediate(RunCore);
+
+        private static void RunCore()
         {
             Failures.Clear();
             SimulationMode previousMode = Physics.simulationMode;

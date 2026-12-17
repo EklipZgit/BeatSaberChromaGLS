@@ -29,7 +29,14 @@ namespace ChromaGLS.Updates
             _check = new Lazy<Task<AvailablePluginUpdate?>>(() => CheckAsync(fetchRelease, installedVersion, gameVersion, debugBuild));
         }
 
+        internal bool IsBannerDismissedForSession { get; private set; }
+
         public Task<AvailablePluginUpdate?> CheckOnceAsync() => _check.Value;
+
+        internal void DismissBannerForSession()
+        {
+            IsBannerDismissedForSession = true;
+        }
 
         internal static async Task<string> FetchLatestReleaseAsync()
         {

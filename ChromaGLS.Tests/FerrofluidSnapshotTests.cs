@@ -415,7 +415,7 @@ internal sealed class FerrofluidSnapshotTests
 
         JArray spikes = (JArray)decode.Invoke(
             null,
-            [sphereShape, 2, state, rest, spring, siteSurface, siteDeformation, siteBulge, 0.2f, 0f, null])!;
+            [sphereShape, 2, state, rest, spring, null, siteSurface, siteDeformation, siteBulge, 0.2f, 0f, null])!;
 
         Assert.That(spikes.Count, Is.EqualTo(2));
         JToken first = spikes[0];
@@ -460,7 +460,7 @@ internal sealed class FerrofluidSnapshotTests
 
         JArray spikes = (JArray)decode.Invoke(
             null,
-            [torusShape, 1, state, null, null, null, null, null, 0.15f, 0f, torusChart])!;
+            [torusShape, 1, state, null, null, null, null, null, null, 0.15f, 0f, torusChart])!;
 
         JToken spike = spikes[0];
         float[] basePosition = spike["localBasePosition"]!.Values<float>().ToArray();

@@ -17,6 +17,9 @@ namespace ChromaGLS.Settings
         private readonly List<PhysicsRaycasterWithCache> _trackedRaycasters = new(4);
         private int _bodyCount;
         private bool _disposed;
+#if !V1_29_1
+        private float _wallFriction = FerrofluidGrabPhysics.WallFriction;
+#endif
         private FerrofluidCameraCollision? _cameraCollision;
         private bool _cameraCollisionConfigured;
         private FerrofluidMenuNoteContacts? _noteContacts;
@@ -49,9 +52,19 @@ namespace ChromaGLS.Settings
         internal int ConfigureEnclosure(FerrofluidGrabEnclosure enclosure)
         {
             _enclosureContacts ??= new FerrofluidEnclosureContacts(this, enclosure);
+            _enclosureContacts.SetFriction(_wallFriction);
             return _enclosureContacts.ColliderInstanceId;
         }
+
 #endif
+
+        internal void ConfigureWallFriction(float friction)
+        {
+#if !V1_29_1
+            _wallFriction = Mathf.Clamp01(friction);
+            _enclosureContacts?.SetFriction(_wallFriction);
+#endif
+        }
 
         internal void Register(FerrofluidGrabbable body)
         {
@@ -117,6 +130,11 @@ namespace ChromaGLS.Settings
             float subDt = deltaTime / stepCount;
             float subUnscaledDt = unscaledDeltaTime / stepCount;
             float stepStart = sampleTime - unscaledDeltaTime;
+#if !V1_29_1
+            float previousBounceThreshold = Physics.bounceThreshold;
+            for (int i = 0; i < _bodyCount; i++)
+                _bodies[i]!.SetNativeBounceThreshold(previousBounceThreshold);
+#endif
 #if !PRE_V1_40_8
             // Beat Saber disables collision callbacks globally. Enable them for our local scene,
             // then restore the game's setting before any other scene can simulate.
@@ -125,6 +143,11 @@ namespace ChromaGLS.Settings
                 Physics.invokeCollisionCallbacks = true;
             try
             {
+#endif
+#if !V1_29_1
+            try
+            {
+                Physics.bounceThreshold = Mathf.Min(previousBounceThreshold, FerrofluidGrabPhysics.MinimumWallBounceThreshold);
 #endif
 #pragma warning disable SA1137 // Elements should have the same indentation
                 for (int i = 0; i < stepCount; i++)
@@ -148,6 +171,13 @@ namespace ChromaGLS.Settings
                     }
                 }
 #pragma warning restore SA1137
+#if !V1_29_1
+            }
+            finally
+            {
+                Physics.bounceThreshold = previousBounceThreshold;
+            }
+#endif
 #if !PRE_V1_40_8
             }
             finally
@@ -170,14 +200,35 @@ namespace ChromaGLS.Settings
                 _bodies[i]!.RenderPhysicsPose(alpha);
         }
 
+        // Probe only registered grabbable toy colliders; static enclosure walls, floor, camera,
+        // menu-light, and note-contact proxies in this isolated scene must never block menu UI.
         internal bool Raycast(Ray ray, out RaycastHit hit, float distance, int mask)
-            => _physicsScene.Raycast(
-                ray.origin,
-                ray.direction,
-                out hit,
-                distance,
-                mask,
-                QueryTriggerInteraction.UseGlobal);
+        {
+            hit = default;
+            if (distance <= 0f || _bodyCount == 0)
+                return false;
+
+            bool found = false;
+            float bestDistance = distance;
+            for (int i = 0; i < _bodyCount; i++)
+            {
+                Collider? collider = _bodies[i]!.BodyCollider;
+                if (collider == null || !collider.enabled || !collider.gameObject.activeInHierarchy)
+                    continue;
+                if ((mask & (1 << collider.gameObject.layer)) == 0)
+                    continue;
+                if (!collider.Raycast(ray, out RaycastHit candidate, bestDistance))
+                    continue;
+                if (found && candidate.distance >= bestDistance)
+                    continue;
+
+                hit = candidate;
+                bestDistance = candidate.distance;
+                found = true;
+            }
+
+            return found;
+        }
 
         internal void TrackRaycaster(PhysicsRaycasterWithCache instance)
         {

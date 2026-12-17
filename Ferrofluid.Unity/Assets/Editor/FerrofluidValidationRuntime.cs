@@ -248,5 +248,33 @@ namespace ChromaGLS.FerrofluidBundle
                     _owned.Add((Object)value);
             }
         }
+
+        // Reflection-validations share this single-texel probe: align the capture normal with the
+        // reflection direction and read the center pixel of a world-reflection capture.
+        internal static Color Sample(Material material, Vector3 eye, Vector3 reflectedDirection)
+        {
+            Vector3 normal = eye + reflectedDirection;
+            if (normal.sqrMagnitude < 0.000001f)
+            {
+                Vector3 axis = Mathf.Abs(eye.y) < 0.9f
+                    ? Vector3.up
+                    : Vector3.right;
+                normal = Vector3.Cross(eye, axis);
+            }
+
+            normal.Normalize();
+            material.SetVector("_ValidationCameraPosition", eye);
+            material.SetFloat("_ValidationOutput", 2f);
+            Color[] pixels = FerrofluidShadingValidation.Capture(
+                material,
+                normal,
+                normal,
+                0f,
+                0f,
+                "world-reflection",
+                16,
+                false);
+            return pixels[pixels.Length / 2];
+        }
     }
 }

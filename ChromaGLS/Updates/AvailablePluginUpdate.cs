@@ -15,6 +15,7 @@ namespace ChromaGLS.Updates
         private const string DraftKey = "draft";
         private const string PrereleaseKey = "prerelease";
         private const string AssetsKey = "assets";
+        private const string BodyKey = "body";
         private const string AssetNameKey = "name";
         private const string ReleasePagePrefix = "https://github.com/EklipZgit/BeatSaberChromaGLS/releases/tag/";
 
@@ -22,11 +23,12 @@ namespace ChromaGLS.Updates
         private static readonly Regex GameArchiveName = new(@"^ChromaGLS-.+-bs(?<version>\d+\.\d+\.\d+)(?:-[0-9a-fA-F]+)?\.zip$");
         private static readonly Regex VersionPrefix = new(@"^(?<version>\d+\.\d+\.\d+)(?<prerelease>-[0-9A-Za-z.-]+)?(?:[+_].*)?$");
 
-        private AvailablePluginUpdate(string installedVersion, string version, string releaseUrl)
+        private AvailablePluginUpdate(string installedVersion, string version, string releaseUrl, string patchNotes)
         {
             InstalledVersion = installedVersion;
             Version = version;
             ReleaseUrl = releaseUrl;
+            PatchNotes = patchNotes;
         }
 
         public string InstalledVersion { get; }
@@ -34,6 +36,8 @@ namespace ChromaGLS.Updates
         public string Version { get; }
 
         public string ReleaseUrl { get; }
+
+        public string PatchNotes { get; }
 
         public static AvailablePluginUpdate? Evaluate(
             JObject release,
@@ -45,6 +49,8 @@ namespace ChromaGLS.Updates
                 return null;
 
             string releaseUrl = release.Value<string>(ReleaseUrlKey) ?? string.Empty;
+            string rawBody = release.Value<string>(BodyKey) ?? string.Empty;
+            string patchNotes = rawBody.Replace("\r\n", "\n").Replace('\r', '\n').Trim();
             Match tag = ReleaseTag.Match(release.Value<string>(TagNameKey) ?? string.Empty);
             Match installed = VersionPrefix.Match(installedVersion);
             Match game = VersionPrefix.Match(gameVersion);
@@ -83,7 +89,7 @@ namespace ChromaGLS.Updates
             if (oldestGameVersion == null || currentGameVersion < oldestGameVersion)
                 return null;
 
-            return new AvailablePluginUpdate(installed.Groups["version"].Value + installed.Groups["prerelease"].Value, tag.Groups["version"].Value, releaseUrl);
+            return new AvailablePluginUpdate(installed.Groups["version"].Value + installed.Groups["prerelease"].Value, tag.Groups["version"].Value, releaseUrl, patchNotes);
         }
     }
 }

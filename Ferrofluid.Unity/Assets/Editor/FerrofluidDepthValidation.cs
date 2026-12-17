@@ -32,7 +32,9 @@ namespace ChromaGLS.FerrofluidBundle
             internal List<Object> Resources = new();
         }
 
-        public static void Run()
+        public static void Run() => FerrofluidValidationRunner.RunImmediate(RunCore);
+
+        private static void RunCore()
         {
             Failures.Clear();
             SimulationMode previousMode = Physics.simulationMode;
@@ -98,12 +100,11 @@ namespace ChromaGLS.FerrofluidBundle
                     throw new Exception($"{Failures.Count} depth cases failed: {string.Join(" | ", Failures)}");
 
                 Debug.Log("[FerrofluidDepthValidation] PASS: depth direction, ramp, cadence, clears, and pivot tracking verified.");
-                EditorApplication.Exit(0);
+                return;
             }
             catch (Exception exception)
             {
-                Debug.LogException(exception);
-                EditorApplication.Exit(1);
+                throw;
             }
             finally
             {

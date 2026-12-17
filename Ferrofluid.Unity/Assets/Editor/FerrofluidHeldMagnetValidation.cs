@@ -20,7 +20,9 @@ namespace ChromaGLS.FerrofluidBundle
         private static void Set(Type type, object instance, string name, object value) =>
             type.GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(instance, value);
 
-        public static void Run()
+        public static void Run() => FerrofluidValidationRunner.RunImmediate(RunCore);
+
+        private static void RunCore()
         {
             List<string> failures = new();
             SimulationMode previousMode = Physics.simulationMode;

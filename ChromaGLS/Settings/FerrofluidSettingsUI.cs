@@ -29,7 +29,10 @@ namespace ChromaGLS.Settings
         [UIObject("ferro-performance-modal")]
         private GameObject? _performanceModalObject;
 
-        private bool _performance;
+        [UIObject("ferro-physics-modal")]
+        private GameObject? _physicsModalObject;
+
+        private ModalKind _activeModal;
 
         internal FerrofluidSettingsUI(Config config)
             : this(config, Plugin.ApplyFerrofluidSettings)
@@ -40,6 +43,61 @@ namespace ChromaGLS.Settings
         {
             _config = config;
             _session = new FerrofluidTweakEditSession(config, apply);
+        }
+
+        private enum ModalKind
+        {
+            Tuning,
+            Physics,
+            Performance,
+        }
+
+        [UsedImplicitly]
+        [UIValue("ferrofluid-wall-lock-angle")]
+        public float WallLockAngle
+        {
+            get => _config.FerrofluidWallLockAngle;
+            set => Preview(config => config.FerrofluidWallLockAngle = Mathf.Clamp(value, 0f, 15f));
+        }
+
+        [UsedImplicitly]
+        [UIValue("ferrofluid-wall-restitution-scale")]
+        public float WallRestitutionScale
+        {
+            get => _config.FerrofluidWallRestitutionScale;
+            set => Preview(config => config.FerrofluidWallRestitutionScale = Mathf.Clamp(value, 0f, 1.5f));
+        }
+
+        [UsedImplicitly]
+        [UIValue("ferrofluid-wall-min-rebound-speed")]
+        public float WallMinimumReboundSpeed
+        {
+            get => _config.FerrofluidWallMinimumReboundSpeed;
+            set => Preview(config => config.FerrofluidWallMinimumReboundSpeed = Mathf.Clamp(value, 0f, 0.5f));
+        }
+
+        [UsedImplicitly]
+        [UIValue("ferrofluid-wall-friction")]
+        public float WallFriction
+        {
+            get => _config.FerrofluidWallFriction;
+            set => Preview(config => config.FerrofluidWallFriction = Mathf.Clamp01(value));
+        }
+
+        [UsedImplicitly]
+        [UIValue("ferrofluid-sphere-restitution")]
+        public float SphereRestitution
+        {
+            get => _config.FerrofluidSphereRestitution;
+            set => Preview(config => config.FerrofluidSphereRestitution = Mathf.Clamp01(value));
+        }
+
+        [UsedImplicitly]
+        [UIValue("ferrofluid-cube-restitution")]
+        public float CubeRestitution
+        {
+            get => _config.FerrofluidCubeRestitution;
+            set => Preview(config => config.FerrofluidCubeRestitution = Mathf.Clamp01(value));
         }
 
         [UsedImplicitly]
@@ -699,14 +757,6 @@ namespace ChromaGLS.Settings
         }
 
         [UsedImplicitly]
-        [UIValue("fluid-height-map-size")]
-        public float FluidHeightMapSize
-        {
-            get => _config.FluidHeightMapSize;
-            set => Preview(config => config.FluidHeightMapSize = Mathf.RoundToInt(value));
-        }
-
-        [UsedImplicitly]
         [UIValue("ferro-mesh-resolution")]
         public float FerroMeshResolution
         {
@@ -853,11 +903,13 @@ namespace ChromaGLS.Settings
             set => Preview(config => config.FerrofluidSurfaceSmoothing = Mathf.Clamp(Mathf.RoundToInt(value), 1, 6));
         }
 
-        internal void Open(RectTransform anchor) => OpenModal(anchor, false);
+        internal void Open(RectTransform anchor) => OpenModal(anchor, ModalKind.Tuning);
 
-        internal void OpenPerformance(RectTransform anchor) => OpenModal(anchor, true);
+        internal void OpenPhysics(RectTransform anchor) => OpenModal(anchor, ModalKind.Physics);
 
-        private void OpenModal(RectTransform anchor, bool performance)
+        internal void OpenPerformance(RectTransform anchor) => OpenModal(anchor, ModalKind.Performance);
+
+        private void OpenModal(RectTransform anchor, ModalKind modalKind)
         {
             if (_session.IsEditing)
                 return;
@@ -873,24 +925,30 @@ namespace ChromaGLS.Settings
                 return;
 
             _previewAnchor = anchor;
-            if (performance)
+            if (modalKind == ModalKind.Physics)
+                OpenPhysicsSession(() => _parserParams.EmitEvent("show-physics"));
+            else if (modalKind == ModalKind.Performance)
                 OpenPerformanceSession(() => _parserParams.EmitEvent("show-performance"));
             else
                 OpenSession(() => _parserParams.EmitEvent("show-ferro"));
             ChromaGlsRequirementEffect.CreatePreview(anchor);
         }
 
-        internal void OpenSession(Action showModal) => OpenSessionWith(showModal, false);
+        internal void OpenSession(Action showModal) => OpenSessionWith(showModal, ModalKind.Tuning);
 
-        internal void OpenPerformanceSession(Action showModal) => OpenSessionWith(showModal, true);
+        internal void OpenPhysicsSession(Action showModal) => OpenSessionWith(showModal, ModalKind.Physics);
 
-        private void OpenSessionWith(Action showModal, bool performance)
+        internal void OpenPerformanceSession(Action showModal) => OpenSessionWith(showModal, ModalKind.Performance);
+
+        private void OpenSessionWith(Action showModal, ModalKind modalKind)
         {
             // The first native ModalView.Show briefly disables the modal (SetupView),
             // which fires CloseWithoutSaving; the show must precede the editing snapshot.
             showModal();
-            _performance = performance;
-            if (performance)
+            _activeModal = modalKind;
+            if (modalKind == ModalKind.Physics)
+                _session.OpenPhysics();
+            else if (modalKind == ModalKind.Performance)
                 _session.OpenPerformance();
             else
                 _session.OpenTuning();
@@ -922,6 +980,7 @@ namespace ChromaGLS.Settings
         private void TeardownModal()
         {
             DestroyModal(ref _modalObject);
+            DestroyModal(ref _physicsModalObject);
             DestroyModal(ref _performanceModalObject);
             _parserParams = null;
             if (_markupRoot != null)
@@ -959,6 +1018,8 @@ namespace ChromaGLS.Settings
 #endif
             if (_modalObject != null)
                 _modalObject.AddComponent<FerrofluidSettingsAnchorLifecycle>().Initialize(this);
+            if (_physicsModalObject != null)
+                _physicsModalObject.AddComponent<FerrofluidSettingsAnchorLifecycle>().Initialize(this);
             if (_performanceModalObject != null)
                 _performanceModalObject.AddComponent<FerrofluidSettingsAnchorLifecycle>().Initialize(this);
         }
@@ -968,12 +1029,25 @@ namespace ChromaGLS.Settings
             if (_previewAnchor != null)
                 ChromaGlsRequirementEffect.RemovePreview(_previewAnchor);
 
-            _parserParams?.EmitEvent(_performance ? "hide-performance" : "hide-ferro");
+            string hideEvent = _activeModal == ModalKind.Physics
+                ? "hide-physics"
+                : _activeModal == ModalKind.Performance
+                    ? "hide-performance"
+                    : "hide-ferro";
+            _parserParams?.EmitEvent(hideEvent);
         }
 
         [UsedImplicitly]
         private string FormatCornerGrip(float value)
             => value.ToString("F5", CultureInfo.InvariantCulture);
+
+        [UsedImplicitly]
+        private string FormatDegrees(float value)
+            => value.ToString("F2", CultureInfo.InvariantCulture) + "°";
+
+        [UsedImplicitly]
+        private string FormatSpeed(float value)
+            => value.ToString("F2", CultureInfo.InvariantCulture) + " m/s";
 
         [UsedImplicitly]
         private string FormatSmoothingDistance(float value)

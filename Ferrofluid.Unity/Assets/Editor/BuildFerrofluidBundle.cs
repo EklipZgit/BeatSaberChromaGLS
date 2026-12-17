@@ -14,6 +14,7 @@ namespace ChromaGLS.FerrofluidBundle
         private const string SurfaceShaderPath = "Assets/FerrofluidSurface.shader";
         private const string FloorShadowShaderPath = "Assets/FerrofluidFloorShadow.shader";
         private const string EnclosureGridShaderPath = "Assets/FerrofluidEnclosureGrid.shader";
+        private const string SecondaryPointerShaderPath = "Assets/FerrofluidSecondaryPointer.shader";
         private const string ParabolicFloorReflectionShaderPath = "Assets/ParabolicFloorReflection.shader";
         private const string MenuLightCoreOcclusionShaderPath = "Assets/MenuLightCoreOcclusion.shader";
         private const string MenuLightCubeSpillShaderPath = "Assets/MenuLightCubeSpill.shader";
@@ -23,7 +24,9 @@ namespace ChromaGLS.FerrofluidBundle
         private const string EnvironmentPath = GeneratedAssetDirectory + "/env-map-01.jpg";
 
         // Beat Saber cannot compile ShaderLab at runtime, so this deterministic editor entry point packages the HLSL and its two authoritative lookup textures into one Windows bundle.
-        public static void BuildWindows()
+        public static void BuildWindows() => FerrofluidValidationRunner.RunImmediate(BuildWindowsCore, nameof(BuildFerrofluidBundle));
+
+        private static void BuildWindowsCore()
         {
             if (PlayerSettings.colorSpace != ColorSpace.Linear)
                 throw new InvalidOperationException("Build the ferrofluid bundle in Linear color space to preserve the captured HDR radiance used by Beat Saber.");
@@ -48,6 +51,7 @@ namespace ChromaGLS.FerrofluidBundle
             ValidateShader(SurfaceShaderPath);
             ValidateShader(FloorShadowShaderPath);
             ValidateShader(EnclosureGridShaderPath);
+            ValidateShader(SecondaryPointerShaderPath);
             ValidateShader(ParabolicFloorReflectionShaderPath);
             ValidateShader(MenuLightCoreOcclusionShaderPath);
             ValidateShader(MenuLightCubeSpillShaderPath);
@@ -65,6 +69,7 @@ namespace ChromaGLS.FerrofluidBundle
                     SurfaceShaderPath,
                     FloorShadowShaderPath,
                     EnclosureGridShaderPath,
+                    SecondaryPointerShaderPath,
                     ParabolicFloorReflectionShaderPath,
                     MenuLightCoreOcclusionShaderPath,
                     MenuLightCubeSpillShaderPath,

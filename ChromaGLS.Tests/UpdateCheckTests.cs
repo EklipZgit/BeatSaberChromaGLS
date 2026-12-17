@@ -66,6 +66,310 @@ internal sealed class UpdateCheckTests
     }
 
     [Test]
+    public void ExtractsAndNormalizesReleasePatchNotes()
+    {
+        JObject release = Release();
+        release["body"] = "  First line\r\nSecond line\rThird line\n\n  ";
+        object? update = Evaluate(release, "1.0.2", "1.37.1", false);
+        Assert.That(update, Is.Not.Null);
+        Assert.That(Property(update!, "PatchNotes"), Is.EqualTo("First line\nSecond line\nThird line"));
+    }
+
+    [Test]
+    public void MissingOrNullReleasePatchNotesEvaluateToEmptyText()
+    {
+        object? missing = Evaluate(Release(), "1.0.2", "1.37.1", false);
+        Assert.That(missing, Is.Not.Null);
+        Assert.That(Property(missing!, "PatchNotes"), Is.EqualTo(string.Empty));
+
+        JObject release = Release();
+        release["body"] = null;
+        object? nullBody = Evaluate(release, "1.0.2", "1.37.1", false);
+        Assert.That(nullBody, Is.Not.Null);
+        Assert.That(Property(nullBody!, "PatchNotes"), Is.EqualTo(string.Empty));
+    }
+
+    [Test]
+    public async Task UpdateBannerExposesVersionAndPatchNoteText()
+    {
+        JObject release = Release();
+        release["body"] = "Hover notes\nwith details";
+        object presenter = CreatePresenter(CreateChecker(() => Task.FromResult(release.ToString())), _ => { }, _ => { });
+        await InitializeBanner(presenter);
+
+        Assert.That(BannerProperty(presenter, "VersionText"), Is.EqualTo("1.0.2 -> 1.0.3"));
+        Assert.That(BannerProperty(presenter, "UpdateVersion"), Is.EqualTo("1.0.3"));
+        Assert.That(BannerProperty(presenter, "PatchNotesHeaderText"), Is.EqualTo("ChromaGLS 1.0.3 Patch Notes"));
+        Assert.That(BannerProperty(presenter, "PatchNotesBodyText"), Is.EqualTo("Hover notes\nwith details"));
+        Assert.That(BannerProperty(presenter, "IsUpdateAvailable"), Is.EqualTo(true));
+        Assert.That(BannerProperty(presenter, "IsCurrentUpdateIgnored"), Is.EqualTo(false));
+    }
+
+    [Test]
+    public async Task UpdateBannerPatchNotesUseFallbackForEmptyReleaseBody()
+    {
+        object presenter = CreatePresenter(CreateChecker(() => Task.FromResult(Release().ToString())), _ => { }, _ => { });
+        await InitializeBanner(presenter);
+        Assert.That(BannerProperty(presenter, "PatchNotesBodyText"), Is.EqualTo("No patch notes provided for this release."));
+    }
+
+    [Test]
+    public async Task IgnoreCurrentVersionPersistsHidesAndOnlySuppressesThatVersion()
+    {
+        object config = NewConfig();
+        string IgnoredVersion() => (string)config.GetType().GetProperty("IgnoredPluginUpdateVersion")!.GetValue(config)!;
+        void SetIgnoredVersion(string version) => config.GetType().GetProperty("IgnoredPluginUpdateVersion")!.SetValue(config, version);
+        List<bool> shown = new();
+        List<bool> patchNotesShown = new();
+        List<string> opened = new();
+        object presenter = CreatePresenter(
+            CreateChecker(() => Task.FromResult(Release().ToString())),
+            shown.Add,
+            opened.Add,
+            patchNotesShown.Add,
+            IgnoredVersion,
+            SetIgnoredVersion);
+        SetBannerMenuActive(presenter, true);
+        await InitializeBanner(presenter);
+        SetBannerHovered(presenter, true);
+        Assert.That(shown, Is.EqualTo(new[] { true }));
+        Assert.That(patchNotesShown, Is.EqualTo(new[] { true }));
+
+        IgnoreBannerUpdate(presenter);
+
+        Assert.That(IgnoredVersion(), Is.EqualTo("1.0.3"), "Ignoring must persist the exact target version.");
+        Assert.That(BannerProperty(presenter, "IsCurrentUpdateIgnored"), Is.EqualTo(true));
+        Assert.That(patchNotesShown, Is.EqualTo(new[] { true, false }), "Ignoring must close the hover window immediately.");
+        Assert.That(shown, Is.EqualTo(new[] { true, false }), "Ignoring must hide the banner immediately.");
+        OpenBannerReleases(presenter);
+        Assert.That(opened, Is.Empty, "The release link remains blocked after the version is ignored.");
+
+        List<bool> sameVersionShown = new();
+        object sameVersionPresenter = CreatePresenter(
+            CreateChecker(() => Task.FromResult(Release().ToString())),
+            sameVersionShown.Add,
+            _ => { },
+            null,
+            IgnoredVersion,
+            SetIgnoredVersion);
+        SetBannerMenuActive(sameVersionPresenter, true);
+        await InitializeBanner(sameVersionPresenter);
+        Assert.That(sameVersionShown, Is.Empty, "A later menu session must not resurrect the ignored version.");
+
+        JObject newerRelease = Release();
+        newerRelease["tag_name"] = "v1.0.4";
+        newerRelease["html_url"] = "https://github.com/EklipZgit/BeatSaberChromaGLS/releases/tag/v1.0.4";
+        List<bool> newerVersionShown = new();
+        object newerVersionPresenter = CreatePresenter(
+            CreateChecker(() => Task.FromResult(newerRelease.ToString())),
+            newerVersionShown.Add,
+            _ => { },
+            null,
+            IgnoredVersion,
+            SetIgnoredVersion);
+        SetBannerMenuActive(newerVersionPresenter, true);
+        await InitializeBanner(newerVersionPresenter);
+        Assert.That(newerVersionShown, Is.EqualTo(new[] { true }), "A newer version must ignore the older persisted ignore entry.");
+    }
+
+    [Test]
+    public async Task PatchNotesHoverTogglesCleanlyWithoutDuplicateCallbacks()
+    {
+        List<bool> patchNotesShown = new();
+        object presenter = CreatePresenter(
+            CreateChecker(() => Task.FromResult(Release().ToString())),
+            _ => { },
+            _ => { },
+            patchNotesShown.Add);
+        SetBannerMenuActive(presenter, true);
+        await InitializeBanner(presenter);
+
+        SetBannerHovered(presenter, true);
+        SetBannerHovered(presenter, true);
+        Assert.That(patchNotesShown, Is.EqualTo(new[] { true }), "Repeated banner hover must not duplicate the hover window.");
+
+        SetBannerHovered(presenter, false);
+        Assert.That(patchNotesShown, Is.EqualTo(new[] { true, false }), "Leaving the banner must hide the hover window immediately.");
+    }
+
+    [Test]
+    public async Task PatchNotesHoverIgnoresHiddenBannerAndStopsOnDeactivateAndDispose()
+    {
+        List<string> events = new();
+        object presenter = CreatePresenter(
+            CreateChecker(() => Task.FromResult(Release().ToString())),
+            visible => events.Add("banner:" + visible),
+            _ => { },
+            visible => events.Add("patch:" + visible));
+        await InitializeBanner(presenter);
+        SetBannerHovered(presenter, true);
+        Assert.That(events, Is.Empty, "Hovering while the banner is hidden must do nothing.");
+
+        SetBannerMenuActive(presenter, true);
+        SetBannerHovered(presenter, true);
+        Assert.That(events, Is.EqualTo(new[] { "banner:True", "patch:True" }));
+        SetBannerMenuActive(presenter, false);
+        Assert.That(events, Is.EqualTo(new[] { "banner:True", "patch:True", "patch:False", "banner:False" }), "Deactivation must close the hover window before or with the banner.");
+
+        SetBannerMenuActive(presenter, true);
+        SetBannerHovered(presenter, true);
+        DisposeBanner(presenter);
+        Assert.That(events, Is.EqualTo(new[]
+        {
+            "banner:True",
+            "patch:True",
+            "patch:False",
+            "banner:False",
+            "banner:True",
+            "patch:True",
+            "patch:False",
+            "banner:False",
+        }), "Disposal must close the hover window before or with the banner.");
+    }
+
+    [Test]
+    public async Task DismissForSessionPersistsAcrossMenuRecreationButNotRestart()
+    {
+        List<string> persistedIgnoredVersions = new();
+        List<bool> patchNotesShown = new();
+        List<bool> shown = new();
+        List<string> opened = new();
+        object checker = CreateChecker(() => Task.FromResult(Release().ToString()));
+        object presenter = CreatePresenter(
+            checker,
+            shown.Add,
+            opened.Add,
+            patchNotesShown.Add,
+            () => string.Empty,
+            persistedIgnoredVersions.Add);
+        SetBannerMenuActive(presenter, true);
+        await InitializeBanner(presenter);
+        SetBannerHovered(presenter, true);
+        Assert.That(shown, Is.EqualTo(new[] { true }));
+        Assert.That(patchNotesShown, Is.EqualTo(new[] { true }));
+
+        DismissBannerForSession(presenter);
+
+        Assert.That(shown, Is.EqualTo(new[] { true, false }), "Dismissing must hide the banner immediately.");
+        Assert.That(patchNotesShown, Is.EqualTo(new[] { true, false }), "Dismissing must close the hover window immediately.");
+        Assert.That(persistedIgnoredVersions, Is.Empty, "Session dismissal must not write the persisted ignored-version setting.");
+        Assert.That(BannerProperty(presenter, "IsDismissedForSession"), Is.EqualTo(true));
+        OpenBannerReleases(presenter);
+        Assert.That(opened, Is.Empty, "The release link remains blocked after session dismissal.");
+
+        List<bool> recreatedShown = new();
+        object recreatedPresenter = CreatePresenter(
+            checker,
+            recreatedShown.Add,
+            opened.Add,
+            null,
+            () => string.Empty,
+            persistedIgnoredVersions.Add);
+        SetBannerMenuActive(recreatedPresenter, true);
+        await InitializeBanner(recreatedPresenter);
+        Assert.That(recreatedShown, Is.Empty, "A new menu presenter using the same app-scoped checker simulates returning from a map and must stay dismissed.");
+        Assert.That(BannerProperty(recreatedPresenter, "IsDismissedForSession"), Is.EqualTo(true));
+
+        List<bool> restartedShown = new();
+        object restartedPresenter = CreatePresenter(
+            CreateChecker(() => Task.FromResult(Release().ToString())),
+            restartedShown.Add,
+            opened.Add,
+            null,
+            () => string.Empty,
+            persistedIgnoredVersions.Add);
+        SetBannerMenuActive(restartedPresenter, true);
+        await InitializeBanner(restartedPresenter);
+        Assert.That(restartedShown, Is.EqualTo(new[] { true }), "A fresh app-scoped checker simulates restarting Beat Saber and must show the banner again.");
+        Assert.That(BannerProperty(restartedPresenter, "IsDismissedForSession"), Is.EqualTo(false));
+    }
+
+    [Test]
+    public void UpdateBannerHoverTriggerReportsEnterExitAndDisable()
+    {
+        object trigger = FormatterServices.GetUninitializedObject(ProductionType("UpdateBannerHoverTrigger"));
+        List<bool> hovered = new();
+        trigger.GetType().GetMethod("Initialize", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(trigger, new object[] { (Action<bool>)hovered.Add });
+        MethodInfo enter = trigger.GetType().GetMethod("OnPointerEnter")!;
+        MethodInfo exit = trigger.GetType().GetMethod("OnPointerExit")!;
+        MethodInfo disable = trigger.GetType().GetMethod("OnDisable", BindingFlags.Instance | BindingFlags.NonPublic)!;
+
+        enter.Invoke(trigger, new object?[] { null });
+        exit.Invoke(trigger, new object?[] { null });
+        enter.Invoke(trigger, new object?[] { null });
+        disable.Invoke(trigger, null);
+
+        Assert.That(hovered, Is.EqualTo(new[] { true, false, true, false }));
+    }
+
+    [Test]
+    public async Task SettingsUpdateButtonShowsForOutOfDateInstallEvenWhenBannerVersionIsIgnored()
+    {
+        object checker = CreateChecker(() => Task.FromResult(Release().ToString()));
+        List<bool> bannerShown = new();
+        object presenter = CreatePresenter(
+            checker,
+            bannerShown.Add,
+            _ => { },
+            null,
+            () => "1.0.3",
+            _ => { });
+        SetBannerMenuActive(presenter, true);
+        await InitializeBanner(presenter);
+        Assert.That(bannerShown, Is.Empty, "The ignored banner version must stay suppressed while the settings button remains available.");
+
+        object settings = CreateUninitializedSettingsUi(checker);
+        await InitializeSettingsUpdateButton(settings);
+        Assert.That(SettingsProperty(settings, "PluginUpdateButtonVisible"), Is.EqualTo(true));
+        Assert.That(SettingsProperty(settings, "PluginUpdateButtonText"), Is.EqualTo("Update (1.0.3)"));
+    }
+
+    [Test]
+    public async Task SettingsUpdateButtonShowsWhenBannerIsDismissedForSession()
+    {
+        object checker = CreateChecker(() => Task.FromResult(Release().ToString()));
+        List<bool> bannerShown = new();
+        object presenter = CreatePresenter(checker, bannerShown.Add, _ => { });
+        SetBannerMenuActive(presenter, true);
+        await InitializeBanner(presenter);
+        DismissBannerForSession(presenter);
+        Assert.That(bannerShown, Is.EqualTo(new[] { true, false }), "The session dismissal must suppress only the banner.");
+
+        object settings = CreateUninitializedSettingsUi(checker);
+        await InitializeSettingsUpdateButton(settings);
+        Assert.That(SettingsProperty(settings, "PluginUpdateButtonVisible"), Is.EqualTo(true));
+        Assert.That(SettingsProperty(settings, "PluginUpdateButtonText"), Is.EqualTo("Update (1.0.3)"));
+    }
+
+    [Test]
+    public async Task SettingsUpdateButtonStaysHiddenWhenUpToDateOrCheckFails()
+    {
+        object settings = CreateUninitializedSettingsUi(CreateChecker(() => Task.FromResult("invalid JSON")));
+        await InitializeSettingsUpdateButton(settings);
+        Assert.That(SettingsProperty(settings, "PluginUpdateButtonVisible"), Is.EqualTo(false));
+        Assert.That(SettingsProperty(settings, "PluginUpdateButtonText"), Is.EqualTo("Update"));
+    }
+
+    [Test]
+    public void SettingsUpdateButtonMarkupAndActionAreBound()
+    {
+        foreach (string resource in new[] { "ChromaGLS.Settings.modifiers-minimal.bsml", "ChromaGLS.Settings.modifiers.bsml" })
+        {
+            using Stream? stream = Assembly.Load("ChromaGLS").GetManifestResourceStream(resource);
+            Assert.That(stream, Is.Not.Null, resource + " must stay embedded.");
+            using StreamReader reader = new(stream!);
+            System.Xml.Linq.XDocument markup = System.Xml.Linq.XDocument.Parse(reader.ReadToEnd());
+            System.Xml.Linq.XElement? button = markup.Descendants()
+                .FirstOrDefault(e => e.Attribute("id")?.Value == "plugin-update-button");
+            Assert.That(button, Is.Not.Null, resource + " needs the plugin update button.");
+            Assert.That(button!.Attribute("on-click")?.Value, Is.EqualTo("plugin-update-open"));
+        }
+
+        Assert.That(UiActionExists(PluginType("ChromaGLS.Settings.ChromaGLSSettingsUI"), "plugin-update-open"), Is.True, "The settings host must expose the plugin-update-open UI action.");
+    }
+
+    [Test]
     public async Task UpdateBannerVersionTextStaysEmptyWhileCheckIsPending()
     {
         TaskCompletionSource<string> response = new();
@@ -349,36 +653,63 @@ internal sealed class UpdateCheckTests
     }
 
     [Test]
-    public void UpdateBannerMarkupDeclaresTheExactThreeLineNotice()
+    public void UpdateBannerMarkupDeclaresNoticeLinksIgnoreAndPatchNotes()
     {
         using Stream? stream = Assembly.Load("ChromaGLS").GetManifestResourceStream("ChromaGLS.Updates.update-banner.bsml");
-        Assert.That(stream, Is.Not.Null, "The header banner layout must ship as an embedded BSML resource.");
+        Assert.That(stream, Is.Not.Null, "The update banner layout must ship as an embedded BSML resource.");
         using StreamReader reader = new(stream!);
         System.Xml.Linq.XDocument markup = System.Xml.Linq.XDocument.Parse(reader.ReadToEnd());
+
         System.Xml.Linq.XElement? message = markup.Descendants()
             .FirstOrDefault(e => e.Attribute("id")?.Value == "update-banner-message");
-        Assert.That(message, Is.Not.Null, "The first banner line needs its message element.");
-        Assert.That(
-            message!.Attribute("text")?.Value,
-            Is.EqualTo("ChromaGLS has an update available!"),
-            "The first banner line must be the exact notice text.");
-        System.Xml.Linq.XElement? versions = markup.Descendants()
-            .FirstOrDefault(e => e.Attribute("id")?.Value == "update-banner-versions");
-        Assert.That(versions, Is.Not.Null, "The second banner line needs the versions element the host fills in.");
-        Assert.That(versions!.Attribute("text")?.Value, Is.EqualTo(string.Empty), "The versions line starts empty until the release response resolves.");
-        System.Xml.Linq.XElement? link = markup.Descendants()
-            .FirstOrDefault(e => e.Name.LocalName == "clickable-text");
-        Assert.That(link, Is.Not.Null, "The third line needs a dedicated clickable link element.");
-        Assert.That(link!.Attribute("id")?.Value, Is.EqualTo("update-banner-link"));
-        Assert.That(link.Attribute("text")?.Value, Is.EqualTo("<u>Find the latest here</u>"), "The whole underlined phrase is the clickable link text.");
-        Assert.That(link.Attribute("on-click")?.Value, Is.EqualTo("open-releases"), "The link must dispatch to the open-releases UI action.");
-        Type controller = Assembly.Load("ChromaGLS").GetType("ChromaGLS.Updates.UpdateMenuButton")!;
-        bool hostActionExists = controller
-            .GetMethods(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)
-            .Any(method => method.GetCustomAttributesData().Any(
-                attribute => attribute.AttributeType.Name == "UIAction"
-                    && Equals(attribute.ConstructorArguments.FirstOrDefault().Value, "open-releases")));
-        Assert.That(hostActionExists, Is.True, "The banner host must expose the open-releases UI action the markup dispatches to.");
+        Assert.That(message, Is.Not.Null);
+        Assert.That(message!.Attribute("text")?.Value, Is.EqualTo("ChromaGLS has an update available!"));
+
+        foreach (string id in new[]
+        {
+            "update-banner-versions",
+            "update-banner-link",
+            "update-banner-ignore-label",
+            "update-banner-close-label",
+            "update-patch-notes-header",
+            "update-patch-notes-body",
+        })
+        {
+            Assert.That(markup.Descendants().Any(e => e.Attribute("id")?.Value == id), Is.True, id + " must exist in the update banner markup.");
+        }
+
+        Assert.That(markup.Descendants().Any(e => e.Name.LocalName == "button"), Is.False, "The banner must not use low-resolution PracticeButton prefabs.");
+        Assert.That(markup.Descendants().Any(e => e.Attribute("id")?.Value == "update-banner-installed-version"), Is.False, "The version pair must be one plain text element.");
+        Assert.That(markup.Descendants().Any(e => e.Attribute("id")?.Value == "update-banner-target-version"), Is.False, "The target version must not remain a separate link.");
+
+        System.Xml.Linq.XElement versions = markup.Descendants().Single(e => e.Attribute("id")?.Value == "update-banner-versions");
+        Assert.That(versions.Name.LocalName, Is.EqualTo("text"), "The version pair must be plain text rather than clickable text.");
+        Assert.That(versions.Attribute("on-click"), Is.Null, "The plain version pair must not be clickable.");
+
+        System.Xml.Linq.XElement link = markup.Descendants().Single(e => e.Attribute("id")?.Value == "update-banner-link");
+        Assert.That(link.Name.LocalName, Is.EqualTo("clickable-text"));
+        Assert.That(link.Attribute("on-click")?.Value, Is.EqualTo("open-releases"), "The release link must open the releases page.");
+
+        System.Xml.Linq.XElement ignore = markup.Descendants().Single(e => e.Attribute("id")?.Value == "update-banner-ignore-label");
+        Assert.That(ignore.Name.LocalName, Is.EqualTo("text"));
+        Assert.That(ignore.Attribute("text")?.Value, Is.EqualTo("Don't remind me"));
+        Assert.That(ignore.Attribute("font-size")?.Value, Is.EqualTo("2.8"));
+        Assert.That(ignore.Attribute("on-click"), Is.Null, "The custom ignore button wires its click directly rather than through BSML.");
+
+        System.Xml.Linq.XElement close = markup.Descendants().Single(e => e.Attribute("id")?.Value == "update-banner-close-label");
+        Assert.That(close.Name.LocalName, Is.EqualTo("text"));
+        Assert.That(close.Attribute("text")?.Value, Is.EqualTo("X"));
+        Assert.That(close.Attribute("font-size")?.Value, Is.EqualTo("3.2"));
+        Assert.That(close.Attribute("on-click"), Is.Null, "The custom close button wires its click directly rather than through BSML.");
+
+        Type controller = ProductionType("UpdateMenuButton");
+        Assert.That(UiActionExists(controller, "open-releases"), Is.True, "The banner host must expose open-releases.");
+        Assert.That(UiActionExists(controller, "ignore-update"), Is.False, "The custom ignore button must not rely on a BSML action.");
+        Assert.That(UiActionExists(controller, "dismiss-update"), Is.False, "The custom close button must not rely on a BSML action.");
+        Assert.That(MethodExists(controller, "IgnoreUpdateClicked"), Is.True, "The custom ignore button must keep its click handler.");
+        Assert.That(MethodExists(controller, "DismissUpdateClicked"), Is.True, "The custom close button must keep its click handler.");
+        Assert.That(UiObjectBindingExists(controller, "_ignoreLabelObject", "update-banner-ignore-label"), Is.True, "The ignore label binding must exist.");
+        Assert.That(UiObjectBindingExists(controller, "_closeLabelObject", "update-banner-close-label"), Is.True, "The close label binding must exist.");
     }
 
     [Test]
@@ -438,11 +769,110 @@ internal sealed class UpdateCheckTests
             .Invoke(target, arguments);
     }
 
-    private static object CreatePresenter(object checker, Action<bool> setVisible, Action<string> openUrl)
+    private static object CreatePresenter(
+        object checker,
+        Action<bool> setVisible,
+        Action<string> openUrl,
+        Action<bool>? setPatchNotesVisible = null,
+        Func<string>? getIgnoredVersion = null,
+        Action<string>? setIgnoredVersion = null)
     {
-        Type? presenterType = Assembly.Load("ChromaGLS").GetType("ChromaGLS.Updates.UpdateBannerPresenter");
-        Assert.That(presenterType, Is.Not.Null, "The banner lifecycle must live in a testable presenter decoupled from native Unity objects.");
-        return Activator.CreateInstance(presenterType!, checker, setVisible, openUrl)!;
+        Type presenterType = ProductionType("UpdateBannerPresenter");
+        ConstructorInfo constructor = presenterType.GetConstructors().Single();
+        return constructor.Invoke(new object?[]
+        {
+            checker,
+            setVisible,
+            openUrl,
+            setPatchNotesVisible,
+            getIgnoredVersion,
+            setIgnoredVersion,
+        });
+    }
+
+    private static void IgnoreBannerUpdate(object presenter)
+    {
+        presenter.GetType()
+            .GetMethod("IgnoreCurrentVersion", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)!
+            .Invoke(presenter, null);
+    }
+
+    private static void SetBannerHovered(object presenter, bool hovered)
+    {
+        presenter.GetType()
+            .GetMethod("SetBannerHovered", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)!
+            .Invoke(presenter, new object[] { hovered });
+    }
+
+    private static void DismissBannerForSession(object presenter)
+    {
+        presenter.GetType()
+            .GetMethod("DismissForSession", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)!
+            .Invoke(presenter, null);
+    }
+
+    private static object? BannerProperty(object presenter, string name)
+    {
+        return presenter.GetType()
+            .GetProperty(name, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)!
+            .GetValue(presenter);
+    }
+
+    private static object NewConfig()
+    {
+        return Activator.CreateInstance(PluginType("ChromaGLS.Settings.Config"), nonPublic: true)!;
+    }
+
+    private static object CreateUninitializedSettingsUi(object checker)
+    {
+        Type settingsType = PluginType("ChromaGLS.Settings.ChromaGLSSettingsUI");
+        object settings = FormatterServices.GetUninitializedObject(settingsType);
+        settingsType.GetField("_updateCheck", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(settings, checker);
+        return settings;
+    }
+
+    private static Task InitializeSettingsUpdateButton(object settings)
+    {
+        return (Task)settings.GetType()
+            .GetMethod("InitializePluginUpdateButtonAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(settings, null)!;
+    }
+
+    private static object? SettingsProperty(object settings, string name)
+    {
+        return settings.GetType()
+            .GetProperty(name, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)!
+            .GetValue(settings);
+    }
+
+    private static bool UiActionExists(Type controller, string action)
+    {
+        return controller
+            .GetMethods(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)
+            .Any(method => method.GetCustomAttributesData().Any(
+                attribute => attribute.AttributeType.Name == "UIAction"
+                    && Equals(attribute.ConstructorArguments.FirstOrDefault().Value, action)));
+    }
+
+    private static bool UiObjectBindingExists(Type controller, string fieldName, string objectId)
+    {
+        FieldInfo? field = controller.GetField(fieldName, BindingFlags.Instance | BindingFlags.NonPublic);
+        return field != null && field.GetCustomAttributesData().Any(
+            attribute => attribute.AttributeType.Name == "UIObject"
+                && Equals(attribute.ConstructorArguments.FirstOrDefault().Value, objectId));
+    }
+
+    private static bool MethodExists(Type controller, string name)
+    {
+        return controller.GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public) != null;
+    }
+
+    private static Type PluginType(string fullName)
+    {
+        Type? type = Assembly.Load("ChromaGLS").GetType(fullName);
+        Assert.That(type, Is.Not.Null, fullName + " must exist in the plugin assembly.");
+        return type!;
     }
 
     private static Task InitializeBanner(object presenter)

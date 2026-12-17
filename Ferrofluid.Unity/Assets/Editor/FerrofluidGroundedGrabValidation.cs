@@ -31,7 +31,9 @@ namespace ChromaGLS.FerrofluidBundle
             internal List<Object> Resources = new();
         }
 
-        public static void Run()
+        public static void Run() => FerrofluidValidationRunner.RunImmediate(RunCore);
+
+        private static void RunCore()
         {
             Failures.Clear();
             SimulationMode previousMode = Physics.simulationMode;
@@ -100,12 +102,11 @@ namespace ChromaGLS.FerrofluidBundle
                     throw new Exception($"{Failures.Count} grounded grab cases failed: {string.Join(" | ", Failures)}");
 
                 Debug.Log("[FerrofluidGroundedGrabValidation] PASS: grounded corner grabs stay quiescent.");
-                EditorApplication.Exit(0);
+                return;
             }
             catch (Exception exception)
             {
-                Debug.LogException(exception);
-                EditorApplication.Exit(1);
+                throw;
             }
             finally
             {

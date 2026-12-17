@@ -12,7 +12,9 @@ namespace ChromaGLS.FerrofluidBundle
 {
     internal static class FerrofluidMagnetBulgeValidation
     {
-        public static void Run()
+        public static void Run() => FerrofluidValidationRunner.RunImmediate(RunCore);
+
+        private static void RunCore()
         {
             string directory = Environment.GetEnvironmentVariable("FERROFLUID_BULGE_OUTPUT")
                 ?? FerrofluidValidationArtifacts.CreateRunDirectory("magnet-dome");

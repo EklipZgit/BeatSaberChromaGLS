@@ -117,7 +117,7 @@ namespace ChromaGLS.Settings
         {
             RenderTexture texture = new(
                 _heightMap!.width,
-                _heightMap.height,
+                _heightMap!.height,
                 0,
                 format,
                 RenderTextureReadWrite.Linear)
@@ -140,7 +140,7 @@ namespace ChromaGLS.Settings
                 return;
             }
 
-            if (_resolvedOffsetTex == null || _resolvedOffsetTex.width != _heightMap!.width || _resolvedOffsetTex.height != _heightMap.height)
+            if (_resolvedOffsetTex == null || _resolvedOffsetTex.width != _heightMap!.width || _resolvedOffsetTex.height != _heightMap!.height)
             {
                 if (_resolvedOffsetTex != null)
                 {
@@ -174,7 +174,7 @@ namespace ChromaGLS.Settings
             {
                 _resolvedTapCommands.Clear();
                 _resolvedTapCommands.SetRenderTarget(_resolvedTapTargets!, BuiltinRenderTextureType.None);
-                _resolvedTapCommands.SetViewport(new Rect(0f, 0f, _heightMap!.width, _heightMap.height));
+                _resolvedTapCommands.SetViewport(new Rect(0f, 0f, _heightMap!.width, _heightMap!.height));
                 _resolvedTapCommands.DrawProcedural(
                     _renderer.localToWorldMatrix,
                     _surfaceMaterial,

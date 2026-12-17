@@ -113,17 +113,17 @@ namespace ChromaGLS.Settings
                 tiltPeakDistance + 0.000001f);
             float normalizedTiltRise = Mathf.Clamp01(tangentFieldDistance / tiltPeakDistance);
             float tiltAngle = settings.MaximumTiltRadians * Mathf.Pow(normalizedTiltRise, settings.TiltRiseExponent);
-            Vector3 outwardSplayedDirection = (
-                (surfaceNormal * Mathf.Cos(tiltAngle))
-                + (tangentAwayFromField * Mathf.Sin(tiltAngle))).normalized;
             float tiltReturnBase = 1f - Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(
                 (tangentFieldDistance - tiltPeakDistance) / (tiltReturnDistance - tiltPeakDistance)));
             float tiltReturn = Mathf.Pow(tiltReturnBase, settings.TiltReturnExponent);
-            float magnetEngagement = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(magneticFieldStrength / 0.02f));
+            float magnetEngagement = Mathf.Clamp01(magneticFieldStrength);
             float fieldAxisWeight = tiltReturn
                 * magnetEngagement
                 * Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((fieldFacing + 0.2f) / 0.65f));
-            Vector3 spikeDirection = Vector3.Lerp(surfaceNormal, outwardSplayedDirection, fieldAxisWeight).normalized;
+            float clampedAngle = Mathf.Min(tiltAngle * fieldAxisWeight, settings.MaximumTiltRadians);
+            Vector3 spikeDirection = (
+                (surfaceNormal * Mathf.Cos(clampedAngle))
+                + (tangentAwayFromField * Mathf.Sin(clampedAngle))).normalized;
             return new Vector4(spikeDirection.x, spikeDirection.y, spikeDirection.z, heightTarget);
         }
 

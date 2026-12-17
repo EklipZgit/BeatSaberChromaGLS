@@ -31,6 +31,8 @@ namespace ChromaGLS.Settings
 
         public virtual string DeclinedReflectionPackUpdateVersion { get; set; } = string.Empty;
 
+        public virtual string IgnoredPluginUpdateVersion { get; set; } = string.Empty;
+
         [Ignore]
         public virtual bool FerrofluidSpikesEnabled { get; set; } = true;
 
@@ -228,6 +230,24 @@ namespace ChromaGLS.Settings
         public virtual float FerrofluidCubeRoundness { get; set; } = 0.48f;
 
         [Ignore]
+        public virtual float FerrofluidWallLockAngle { get; set; } = FerrofluidGrabPhysics.DefaultWallLockAngleDegrees;
+
+        [Ignore]
+        public virtual float FerrofluidWallRestitutionScale { get; set; } = FerrofluidGrabPhysics.DefaultWallRestitutionScale;
+
+        [Ignore]
+        public virtual float FerrofluidWallMinimumReboundSpeed { get; set; } = FerrofluidGrabPhysics.DefaultWallMinimumReboundSpeed;
+
+        [Ignore]
+        public virtual float FerrofluidWallFriction { get; set; } = FerrofluidGrabPhysics.WallFriction;
+
+        [Ignore]
+        public virtual float FerrofluidSphereRestitution { get; set; } = FerrofluidGrabPhysics.SphereRestitution;
+
+        [Ignore]
+        public virtual float FerrofluidCubeRestitution { get; set; } = FerrofluidGrabPhysics.FloorRestitution;
+
+        [Ignore]
         public virtual bool FerrofluidFloorAssistanceEnabled { get; set; } = true;
 
         [Ignore]
@@ -287,9 +307,6 @@ namespace ChromaGLS.Settings
 
         [Ignore]
         public virtual float FluidMeshScreenScale { get; set; } = 1f;
-
-        [Ignore]
-        public virtual int FluidHeightMapSize { get; set; } = FerrofluidGpuSimulation.DefaultFluidHeightMapSize;
 
         [Ignore]
         public virtual int FerroMeshResolution { get; set; } = FerrofluidGpuSimulation.PrimitiveSurfaceResolution;
