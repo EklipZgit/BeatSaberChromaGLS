@@ -13,7 +13,9 @@ namespace ChromaGLS.FerrofluidBundle
     // Read back real shader output while sweeping both magnets, including the cube's top-right edge and chart folds.
     internal static class FerrofluidInteractionValidation
     {
-        public static void Run()
+        public static void Run() => FerrofluidValidationRunner.RunImmediate(RunCore);
+
+        private static void RunCore()
         {
             try
             {
@@ -42,17 +44,17 @@ namespace ChromaGLS.FerrofluidBundle
                 }
 
                 Debug.Log("[FerrofluidInteractionValidation] PASS: shader fields remain finite and accelerated height output matches the exhaustive shader during both magnet sweeps.");
-                EditorApplication.Exit(0);
+                return;
             }
             catch (Exception exception)
             {
-                Debug.LogException(exception);
-                EditorApplication.Exit(1);
+                throw;
             }
         }
 
         public static void Profile()
         {
+            FerrofluidValidationRunner.RejectQuitFlag("FerrofluidInteractionValidation.Profile");
             string repository = Directory.GetParent(Application.dataPath).Parent.FullName;
             Assembly plugin = Assembly.LoadFrom(Path.Combine(repository, "ChromaGLS/bin/Release-1.44.1/net48/ChromaGLS.dll"));
             Type simulation = plugin.GetType("ChromaGLS.Settings.FerrofluidGpuSimulation", true);

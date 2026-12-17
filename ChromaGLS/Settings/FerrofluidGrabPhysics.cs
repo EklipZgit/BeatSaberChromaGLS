@@ -141,6 +141,10 @@ namespace ChromaGLS.Settings
         private const float RearPlaneDistance = 5f;
         internal const float MenuEnclosureRadiusScale = 1.01648736f;
         internal const float WallFriction = .05f;
+        internal const float DefaultWallLockAngleDegrees = 2f;
+        internal const float DefaultWallRestitutionScale = 1f;
+        internal const float DefaultWallMinimumReboundSpeed = 0.04f;
+        internal const float MinimumWallBounceThreshold = 0.005f;
         private const float MinimumEnclosureRadius = 0.5f;
         private const float MaximumTranslationalStepDisplacement = 0.04f;
         private const int MaximumTranslationalSubsteps = 16;
@@ -167,11 +171,62 @@ namespace ChromaGLS.Settings
         private static readonly float SphereMinimumReboundSpeed = Mathf.Sqrt(2f * GravityMagnitude * .001f);
 
         internal static float EvaluateSphereContactRestitution(float pairedRestitution)
-            => Mathf.Max(SphereRestitution, pairedRestitution * SphereContactVelocityScale);
+            => EvaluateSphereContactRestitution(pairedRestitution, SphereRestitution);
 
-        // Enclosure walls lose more rebound energy without retuning native floor contacts.
+        internal static float EvaluateSphereContactRestitution(float pairedRestitution, float sphereRestitution)
+            => Mathf.Max(Mathf.Clamp01(sphereRestitution), pairedRestitution * SphereContactVelocityScale);
+
         internal static float EvaluateWallRestitution(bool isSphere)
-            => (isSphere ? SphereRestitution : FloorRestitution) * 0.7f;
+            => EvaluateWallRestitution(isSphere, DefaultWallRestitutionScale);
+
+        internal static float EvaluateWallRestitution(bool isSphere, float wallRestitutionScale)
+            => EvaluateWallRestitution(isSphere ? SphereRestitution : FloorRestitution, wallRestitutionScale);
+
+        internal static float EvaluateWallRestitution(float baseRestitution, float wallRestitutionScale)
+            => Mathf.Clamp01(Mathf.Clamp01(baseRestitution) * Mathf.Clamp(wallRestitutionScale, 0f, 1.5f));
+
+        internal static float EvaluateHorizontalTangentialSpeed(Vector3 velocity, Vector3 inwardNormal)
+        {
+            Vector3 horizontalVelocity = new(velocity.x, 0f, velocity.z);
+            Vector3 horizontalNormal = new(inwardNormal.x, 0f, inwardNormal.z);
+            float normalMagnitude = horizontalNormal.magnitude;
+            if (normalMagnitude <= 0.000001f)
+                return horizontalVelocity.magnitude;
+
+            horizontalNormal /= normalMagnitude;
+            Vector3 tangentialVelocity = horizontalVelocity - (horizontalNormal * Vector3.Dot(horizontalVelocity, horizontalNormal));
+            return tangentialVelocity.magnitude;
+        }
+
+        internal static bool ShouldLockWallContact(
+            float incomingNormalSpeed,
+            float horizontalTangentialSpeed,
+            float wallRestitution,
+            float lockAngleDegrees,
+            float minimumReboundSpeed)
+        {
+            if (incomingNormalSpeed <= 0f || wallRestitution <= 0f)
+                return true;
+
+            float reboundNormalSpeed = incomingNormalSpeed * wallRestitution;
+            if (reboundNormalSpeed < Mathf.Max(0f, minimumReboundSpeed))
+                return true;
+            if (lockAngleDegrees <= 0f || horizontalTangentialSpeed <= 0.0001f)
+                return false;
+
+            float lockTan = Mathf.Tan(Mathf.Clamp(lockAngleDegrees, 0f, 89f) * Mathf.Deg2Rad);
+            return reboundNormalSpeed < horizontalTangentialSpeed * lockTan;
+        }
+
+        internal static float EvaluateWallBounceRestitution(
+            float incomingNormalSpeed,
+            float horizontalTangentialSpeed,
+            float wallRestitution,
+            float lockAngleDegrees,
+            float minimumReboundSpeed)
+            => ShouldLockWallContact(incomingNormalSpeed, horizontalTangentialSpeed, wallRestitution, lockAngleDegrees, minimumReboundSpeed)
+                ? 0f
+                : wallRestitution;
 
         internal static float EvaluateMagnetHeightAmplification(float triggerValue)
             => 1f + (MagnetHeightBoost * Mathf.Clamp01(triggerValue / GrabTriggerThreshold));
@@ -473,12 +528,25 @@ namespace ChromaGLS.Settings
             float resolvedVerticalVelocity,
             float floorGap,
             float bounceThreshold)
+            => EvaluateSphereFloorReboundVelocity(
+                incomingVerticalVelocity,
+                resolvedVerticalVelocity,
+                floorGap,
+                bounceThreshold,
+                SphereRestitution);
+
+        internal static float EvaluateSphereFloorReboundVelocity(
+            float incomingVerticalVelocity,
+            float resolvedVerticalVelocity,
+            float floorGap,
+            float bounceThreshold,
+            float restitution)
         {
             if (incomingVerticalVelocity > 0f)
                 return resolvedVerticalVelocity;
 
             float impactSpeed = Mathf.Sqrt(EvaluateSphereFloorImpactSpeedSquared(incomingVerticalVelocity, floorGap));
-            return EvaluateSphereReboundVelocity(impactSpeed, resolvedVerticalVelocity, bounceThreshold, SphereRestitution);
+            return EvaluateSphereReboundVelocity(impactSpeed, resolvedVerticalVelocity, bounceThreshold, restitution);
         }
 
         private static float EvaluateSphereReboundVelocity(
@@ -1031,11 +1099,42 @@ namespace ChromaGLS.Settings
             float restitution,
             out Vector3 constrainedPosition,
             out Vector3 constrainedVelocity)
+            => EnforceEnclosureFromMassFrame(
+                enclosure,
+                shape,
+                position,
+                rotation,
+                velocity,
+                angularVelocity,
+                centerOfMass,
+                pendingVelocityDelta,
+                deltaTime,
+                restitution,
+                DefaultWallLockAngleDegrees,
+                DefaultWallMinimumReboundSpeed,
+                out constrainedPosition,
+                out constrainedVelocity);
+
+        internal static void EnforceEnclosureFromMassFrame(
+            FerrofluidGrabEnclosure enclosure,
+            FerrofluidGrabShape shape,
+            Vector3 position,
+            Quaternion rotation,
+            Vector3 velocity,
+            Vector3 angularVelocity,
+            Vector3 centerOfMass,
+            Vector3 pendingVelocityDelta,
+            float deltaTime,
+            float restitution,
+            float wallLockAngleDegrees,
+            float wallMinimumReboundSpeed,
+            out Vector3 constrainedPosition,
+            out Vector3 constrainedVelocity)
         {
             // Only the side wall capsule and rear plane are analytic for free bodies: the floor stays a
             // real physics collider so impacts keep their CCD rebound instead of being cancelled.
             for (int pass = 0; pass < EnclosureProjectionPasses; pass++)
-                ConstrainWalls(enclosure, shape, ref position, ref velocity, rotation, restitution, constrainFloor: false);
+                ConstrainWalls(enclosure, shape, ref position, ref velocity, rotation, restitution, false, wallLockAngleDegrees, wallMinimumReboundSpeed);
 
             // The solver applies pending forces (gravity) after this callback, so the predicted
             // landing velocity includes them or a fast body slips a little outside every tick.
@@ -1059,8 +1158,8 @@ namespace ChromaGLS.Settings
             // Predicted penetration resolves the wall contact on this timestep's frame: the
             // outward component reflects at the shared restitution instead of the position clamp
             // silently stopping the body, while tangential and upward motion stay untouched.
-            ConstrainWalls(enclosure, shape, ref predicted, ref predictedVelocity, predictedRotation, restitution, constrainFloor: false);
-            ConstrainWalls(enclosure, shape, ref predicted, ref predictedVelocity, rotation, restitution, constrainFloor: false);
+            ConstrainWalls(enclosure, shape, ref predicted, ref predictedVelocity, predictedRotation, restitution, false, wallLockAngleDegrees, wallMinimumReboundSpeed);
+            ConstrainWalls(enclosure, shape, ref predicted, ref predictedVelocity, rotation, restitution, false, wallLockAngleDegrees, wallMinimumReboundSpeed);
             if (predictedVelocity != incomingStepVelocity)
             {
                 velocity = predictedVelocity - rotationalCorrection - pendingVelocityDelta;
@@ -1241,6 +1340,23 @@ namespace ChromaGLS.Settings
             return ((distanceX * distanceX) + (distanceZ * distanceZ)) < radius * radius;
         }
 
+        private static float EvaluateConstrainedWallRestitution(
+            Vector3 velocity,
+            Vector3 outwardNormal,
+            float restitution,
+            float wallLockAngleDegrees,
+            float wallMinimumReboundSpeed)
+        {
+            float incomingNormalSpeed = Mathf.Max(0f, Vector3.Dot(velocity, outwardNormal));
+            float tangentialSpeed = EvaluateHorizontalTangentialSpeed(velocity, -outwardNormal);
+            return EvaluateWallBounceRestitution(
+                incomingNormalSpeed,
+                tangentialSpeed,
+                restitution,
+                wallLockAngleDegrees,
+                wallMinimumReboundSpeed);
+        }
+
         private static void ConstrainWalls(
             FerrofluidGrabEnclosure enclosure,
             FerrofluidGrabShape shape,
@@ -1248,7 +1364,9 @@ namespace ChromaGLS.Settings
             ref Vector3 velocity,
             Quaternion rotation,
             float restitution,
-            bool constrainFloor)
+            bool constrainFloor,
+            float wallLockAngleDegrees = DefaultWallLockAngleDegrees,
+            float wallMinimumReboundSpeed = DefaultWallMinimumReboundSpeed)
         {
             if (constrainFloor)
             {
@@ -1267,7 +1385,7 @@ namespace ChromaGLS.Settings
                 EvaluateSupportExtent(shape, rotation, enclosure.RearNormal),
                 ref position,
                 ref velocity,
-                restitution);
+                EvaluateConstrainedWallRestitution(velocity, -enclosure.RearNormal, restitution, wallLockAngleDegrees, wallMinimumReboundSpeed));
             if (shape.IsSphere)
             {
                 Vector3 radial = EvaluateEnclosureRadial(enclosure, position);
@@ -1279,7 +1397,10 @@ namespace ChromaGLS.Settings
                     position -= radialDirection * overflow;
                     float outward = Vector3.Dot(velocity, radialDirection);
                     if (outward > 0f)
-                        velocity -= radialDirection * (outward * (1f + restitution));
+                    {
+                        float wallRestitution = EvaluateConstrainedWallRestitution(velocity, radialDirection, restitution, wallLockAngleDegrees, wallMinimumReboundSpeed);
+                        velocity -= radialDirection * (outward * (1f + wallRestitution));
+                    }
                 }
 
                 return;
@@ -1309,7 +1430,10 @@ namespace ChromaGLS.Settings
                 Vector3 radialDirection = radialDistance > 0.000001f ? radial / radialDistance : enclosure.RearNormal;
                 float outward = Vector3.Dot(velocity, radialDirection);
                 if (outward > 0f)
-                    velocity -= radialDirection * (outward * (1f + restitution));
+                {
+                    float wallRestitution = EvaluateConstrainedWallRestitution(velocity, radialDirection, restitution, wallLockAngleDegrees, wallMinimumReboundSpeed);
+                    velocity -= radialDirection * (outward * (1f + wallRestitution));
+                }
             }
         }
 

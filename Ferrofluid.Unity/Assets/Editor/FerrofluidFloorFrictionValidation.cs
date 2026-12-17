@@ -35,7 +35,9 @@ namespace ChromaGLS.FerrofluidBundle
             internal List<Object> Resources = new();
         }
 
-        public static void Run()
+        public static void Run() => FerrofluidValidationRunner.RunImmediate(RunCore);
+
+        private static void RunCore()
         {
             Failures.Clear();
             NotVerified.Clear();
@@ -104,12 +106,11 @@ namespace ChromaGLS.FerrofluidBundle
                     throw new Exception($"{Failures.Count} floor friction cases failed: {string.Join(" | ", Failures)}");
 
                 Debug.Log($"[FerrofluidFloorFrictionValidation] PASS: isolated torque, airborne/held immunity, cap, material split, sliding pair verified. {NotVerified.Count} diagnostics not verified.");
-                EditorApplication.Exit(0);
+                return;
             }
             catch (Exception exception)
             {
-                Debug.LogException(exception);
-                EditorApplication.Exit(1);
+                throw;
             }
             finally
             {

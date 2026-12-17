@@ -177,6 +177,8 @@ namespace ChromaGLS.Settings
     // The menu cube and sphere have separate toggles from the SongCore info-button ring.
     internal static class FerrofluidEnvironmentObjects
     {
+        internal const float PrimitivePointerMissOuterScale = 0.90f;
+        internal const float PrimitiveHandOuterScale = 1.60f;
         private static readonly Vector3 CubeScale = new(0.55f, 0.55f, 0.55f);
 
         private static readonly Vector3 SphereScale = new(0.55f, 0.55f, 0.55f);
@@ -680,12 +682,64 @@ namespace ChromaGLS.Settings
             float normalizedDistance = fieldSurfaceDistance
                 / Mathf.Max(0.3f * sourceWorldScale, 0.0001f);
             float distanceStrength = 1f / (1f + (normalizedDistance * normalizedDistance));
-            float normalizedMiss = Mathf.Clamp01(Mathf.InverseLerp(
-                0.12f * sourceWorldScale,
-                0.35f * sourceWorldScale,
-                Mathf.Max(surfaceMissDistance, 0f)));
-            float proximityWeight = 1f - Mathf.SmoothStep(0f, 1f, normalizedMiss);
+            float outerMiss = Mathf.Max(PrimitivePointerMissOuterScale * sourceWorldScale, 0.0001f);
+            float normalizedMiss = Mathf.Clamp01(Mathf.Max(surfaceMissDistance, 0f) / outerMiss);
+            float smooth = 1f - Mathf.SmoothStep(0f, 1f, normalizedMiss);
+            float proximityWeight = smooth * smooth;
             return distanceStrength * proximityWeight;
+        }
+
+        // The inactive hand reaches twice as far as the pointer miss band with the same
+        // smoothstep-squared falloff, so tilts ramp in gradually instead of snapping on.
+        internal static float EvaluatePrimitiveHandStrength(
+            float handSurfaceDistance,
+            float sourceWorldScale)
+        {
+            float outerRange = Mathf.Max(PrimitiveHandOuterScale * sourceWorldScale, 0.0001f);
+            float normalizedDistance = Mathf.Clamp01(Mathf.Max(handSurfaceDistance, 0f) / outerRange);
+            float smooth = 1f - Mathf.SmoothStep(0f, 1f, normalizedDistance);
+            return smooth * smooth;
+        }
+
+        // Project a local-space point onto the nearest primitive surface so a free hand magnet
+        // anchors to the closest surface point instead of the raw hand position.
+        internal static void EvaluatePrimitiveNearestSurface(
+            FerrofluidSurfaceShape shape,
+            Vector3 localPoint,
+            float roundness,
+            float chartYawDegrees,
+            out Vector3 surfaceLocal,
+            out Vector3 normalLocal,
+            out bool inside)
+        {
+            if (shape == FerrofluidSurfaceShape.Sphere)
+            {
+                float sqrMag = localPoint.sqrMagnitude;
+                Vector3 sphereDirection = sqrMag > 0.00000001f
+                    ? localPoint / Mathf.Sqrt(sqrMag)
+                    : Vector3.up;
+                surfaceLocal = sphereDirection * 0.5f;
+                normalLocal = sphereDirection;
+                inside = sqrMag <= 0.25f;
+                return;
+            }
+
+            float exponent = EvaluateRoundedCubeExponent(roundness);
+            Vector3 scaled = localPoint * 2f;
+            float implicitValue = Mathf.Pow(Mathf.Abs(scaled.x), exponent)
+                + Mathf.Pow(Mathf.Abs(scaled.y), exponent)
+                + Mathf.Pow(Mathf.Abs(scaled.z), exponent);
+            inside = implicitValue <= 1f;
+            Vector3 clamped = new(
+                Mathf.Clamp(localPoint.x, -0.5f, 0.5f),
+                Mathf.Clamp(localPoint.y, -0.5f, 0.5f),
+                Mathf.Clamp(localPoint.z, -0.5f, 0.5f));
+            Vector3 direction = clamped.sqrMagnitude > 0.00000001f
+                ? clamped.normalized
+                : Vector3.up;
+            Vector2 uv = EvaluateSurfaceUv(direction, chartYawDegrees);
+            surfaceLocal = EvaluateSurfacePosition(shape, uv, roundness, chartYawDegrees);
+            normalLocal = EvaluateSurfaceNormal(shape, uv, roundness, chartYawDegrees);
         }
 
         internal static float EvaluatePrimitiveSurfaceGap(Config config)
@@ -806,6 +860,7 @@ namespace ChromaGLS.Settings
             private FerrofluidMenuNoteContacts? _menuNoteContacts;
             private FerrofluidEnclosureGrid? _enclosureGrid;
             private readonly Vector4[] _gridToyPositions = new Vector4[4];
+            private readonly Vector4[] _secondaryPointerTargets = new Vector4[4];
             private FerrofluidPhysicsWorld? _physicsWorld;
             private FerrofluidPhysicsRenderDriver? _renderDriver;
             private readonly FerrofluidTriggerTracker _triggerTracker = new();
@@ -837,6 +892,7 @@ namespace ChromaGLS.Settings
                     _fluidCubeCreationFailed = false;
                     _fluidSphereCreationFailed = false;
                     DisposeEnclosureGrid();
+                    _grabInput?.HideSecondaryPointer();
                     return;
                 }
 
@@ -918,10 +974,27 @@ namespace ChromaGLS.Settings
                 count++;
             }
 
+            private void GatherSecondaryPointerTarget(FerrofluidPrimitiveEffect? effect, ref int count)
+            {
+                if (effect == null || count >= _secondaryPointerTargets.Length)
+                    return;
+
+                Vector3 position = effect.transform.position;
+                _secondaryPointerTargets[count] = new Vector4(position.x, position.y, position.z, effect.OuterSphereRadius);
+                count++;
+            }
+
             internal void ApplyConfiguration(Config config)
             {
                 if (_floorMaterial != null)
+                {
                     ConfigureFloorContactMaterial(_floorMaterial, config.FerrofluidFloorFriction);
+                    _floorMaterial.bounciness = Mathf.Clamp01(config.FerrofluidCubeRestitution);
+                }
+
+                if (_enclosureMaterial != null)
+                    _enclosureMaterial.bounciness = Mathf.Clamp01(config.FerrofluidCubeRestitution);
+                _physicsWorld?.ConfigureWallFriction(config.FerrofluidWallFriction);
                 _cube?.ApplyConfiguration(config);
                 _sphere?.ApplyConfiguration(config);
                 _fluidCube?.ApplyConfiguration(config);
@@ -1045,7 +1118,12 @@ namespace ChromaGLS.Settings
                         otherHovered!.Acquire(FerrofluidMagnetController.GetAttachTransform(other), otherGrabPoint);
                 }
 
-                _grabInput.UpdateDualGrabPointer(leftTrigger, rightTrigger);
+                int targetCount = 0;
+                GatherSecondaryPointerTarget(_cube, ref targetCount);
+                GatherSecondaryPointerTarget(_sphere, ref targetCount);
+                GatherSecondaryPointerTarget(_fluidCube, ref targetCount);
+                GatherSecondaryPointerTarget(_fluidSphere, ref targetCount);
+                _grabInput.UpdateSecondaryPointer(leftTrigger, rightTrigger, _secondaryPointerTargets, targetCount);
                 ApplyMagnetHeightAmplification(_cube != null ? _cube.Grabbable : null, hovered, controller, trigger);
                 ApplyMagnetHeightAmplification(_sphere != null ? _sphere.Grabbable : null, hovered, controller, trigger);
                 ApplyMagnetHeightAmplification(_fluidCube != null ? _fluidCube.Grabbable : null, hovered, controller, trigger);
@@ -1293,9 +1371,12 @@ namespace ChromaGLS.Settings
                 _enclosureMaterial = CreateContactMaterial(floor: false);
                 _floorMaterial = CreateContactMaterial(floor: true);
                 ConfigureFloorContactMaterial(_floorMaterial, _config!.FerrofluidFloorFriction);
+                _floorMaterial.bounciness = Mathf.Clamp01(_config.FerrofluidCubeRestitution);
+                _enclosureMaterial.bounciness = Mathf.Clamp01(_config.FerrofluidCubeRestitution);
                 _grabInput = FerrofluidMagnetController.CreateForGrab();
                 _grabOwnership = new FerrofluidGrabOwnership();
                 EnsurePhysicsWorld();
+                _physicsWorld?.ConfigureWallFriction(_config.FerrofluidWallFriction);
                 CreateEnclosureFloor();
                 CreateCameraCollision();
                 InitializeMenuNoteContacts();
@@ -1488,7 +1569,7 @@ namespace ChromaGLS.Settings
                 _menuNoteContacts = null;
                 _floorCollider = null;
                 _cameraCollision = null;
-                _grabInput?.ResetDualGrabPointer();
+                _grabInput?.DisposeSecondaryPointer();
                 _grabInput = null;
                 _grabOwnership = null;
                 if (_enclosureMaterial != null)
@@ -1538,6 +1619,12 @@ namespace ChromaGLS.Settings
         private bool _useMeshLod;
 
         internal FerrofluidGrabbable? Grabbable { get; set; }
+
+        internal float OuterSphereRadius => Grabbable != null
+            ? Grabbable.BoundingRadius
+            : _shape == FerrofluidSurfaceShape.Sphere
+                ? transform.lossyScale.x * 0.5f
+                : transform.lossyScale.x * 0.5f * 1.7320508f;
 
         internal static FerrofluidPrimitiveEffect? Create(
             Transform playerAnchor,
@@ -1719,7 +1806,12 @@ namespace ChromaGLS.Settings
                 _handPosition = FerrofluidInteraction.TrackPosition(_handPosition, handTarget, width, deltaTime);
             }
 
-            _handStrength = Mathf.Lerp(_handStrength, hasHand ? 1f : 0f, strengthBlend);
+            Vector3 handMagnetPosition = _handPosition;
+            float handTargetStrength = 0f;
+            if (_hasHand)
+                MapHand(_handPosition, out handTargetStrength, out handMagnetPosition);
+
+            _handStrength = Mathf.Lerp(_handStrength, hasHand ? handTargetStrength : 0f, strengthBlend);
 
             _simulation!.SetPrimitiveManualHold(Grabbable != null && Grabbable.UseHeldSurfaceMotion);
             if (Grabbable != null && Grabbable.TryTakeSurfaceImpulse(out Vector3 linearKick, out Vector3 angularKick))
@@ -1730,7 +1822,7 @@ namespace ChromaGLS.Settings
                 magnetPosition,
                 surfacePosition,
                 _magneticFieldStrength,
-                _handPosition,
+                handMagnetPosition,
                 _handStrength,
                 Grabbable != null ? Grabbable.SurfaceBodyVelocity : Vector3.zero,
                 Grabbable != null ? Grabbable.SurfaceBodyAngularVelocity : Vector3.zero,
@@ -1795,6 +1887,29 @@ namespace ChromaGLS.Settings
                 surfaceDistance,
                 surfaceMissDistance,
                 _sourceWorldScale);
+        }
+
+        // Unlike the pointer ray, a bare hand has no aim direction: anchor its magnet to the
+        // nearest surface point and attenuate strength by the remaining physical gap.
+        private void MapHand(
+            Vector3 worldHand,
+            out float targetStrength,
+            out Vector3 magnetPosition)
+        {
+            Vector3 localHand = transform.InverseTransformPoint(worldHand);
+            FerrofluidEnvironmentObjects.EvaluatePrimitiveNearestSurface(
+                _shape,
+                localHand,
+                _roundness,
+                _chartYawDegrees,
+                out Vector3 surfaceLocal,
+                out Vector3 normalLocal,
+                out bool inside);
+            Vector3 surfaceWorld = transform.TransformPoint(surfaceLocal);
+            Vector3 normalWorld = transform.TransformDirection(normalLocal).normalized;
+            float handSurfaceDistance = inside ? 0f : Vector3.Distance(worldHand, surfaceWorld);
+            magnetPosition = surfaceWorld + (normalWorld * (_magnetSurfaceGap * _sourceWorldScale));
+            targetStrength = FerrofluidEnvironmentObjects.EvaluatePrimitiveHandStrength(handSurfaceDistance, _sourceWorldScale);
         }
     }
 }

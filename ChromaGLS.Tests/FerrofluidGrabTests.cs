@@ -390,14 +390,18 @@ internal sealed class FerrofluidGrabTests
 
     [TestCase(false)]
     [TestCase(true)]
-    public void WallReboundSpeedIsSeventyPercentOfFloorReboundSpeed(bool sphere)
+    public void WallReboundMatchesFloorReboundUnlessScaled(bool sphere)
     {
         Type physics = GetPluginType("ChromaGLS.Settings.FerrofluidGrabPhysics");
         string floorField = sphere ? "SphereRestitution" : "FloorRestitution";
         float floor = (float)physics.GetField(floorField, BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
-        float wall = (float)GetGrabMethod("EvaluateWallRestitution").Invoke(null, [sphere])!;
-        Assert.That(wall, Is.EqualTo(floor * 0.7f).Within(0.000001f));
-        Assert.That(wall * wall / (floor * floor), Is.EqualTo(0.49f).Within(0.000001f));
+        MethodInfo defaultWall = GetGrabMethod("EvaluateWallRestitution", typeof(bool));
+        MethodInfo scaledWall = GetGrabMethod("EvaluateWallRestitution", typeof(bool), typeof(float));
+        float wall = (float)defaultWall.Invoke(null, [sphere])!;
+        float scaled = (float)scaledWall.Invoke(null, [sphere, 0.7f])!;
+        Assert.That(wall, Is.EqualTo(floor).Within(0.000001f), "the default wall bounce must match floor fervor");
+        Assert.That(scaled, Is.EqualTo(floor * 0.7f).Within(0.000001f));
+        Assert.That(scaled * scaled / (floor * floor), Is.EqualTo(0.49f).Within(0.000001f));
     }
 
     [Test]
@@ -1186,11 +1190,12 @@ internal sealed class FerrofluidGrabTests
         return enclosure.GetType().GetField(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!.GetValue(enclosure);
     }
 
-    private static MethodInfo GetGrabMethod(string name)
+    private static MethodInfo GetGrabMethod(string name, params Type[] parameterTypes)
     {
-        return GetPluginType("ChromaGLS.Settings.FerrofluidGrabPhysics")
-            .GetMethod(name, BindingFlags.Static | BindingFlags.NonPublic)
-            ?? throw new AssertionException($"Missing grab method: {name}");
+        MethodInfo? method = parameterTypes.Length == 0
+            ? GetPluginType("ChromaGLS.Settings.FerrofluidGrabPhysics").GetMethod(name, BindingFlags.Static | BindingFlags.NonPublic)
+            : GetPluginType("ChromaGLS.Settings.FerrofluidGrabPhysics").GetMethod(name, BindingFlags.Static | BindingFlags.NonPublic, null, parameterTypes, null);
+        return method ?? throw new AssertionException($"Missing grab method: {name}");
     }
 
     private static Type GetPluginType(string typeName)

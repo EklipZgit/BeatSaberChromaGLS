@@ -10,6 +10,7 @@ namespace ChromaGLS.FerrofluidBundle
 {
     // PhysX regression coverage for exact enclosure-wall normals, ribbon seam cleanup, and the
     // floor-light/floor/wall junction using the production world, bodies, wall, and light proxies.
+    // Wall bounce coverage also exercises sub-native-threshold rebounds, multi-bounce chords, and configurable smooth locking.
     internal static class FerrofluidWallAndJunctionValidation
     {
         private const int EnclosureLayer = 3;
@@ -125,6 +126,21 @@ namespace ChromaGLS.FerrofluidBundle
                             RunWallReflectionCase(world, floor, false, angle, speed, dt);
                         }
                     }
+
+                    foreach (bool sphere in new[] { true, false })
+                    {
+                        RunSubThresholdWallBounceCase(world, floor, sphere, 4f, 15f, dt);
+                        RunSubThresholdWallBounceCase(world, floor, sphere, 6f, 15f, dt);
+                        RunSubThresholdWallBounceCase(world, floor, sphere, 5f, 10f, dt);
+                        RunSubThresholdWallBounceCase(world, floor, sphere, .5f, 90f, dt);
+                    }
+
+                    RunMultiBounceChordSequence(world, floor, true, 10f, 20f, dt);
+                    RunMultiBounceChordSequence(world, floor, true, 5f, 15f, dt);
+                    RunMultiBounceChordSequence(world, floor, false, 6f, 20f, dt);
+                    RunWallLockCase(world, floor, true, 1.5f, 2f, dt, "default-lock");
+                    RunWallLockCase(world, floor, false, 1.5f, 2f, dt, "default-lock");
+                    RunWallLockCase(world, floor, true, 10f, 12f, dt, "configured-lock");
                 }
 
                 RunRollingSphereWallBite(world, floor, .02f);
@@ -184,7 +200,7 @@ namespace ChromaGLS.FerrofluidBundle
             string pluginPath = Environment.GetEnvironmentVariable("FERROFLUID_VALIDATION_PLUGIN")
                 ?? Path.Combine(repository, "ChromaGLS/bin/Release-1.44.1/net48/ChromaGLS.dll");
             OutputDir = Environment.GetEnvironmentVariable("FERROFLUID_VALIDATION_OUTPUT")
-                ?? Path.Combine(Directory.GetParent(repository)!.FullName, "Scratch", "ferro-reflection-validation");
+                ?? Path.Combine(Directory.GetParent(repository)!.FullName, "Scratch", "ferro-wall-bounce-validation");
             Directory.CreateDirectory(OutputDir);
             Debug.Log($"[FerrofluidWallAndJunctionValidation] dll={pluginPath} output={OutputDir}");
             Plugin = Assembly.LoadFrom(pluginPath);
@@ -353,7 +369,7 @@ namespace ChromaGLS.FerrofluidBundle
                 float postOutwardSpeed = Vector3.Dot(body.linearVelocity, outward);
                 if (impactStep < 0)
                 {
-                    int wallIndex = FirstContact(recorder, "ChromaGLS Ferrofluid Walls");
+                    int wallIndex = FirstActiveContact(recorder, "ChromaGLS Ferrofluid Walls");
                     if (wallIndex >= 0 && postOutwardSpeed < preOutwardSpeed - .05f)
                     {
                         impactStep = step;
@@ -387,8 +403,18 @@ namespace ChromaGLS.FerrofluidBundle
                 Assert(Mathf.Sign(postTangent) == Mathf.Sign(preTangent)
                     && Mathf.Abs(postTangent - preTangent) <= Mathf.Max(.5f, Mathf.Abs(preTangent) * .2f),
                     $"{label}: tangential speed {preTangent:F3}->{postTangent:F3} must be preserved");
-                Assert(Mathf.Abs(postImpact.y - expectedVertical) <= (sphere ? .08f : .2f),
-                    $"{label}: vertical speed {preImpact.y:F3}->{postImpact.y:F3} must ignore the horizontal wall (expected {expectedVertical:F3})");
+                float verticalTolerance = .08f;
+                if (!sphere)
+                {
+                    Type physics = Plugin.GetType("ChromaGLS.Settings.FerrofluidGrabPhysics", true)!;
+                    float wallFriction = (float)physics.GetField("WallFriction", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public)!.GetValue(null)!;
+                    float restitution = (float)physics.GetField("FloorRestitution", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public)!.GetValue(null)!;
+                    float closingNormalSpeed = Mathf.Max(0f, -Vector3.Dot(preImpact, expectedNormal));
+                    verticalTolerance += wallFriction * (1f + restitution) * closingNormalSpeed;
+                }
+
+                Assert(Mathf.Abs(postImpact.y - expectedVertical) <= verticalTolerance,
+                    $"{label}: vertical speed {preImpact.y:F3}->{postImpact.y:F3} exceeds Coulomb wall-friction coupling (expected {expectedVertical:F3}, tolerance {verticalTolerance:F3})");
                 Assert(Vector3.Dot(postImpact, expectedNormal) > 0f,
                     $"{label}: velocity must reflect inward along the exact wall normal");
                 Debug.Log($"[FerrofluidWallAndJunctionValidation] {label}: normalError={normalDegrees:F5}deg verticalError={Mathf.Abs(postImpact.y - expectedVertical):F5} tangent={preTangent:F4}->{postTangent:F4}");
@@ -396,6 +422,318 @@ namespace ChromaGLS.FerrofluidBundle
 
             Assert(maximumRadial <= EnclosureRadius - SupportRadius + .045f,
                 $"{label}: escaped wall; maximum center radius {maximumRadial:F4}");
+            DestroyBody(component);
+        }
+
+        private static void ConfigureWallLockAngle(Component component, float lockAngleDegrees)
+        {
+            object config = Activator.CreateInstance(Ctx.Config, nonPublic: true)!;
+            Ctx.Config.GetProperty("FerrofluidWallLockAngle")!.SetValue(config, lockAngleDegrees);
+            Ctx.ConfigureContactPhysics.Invoke(component, new[] { config });
+        }
+
+        private static Vector3 EvaluateFlatRadialOutward(Vector3 position)
+            => new Vector3(position.x, 0f, position.z).normalized;
+
+        private static Vector3 EvaluateFrontWallLaunchStart(float angleDegrees, float travelDistance, out Vector3 velocity)
+        {
+            float angle = angleDegrees * Mathf.Deg2Rad;
+            velocity = new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle));
+            Vector3 impact = new(0f, 1.1f, EnclosureRadius - SupportRadius);
+            return impact - (velocity * travelDistance);
+        }
+
+        private static void RunSubThresholdWallBounceCase(
+            object world,
+            Collider floor,
+            bool sphere,
+            float speed,
+            float angleDegrees,
+            float dt)
+        {
+            string label = $"wall-subthreshold-{(sphere ? "sphere" : "cube")}-a{angleDegrees:0}-v{speed:0.0}-dt{dt:0.0000}";
+            float angle = angleDegrees * Mathf.Deg2Rad;
+            Vector3 start = new(EnclosureRadius - SupportRadius - .12f, 1.1f, -.12f / Mathf.Tan(angle));
+            Component component = MakeBody(world, floor, sphere, start);
+            if (!sphere)
+                Ctx.ConfigureCubeRoundness.Invoke(component, new object[] { 0f });
+            Rigidbody body = (Rigidbody)Ctx.BodyField.GetValue(component)!;
+            ContactRecorder recorder = body.gameObject.AddComponent<ContactRecorder>();
+            body.position = start;
+            body.rotation = Quaternion.identity;
+            body.linearVelocity = new Vector3(speed * Mathf.Sin(angle), 0f, speed * Mathf.Cos(angle));
+            body.angularVelocity = Vector3.zero;
+            Physics.SyncTransforms();
+            Time.fixedDeltaTime = dt;
+
+            float time = 0f;
+            int impactStep = -1;
+            bool responseCaptured = false;
+            float preOutwardSpeed = 0f;
+            float postInwardSpeed = 0f;
+            float maximumRadial = 0f;
+            RecordedContact impact = default;
+            int steps = Mathf.CeilToInt(.45f / dt);
+            for (int step = 0; step < steps; step++)
+            {
+                Vector3 previousVelocity = body.linearVelocity;
+                StepWorld(world, dt, ref time);
+                Vector3 flat = body.position;
+                flat.y = 0f;
+                maximumRadial = Mathf.Max(maximumRadial, flat.magnitude);
+                if (impactStep < 0)
+                {
+                    int wallIndex = FirstActiveContact(recorder, "ChromaGLS Ferrofluid Walls");
+                    if (wallIndex < 0)
+                        continue;
+
+                    RecordedContact candidate = recorder.Contacts[wallIndex];
+                    Vector3 outward = EvaluateFlatRadialOutward(candidate.Point);
+                    float before = Vector3.Dot(previousVelocity, outward);
+                    float after = Vector3.Dot(body.linearVelocity, outward);
+                    if (before <= 0f || after >= before - .02f)
+                        continue;
+
+                    impactStep = step;
+                    impact = candidate;
+                    preOutwardSpeed = before;
+                    continue;
+                }
+
+                if (!responseCaptured)
+                {
+                    Vector3 outward = EvaluateFlatRadialOutward(impact.Point);
+                    float after = Vector3.Dot(body.linearVelocity, outward);
+                    if (after < 0f)
+                    {
+                        postInwardSpeed = -after;
+                        responseCaptured = true;
+                    }
+                }
+            }
+
+            float ratio = preOutwardSpeed > 0f ? postInwardSpeed / preOutwardSpeed : 0f;
+            Assert(impactStep >= 0 && responseCaptured, $"{label}: sub-threshold impact must rebound inward");
+            if (sphere)
+            {
+                Type physics = Plugin.GetType("ChromaGLS.Settings.FerrofluidGrabPhysics", true)!;
+                float expected = (float)physics.GetField("SphereRestitution", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public)!.GetValue(null)!;
+                Assert(Mathf.Abs(ratio - expected) <= .08f,
+                    $"{label}: sphere rebound ratio {ratio:F3} must match floor restitution {expected:F3} within .08");
+            }
+            else
+            {
+                Assert(ratio >= .2f, $"{label}: cube rebound ratio {ratio:F3} must remain strongly inward rather than locking to zero");
+            }
+
+            Assert(preOutwardSpeed < 2f, $"{label}: validation impact speed {preOutwardSpeed:F3} must remain below the native 2 m/s threshold");
+            Assert(maximumRadial <= EnclosureRadius - SupportRadius + .045f, $"{label}: body escaped (radius={maximumRadial:F4})");
+            Debug.Log($"[FerrofluidWallAndJunctionValidation] {label}: normal={preOutwardSpeed:F3}->{postInwardSpeed:F3} ratio={ratio:F3}");
+            DestroyBody(component);
+        }
+
+        private static void RunMultiBounceChordSequence(
+            object world,
+            Collider floor,
+            bool sphere,
+            float speed,
+            float angleDegrees,
+            float dt)
+        {
+            string label = $"wall-chords-{(sphere ? "sphere" : "cube")}-a{angleDegrees:0}-v{speed:0.0}-dt{dt:0.0000}";
+            float angle = angleDegrees * Mathf.Deg2Rad;
+            Vector3 start = new(EnclosureRadius - SupportRadius - .12f, 1.1f, -.12f / Mathf.Tan(angle));
+            Component component = MakeBody(world, floor, sphere, start);
+            if (!sphere)
+                Ctx.ConfigureCubeRoundness.Invoke(component, new object[] { 0f });
+            Rigidbody body = (Rigidbody)Ctx.BodyField.GetValue(component)!;
+            ContactRecorder recorder = body.gameObject.AddComponent<ContactRecorder>();
+            body.position = start;
+            body.rotation = Quaternion.identity;
+            body.linearVelocity = new Vector3(speed * Mathf.Sin(angle), 0f, speed * Mathf.Cos(angle));
+            body.angularVelocity = Vector3.zero;
+            Physics.SyncTransforms();
+            Time.fixedDeltaTime = dt;
+
+            float time = 0f;
+            bool episodeActive = false;
+            int quietSteps = 0;
+            float episodePreOutward = 0f;
+            float episodeInwardRebound = 0f;
+            Vector3 episodePoint = Vector3.zero;
+            int bounceCount = 0;
+            float firstChord = 0f;
+            float lastChord = 0f;
+            Vector3 previousBouncePoint = Vector3.zero;
+            float maximumRadial = 0f;
+            float duration = speed >= 10f ? 1.6f : 2.1f;
+            int steps = Mathf.CeilToInt(duration / dt);
+            for (int step = 0; step < steps; step++)
+            {
+                Vector3 previousVelocity = body.linearVelocity;
+                int previousContactCount = recorder.Contacts.Count;
+                StepWorld(world, dt, ref time);
+                Vector3 flat = body.position;
+                flat.y = 0f;
+                maximumRadial = Mathf.Max(maximumRadial, flat.magnitude);
+
+                RecordedContact wallContact = default;
+                bool foundWallContact = false;
+                for (int i = previousContactCount; i < recorder.Contacts.Count; i++)
+                {
+                    RecordedContact candidate = recorder.Contacts[i];
+                    if (candidate.Collider != "ChromaGLS Ferrofluid Walls" || candidate.Impulse.sqrMagnitude <= 1e-8f)
+                        continue;
+
+                    wallContact = candidate;
+                    foundWallContact = true;
+                    break;
+                }
+
+                if (foundWallContact)
+                {
+                    if (!episodeActive)
+                    {
+                        episodeActive = true;
+                        quietSteps = 0;
+                        episodePoint = wallContact.Point;
+                        episodePreOutward = Vector3.Dot(previousVelocity, EvaluateFlatRadialOutward(wallContact.Point));
+                        episodeInwardRebound = 0f;
+                    }
+                }
+                else if (episodeActive)
+                {
+                    quietSteps++;
+                }
+
+                if (episodeActive)
+                {
+                    Vector3 outward = EvaluateFlatRadialOutward(body.position);
+                    episodeInwardRebound = Mathf.Max(episodeInwardRebound, -Vector3.Dot(body.linearVelocity, outward));
+                }
+
+                bool finishedEpisode = episodeActive && (!foundWallContact && quietSteps >= 3);
+                bool finalStep = step == steps - 1;
+                if (!finishedEpisode && !finalStep)
+                    continue;
+
+                if (episodeActive && episodePreOutward > .05f && episodeInwardRebound > .05f)
+                {
+                    if (bounceCount > 0)
+                    {
+                        float chord = Vector3.Distance(previousBouncePoint, episodePoint);
+                        if (firstChord <= 0f)
+                            firstChord = chord;
+                        lastChord = chord;
+                    }
+
+                    previousBouncePoint = episodePoint;
+                    bounceCount++;
+                }
+
+                episodeActive = false;
+                quietSteps = 0;
+            }
+
+            Assert(bounceCount >= 3, $"{label}: expected a diminishing sequence of at least three inward wall bounces, observed {bounceCount}");
+            Assert(firstChord <= 0f || lastChord < firstChord - .05f,
+                $"{label}: chord sequence must diminish (first={firstChord:F3}, last={lastChord:F3})");
+            Assert(maximumRadial <= EnclosureRadius - SupportRadius + .045f, $"{label}: body escaped (radius={maximumRadial:F4})");
+            Debug.Log($"[FerrofluidWallAndJunctionValidation] {label}: bounces={bounceCount} firstChord={firstChord:F3} lastChord={lastChord:F3}");
+            DestroyBody(component);
+        }
+
+        private static void RunWallLockCase(
+            object world,
+            Collider floor,
+            bool sphere,
+            float angleDegrees,
+            float lockAngleDegrees,
+            float dt,
+            string scope)
+        {
+            string label = $"wall-{scope}-{(sphere ? "sphere" : "cube")}-a{angleDegrees:0.0}-lock{lockAngleDegrees:0.0}-dt{dt:0.0000}";
+            Vector3 start = EvaluateFrontWallLaunchStart(angleDegrees, .5f, out Vector3 launchDirection);
+            Component component = MakeBody(world, floor, sphere, start);
+            if (!sphere)
+                Ctx.ConfigureCubeRoundness.Invoke(component, new object[] { 0f });
+            ConfigureWallLockAngle(component, lockAngleDegrees);
+            Rigidbody body = (Rigidbody)Ctx.BodyField.GetValue(component)!;
+            object shape = Ctx.GrabShape.GetValue(component)!;
+            ContactRecorder recorder = body.gameObject.AddComponent<ContactRecorder>();
+            body.position = start;
+            body.rotation = Quaternion.identity;
+            body.linearVelocity = (launchDirection * 10f) + (Vector3.up * 2.5f);
+            body.angularVelocity = Vector3.zero;
+            Physics.SyncTransforms();
+            Time.fixedDeltaTime = dt;
+
+            float time = 0f;
+            int impactStep = -1;
+            int activeWallSteps = 0;
+            float minimumRadialSpeed = 0f;
+            float minimumHorizontalSpeed = float.MaxValue;
+            float maximumWallGap = 0f;
+            float maximumRadial = 0f;
+            int steps = Mathf.CeilToInt(.8f / dt);
+            for (int step = 0; step < steps; step++)
+            {
+                int previousContactCount = recorder.Contacts.Count;
+                StepWorld(world, dt, ref time);
+                bool wallRecordThisStep = false;
+                for (int i = previousContactCount; i < recorder.Contacts.Count; i++)
+                {
+                    if (recorder.Contacts[i].Collider != "ChromaGLS Ferrofluid Walls"
+                        || recorder.Contacts[i].Impulse.sqrMagnitude <= 1e-10f)
+                    {
+                        continue;
+                    }
+
+                    wallRecordThisStep = true;
+                    break;
+                }
+
+                if (wallRecordThisStep)
+                    activeWallSteps++;
+
+                Vector3 flat = body.position;
+                flat.y = 0f;
+                float radial = flat.magnitude;
+                maximumRadial = Mathf.Max(maximumRadial, radial);
+                if (impactStep < 0)
+                {
+                    if (wallRecordThisStep)
+                    {
+                        impactStep = step;
+                        minimumRadialSpeed = Vector3.Dot(body.linearVelocity, EvaluateFlatRadialOutward(body.position));
+                    }
+
+                    continue;
+                }
+
+                if (step <= impactStep + 1)
+                    continue;
+
+                Vector3 outward = EvaluateFlatRadialOutward(body.position);
+                float radialSpeed = Vector3.Dot(body.linearVelocity, outward);
+                minimumRadialSpeed = Mathf.Min(minimumRadialSpeed, radialSpeed);
+                Vector3 horizontal = body.linearVelocity;
+                horizontal.y = 0f;
+                minimumHorizontalSpeed = Mathf.Min(minimumHorizontalSpeed, horizontal.magnitude);
+                float support = (float)Ctx.Extent.Invoke(null, new object[] { shape, body.rotation, outward })!;
+                float surfaceRadial = Vector3.Dot(flat, outward) + support;
+                maximumWallGap = Mathf.Max(maximumWallGap, EnclosureRadius - surfaceRadial);
+            }
+
+            Assert(impactStep >= 0, $"{label}: body must reach the cylinder wall");
+            Assert(minimumHorizontalSpeed >= 2f,
+                $"{label}: locked body must keep sliding along the wall (minimum horizontal speed={minimumHorizontalSpeed:F3})");
+            Assert(maximumWallGap <= .06f,
+                $"{label}: locked body must remain against the wall (maximum separation={maximumWallGap:F3})");
+            Assert(activeWallSteps >= steps / 3,
+                $"{label}: locked body must maintain wall contact rather than bouncing away (active steps={activeWallSteps}/{steps})");
+            Assert(maximumRadial <= EnclosureRadius - SupportRadius + .045f, $"{label}: body escaped (radius={maximumRadial:F4})");
+            Debug.Log($"[FerrofluidWallAndJunctionValidation] {label}: radialMin={minimumRadialSpeed:F3} horizontalMin={minimumHorizontalSpeed:F3} wallGap={maximumWallGap:F3} activeSteps={activeWallSteps}/{steps}");
             DestroyBody(component);
         }
 
@@ -684,6 +1022,20 @@ namespace ChromaGLS.FerrofluidBundle
             }
 
             return worst;
+        }
+
+        private static int FirstActiveContact(ContactRecorder recorder, string collider)
+        {
+            for (int i = 0; i < recorder.Contacts.Count; i++)
+            {
+                if (recorder.Contacts[i].Collider == collider
+                    && recorder.Contacts[i].Impulse.sqrMagnitude > 1e-10f)
+                {
+                    return i;
+                }
+            }
+
+            return -1;
         }
 
         private static int FirstContact(ContactRecorder recorder, string collider)

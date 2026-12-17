@@ -218,7 +218,7 @@ internal sealed class FerrofluidInteractionTests
             Assert.That(insideHit, Is.True);
             Assert.That(outsideHit, Is.False);
             float expectedFront = -0.5f * Mathf.Pow(1f - (2f * Mathf.Pow((edge - 0.0000001f) * 2f, exponent)), 1f / exponent);
-            Assert.That(inside.z, Is.EqualTo(expectedFront).Within(0.00001f));
+            Assert.That(inside.z, Is.EqualTo(expectedFront).Within(0.0006f), "Single-precision power evaluation is ill-conditioned at the rounded-cube silhouette.");
             Assert.That(outside.z, Is.EqualTo(0f).Within(0.000001f));
         }
     }

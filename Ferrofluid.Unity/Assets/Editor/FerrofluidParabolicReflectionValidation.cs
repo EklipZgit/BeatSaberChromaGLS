@@ -77,7 +77,7 @@ namespace ChromaGLS.FerrofluidBundle
                 Vector3 markerPoint = new(-0.5f, 0.006f, -1.5f);
                 material.SetVector("_ValidationWorldPosition", origin);
                 Vector3 direction = (markerPoint - origin).normalized;
-                Color sampled = FerrofluidEnvironmentReflectionValidation.Sample(material, Vector3.forward, direction);
+                Color sampled = FerrofluidValidationRuntime.Sample(material, Vector3.forward, direction);
                 Debug.Log($"[FerrofluidParabolicReflectionValidation] marker=({markerPoint.x},{markerPoint.z}) ray=({direction.x:F3},{direction.y:F3},{direction.z:F3}) sampled={sampled:F4} expected=red>1.5");
                 if (sampled.r <= 1.5f || sampled.g > 0.01f || sampled.b > 0.01f)
                     throw new Exception($"Parabolic floor reflection must add the HDR red marker at the specular plane; sampled {sampled:F4} expected red>1.5 others~0.");
@@ -91,7 +91,7 @@ namespace ChromaGLS.FerrofluidBundle
                         for (int quadrant = 0; quadrant < 4; quadrant++)
                         {
                             Vector3 hit = new(quadrant % 2 == 0 ? -1f : 1f, 0.006f, quadrant < 2 ? -1f : 1f);
-                            Color actual = FerrofluidEnvironmentReflectionValidation.Sample(material, Vector3.forward, (hit - position).normalized);
+                            Color actual = FerrofluidValidationRuntime.Sample(material, Vector3.forward, (hit - position).normalized);
                             for (int channel = 0; channel < 3; channel++)
                             {
                                 if (Mathf.Abs(actual[channel] - quadrants[quadrant][channel]) > 0.05f)
@@ -110,14 +110,14 @@ namespace ChromaGLS.FerrofluidBundle
                 })
                 {
                     material.SetVector("_ValidationWorldPosition", position);
-                    Color missed = FerrofluidEnvironmentReflectionValidation.Sample(material, Vector3.forward, ray);
+                    Color missed = FerrofluidValidationRuntime.Sample(material, Vector3.forward, ray);
                     if (missed.maxColorComponent > 0.01f)
                         throw new Exception($"Invalid planar hit from {position} along {ray} must not reflect the patch: {missed:F4}.");
                 }
 
                 Shader.SetGlobalFloat(EnabledId, 0f);
                 material.SetVector("_ValidationWorldPosition", origin);
-                Color disabled = FerrofluidEnvironmentReflectionValidation.Sample(material, Vector3.forward, direction);
+                Color disabled = FerrofluidValidationRuntime.Sample(material, Vector3.forward, direction);
                 if (disabled.maxColorComponent > 0.01f)
                     throw new Exception($"Disabled cache must not contribute: {disabled:F4}.");
 

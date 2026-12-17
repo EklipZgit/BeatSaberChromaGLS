@@ -91,9 +91,41 @@ internal sealed class FerrofluidTweakModalTests
     public void CubeFloorPhysicsControlsPreviewLiveAndCancel()
     {
         XElement root = LoadBsml("ChromaGLS.Settings.ferrofluid-settings.bsml");
+        XElement? physicsModal = root.Descendants("modal")
+            .FirstOrDefault(element => element.Attribute("id")?.Value == "ferro-physics-modal");
+        Assert.That(physicsModal, Is.Not.Null, "physics controls must live in ferro-physics-modal");
+        XElement? tuningModal = root.Descendants("modal")
+            .FirstOrDefault(element => element.Attribute("id")?.Value == "ferro-settings-modal");
+        Assert.That(tuningModal, Is.Not.Null, "appearance controls must remain in ferro-settings-modal");
+        string[] physicsSectionNames = { "Wall bounce", "Contact grip", "Spin impacts", "Cube floor physics" };
+        string[] actualSections = physicsModal!.Descendants("vertical")
+            .Select(section => (string?)section.Elements().FirstOrDefault()?.Attribute("text"))
+            .Where(text => physicsSectionNames.Contains(text))
+            .Select(text => text!)
+            .ToArray();
+        Assert.That(actualSections, Is.EqualTo(physicsSectionNames), "Wall bounce must lead the physics modal sections");
+
+        XElement? wallGroup = root.Descendants("vertical")
+            .FirstOrDefault(section => (string?)section.Elements().FirstOrDefault()?.Attribute("text") == "Wall bounce");
+        Assert.That(wallGroup, Is.Not.Null, "The Wall bounce group must lead the physics modal.");
+        Assert.That(wallGroup!.Ancestors("modal").Single(), Is.SameAs(physicsModal));
+        Assert.That(
+            wallGroup.Elements("slider-setting").Select(element => (string?)element.Attribute("value")).ToArray(),
+            Is.EqualTo(new[]
+            {
+                "ferrofluid-wall-lock-angle",
+                "ferrofluid-wall-restitution-scale",
+                "ferrofluid-wall-min-rebound-speed",
+                "ferrofluid-wall-friction",
+                "ferrofluid-sphere-restitution",
+                "ferrofluid-cube-restitution",
+            }),
+            "the wall bounce group must hold the six wall and restitution sliders");
+
         XElement? gripGroup = root.Descendants("vertical")
             .FirstOrDefault(section => (string?)section.Elements().FirstOrDefault()?.Attribute("text") == "Contact grip");
         Assert.That(gripGroup, Is.Not.Null, "The Contact grip group must lead the modal.");
+        Assert.That(gripGroup!.Ancestors("modal").Single(), Is.SameAs(physicsModal), "Contact grip belongs in the physics modal");
         Assert.That(
             gripGroup!.Elements("slider-setting").Select(element => (string?)element.Attribute("value")).ToArray(),
             Is.EqualTo(new[]
@@ -108,6 +140,7 @@ internal sealed class FerrofluidTweakModalTests
         XElement? spinGroup = root.Descendants("vertical")
             .FirstOrDefault(section => (string?)section.Elements().FirstOrDefault()?.Attribute("text") == "Spin impacts");
         Assert.That(spinGroup, Is.Not.Null, "The Spin impacts group must sit between grip and floor physics.");
+        Assert.That(spinGroup!.Ancestors("modal").Single(), Is.SameAs(physicsModal), "Spin impacts belongs in the physics modal");
         Assert.That(
             spinGroup!.Elements("slider-setting").Select(element => (string?)element.Attribute("value")).ToArray(),
             Is.EqualTo(new[]
@@ -120,6 +153,7 @@ internal sealed class FerrofluidTweakModalTests
         XElement? floorGroup = root.Descendants("vertical")
             .FirstOrDefault(section => (string?)section.Elements().FirstOrDefault()?.Attribute("text") == "Cube floor physics");
         Assert.That(floorGroup, Is.Not.Null, "The Cube floor physics group must stay below the grip controls.");
+        Assert.That(floorGroup!.Ancestors("modal").Single(), Is.SameAs(physicsModal), "Cube floor physics belongs in the physics modal");
         Assert.That(
             (string?)floorGroup!.Elements("bool-setting").First().Attribute("value"),
             Is.EqualTo("ferrofluid-floor-assistance-enabled"),
@@ -619,12 +653,12 @@ internal sealed class FerrofluidTweakModalTests
     }
 
     [Test]
-    public void TweakModalGroupsControlsIntoSixteenTitledSections()
+    public void TweakModalGroupsControlsIntoThirteenTitledSections()
     {
         XElement root = LoadBsml("ChromaGLS.Settings.ferrofluid-settings.bsml");
         XElement scroll = root.Descendants().First(element => element.Name.LocalName == "scroll-view");
         XElement[] sections = scroll.Elements().First().Elements().Where(element => element.Name.LocalName == "vertical").ToArray();
-        Assert.That(sections.Length, Is.EqualTo(16), "the scroll content must organize controls into sixteen sections");
+        Assert.That(sections.Length, Is.EqualTo(13), "the tuning scroll content must organize controls into thirteen sections");
         foreach (XElement section in sections)
         {
             XElement header = section.Elements().First();
@@ -633,23 +667,15 @@ internal sealed class FerrofluidTweakModalTests
             Assert.That((string?)header.Attribute("bold"), Is.EqualTo("true"));
         }
 
-        Assert.That((string?)sections[0].Elements().First().Attribute("text"), Is.EqualTo("Contact grip"), "the contact grip group must lead the scroll content");
-        Assert.That((string?)sections[1].Elements().First().Attribute("text"), Is.EqualTo("Spin impacts"), "the spin impacts group must follow the grip controls");
-        Assert.That((string?)sections[2].Elements().First().Attribute("text"), Is.EqualTo("Cube floor physics"), "the floor physics group must follow the spin controls");
+        Assert.That((string?)sections[0].Elements().First().Attribute("text"), Is.EqualTo("Visibility"), "the visibility group must lead the tuning scroll content");
+        Assert.That((string?)sections[1].Elements().First().Attribute("text"), Is.EqualTo("Base color"), "the base color group must follow visibility");
+        Assert.That((string?)sections[2].Elements().First().Attribute("text"), Is.EqualTo("Reflections"), "the reflections group must follow base color");
 
         XElement[] controls = sections.SelectMany(section => section.Elements().Skip(1)).ToArray();
-        Assert.That((string?)controls[0].Attribute("value"), Is.EqualTo("ferrofluid-cube-floor-friction"), "the face slide grip must lead the list");
-        Assert.That((string?)controls[1].Attribute("value"), Is.EqualTo("ferrofluid-cube-floor-static-friction"));
-        Assert.That((string?)controls[2].Attribute("value"), Is.EqualTo("ferrofluid-floor-friction"));
-        Assert.That((string?)controls[3].Attribute("value"), Is.EqualTo("ferrofluid-cube-corner-friction"));
-        Assert.That((string?)controls[4].Attribute("value"), Is.EqualTo("ferrofluid-cube-impact-rotational-resistance"), "the spin resistance must lead the spin impacts group");
-        Assert.That((string?)controls[5].Attribute("value"), Is.EqualTo("ferrofluid-cube-impact-maximum-kick-speed"));
-        Assert.That((string?)controls[6].Attribute("value"), Is.EqualTo("ferrofluid-floor-assistance-enabled"), "the floor assistance toggle must lead the floor physics group");
-        Assert.That((string?)controls[7].Attribute("value"), Is.EqualTo("ferrofluid-cube-face-landing-strength"));
-        Assert.That((string?)controls[11].Attribute("value"), Is.EqualTo("ferrofluid-body-enabled"), "the visibility toggles must follow the floor physics group");
-        Assert.That((string?)controls[12].Attribute("value"), Is.EqualTo("ferrofluid-spikes-enabled"));
-        Assert.That(controls.Skip(13).All(element => element.Name.LocalName != "bool-setting"), Is.True, "all on/off toggles must precede the remaining sliders");
-        Assert.That(controls.Count(element => element.Attribute("value") != null), Is.EqualTo(79), "the tuning modal includes the sphere compression control");
+        Assert.That((string?)controls[0].Attribute("value"), Is.EqualTo("ferrofluid-body-enabled"), "the visibility toggles must lead the tuning controls");
+        Assert.That((string?)controls[1].Attribute("value"), Is.EqualTo("ferrofluid-spikes-enabled"));
+        Assert.That(controls.Skip(2).All(element => element.Name.LocalName != "bool-setting"), Is.True, "all tuning on/off toggles must precede the remaining sliders");
+        Assert.That(controls.Count(element => element.Attribute("value") != null), Is.EqualTo(68), "the tuning modal retains its visual and simulation controls after physics moves out");
         Assert.That(controls.Select(element => (string?)element.Attribute("value")).Distinct().Count(), Is.EqualTo(controls.Count(element => element.Attribute("value") != null)), "every binding must appear exactly once");
         Assert.That((string?)scroll.Elements().First().Attribute("spacing"), Is.EqualTo("5"), "section spacing must visually separate the groups");
     }
@@ -686,6 +712,207 @@ internal sealed class FerrofluidTweakModalTests
     }
 
     [Test]
+    public void PhysicsModalAndButtonWiring()
+    {
+        XElement root = LoadBsml("ChromaGLS.Settings.modifiers.bsml");
+        XElement? tweakButton = root.Descendants()
+            .FirstOrDefault(element => element.Attribute("on-click")?.Value == "ferro-open");
+        Assert.That(tweakButton, Is.Not.Null, "the tweak root must keep the ferro modal button");
+        Assert.That(
+            tweakButton!.Parent!.Elements().Any(element => element.Attribute("on-click")?.Value == "physics-open"),
+            Is.True,
+            "physics-open must sit beside ferro-open under the same parent");
+        Assert.That(
+            tweakButton.Parent!.Elements().Any(element => element.Attribute("on-click")?.Value == "performance-open"),
+            Is.True,
+            "performance-open must remain beside the physics button");
+        XElement minimal = LoadBsml("ChromaGLS.Settings.modifiers-minimal.bsml");
+        Assert.That(
+            minimal.Descendants().Any(element => element.Attribute("on-click")?.Value == "physics-open"),
+            Is.False,
+            "the minimal view must not expose the physics modal");
+
+        XElement bsml = LoadBsml("ChromaGLS.Settings.ferrofluid-settings.bsml");
+        XElement? physicsModal = bsml.Descendants()
+            .FirstOrDefault(element => element.Attribute("id")?.Value == "ferro-physics-modal");
+        Assert.That(physicsModal, Is.Not.Null, "the tweak markup must host the ferro-physics-modal sibling");
+        XElement? ferroModal = bsml.Descendants()
+            .FirstOrDefault(element => element.Attribute("id")?.Value == "ferro-settings-modal");
+        XElement? performanceModal = bsml.Descendants()
+            .FirstOrDefault(element => element.Attribute("id")?.Value == "ferro-performance-modal");
+        Assert.That(ferroModal, Is.Not.Null);
+        Assert.That(performanceModal, Is.Not.Null);
+        string[] physicsBindings =
+        {
+            "ferrofluid-wall-lock-angle",
+            "ferrofluid-wall-restitution-scale",
+            "ferrofluid-wall-min-rebound-speed",
+            "ferrofluid-wall-friction",
+            "ferrofluid-sphere-restitution",
+            "ferrofluid-cube-restitution",
+            "ferrofluid-floor-assistance-enabled",
+            "ferrofluid-cube-floor-friction",
+            "ferrofluid-cube-floor-static-friction",
+            "ferrofluid-floor-friction",
+            "ferrofluid-cube-corner-friction",
+            "ferrofluid-cube-impact-rotational-resistance",
+            "ferrofluid-cube-impact-maximum-kick-speed",
+            "ferrofluid-cube-face-landing-strength",
+            "ferrofluid-cube-face-damping-strength",
+            "ferrofluid-cube-face-damping-exponent",
+            "ferrofluid-cube-face-damping-start-angle",
+        };
+        foreach (string binding in physicsBindings)
+        {
+            Assert.That(
+                physicsModal!.Descendants().Count(element => element.Attribute("value")?.Value == binding),
+                Is.EqualTo(1),
+                $"ferro-physics-modal must bind {binding} exactly once");
+            Assert.That(
+                ferroModal!.Descendants().Any(element => element.Attribute("value")?.Value == binding),
+                Is.False,
+                $"ferro-settings-modal must not duplicate the physics binding {binding}");
+            Assert.That(
+                performanceModal!.Descendants().Any(element => element.Attribute("value")?.Value == binding),
+                Is.False,
+                $"ferro-performance-modal must not duplicate the physics binding {binding}");
+            Assert.That(
+                bsml.Descendants().Count(element => element.Attribute("value")?.Value == binding),
+                Is.EqualTo(1),
+                $"{binding} must appear exactly once across the tweak markup");
+        }
+
+        Assert.That(
+            physicsModal!.Descendants()
+                .Where(element => element.Attribute("on-click") != null)
+                .Select(element => element.Attribute("on-click")!.Value)
+                .Distinct()
+                .OrderBy(name => name, StringComparer.Ordinal)
+                .ToArray(),
+            Is.EqualTo(new[] { "ferro-cancel", "ferro-reset", "ferro-save" }),
+            "the physics modal must reuse the shared session buttons");
+
+        foreach ((string binding, string min, string max, string increment, string? formatter) in new[]
+        {
+            ("ferrofluid-wall-lock-angle", "0", "15", "0.25", "FormatDegrees"),
+            ("ferrofluid-wall-restitution-scale", "0", "1.5", "0.05", null),
+            ("ferrofluid-wall-min-rebound-speed", "0", "0.5", "0.01", "FormatSpeed"),
+            ("ferrofluid-wall-friction", "0", "1", "0.01", null),
+            ("ferrofluid-sphere-restitution", "0", "1", "0.01", null),
+            ("ferrofluid-cube-restitution", "0", "1", "0.01", null),
+        })
+        {
+            XElement? slider = physicsModal.Descendants("slider-setting")
+                .SingleOrDefault(element => (string?)element.Attribute("value") == binding);
+            Assert.That(slider, Is.Not.Null, $"Missing {binding} slider");
+            Assert.That((string?)slider!.Attribute("min"), Is.EqualTo(min));
+            Assert.That((string?)slider.Attribute("max"), Is.EqualTo(max));
+            Assert.That((string?)slider.Attribute("increment"), Is.EqualTo(increment));
+            Assert.That((string?)slider.Attribute("formatter"), Is.EqualTo(formatter));
+        }
+
+        Type settingsHost = Plugin.GetType("ChromaGLS.Settings.ChromaGLSSettingsUI", throwOnError: true)!;
+        Type modalHost = Plugin.GetType("ChromaGLS.Settings.FerrofluidSettingsUI", throwOnError: true)!;
+#if FERROFLUID_TWEAKS
+        Assert.That(FindBinding(settingsHost, "UIAction", "physics-open"), Is.Not.Null);
+#else
+        Assert.That(FindBinding(settingsHost, "UIAction", "physics-open"), Is.Null);
+#endif
+        foreach (string binding in physicsBindings.Take(6))
+            Assert.That(FindBinding(modalHost, "UIValue", binding), Is.Not.Null, $"the modal host must expose {binding}");
+    }
+
+    [Test]
+    public void PhysicsSessionScopesResetAndCancel()
+    {
+        Type configType = Plugin.GetType("ChromaGLS.Settings.Config", throwOnError: true)!;
+        Type uiType = Plugin.GetType("ChromaGLS.Settings.FerrofluidSettingsUI", throwOnError: true)!;
+        object live = Activator.CreateInstance(configType, nonPublic: true)!;
+        object defaults = Activator.CreateInstance(configType, nonPublic: true)!;
+        PropertyInfo exposure = configType.GetProperty("FerrofluidExposure")!;
+        PropertyInfo meshResolution = configType.GetProperty("FluidMeshResolution")!;
+        exposure.SetValue(live, 0.6f);
+        meshResolution.SetValue(live, 320);
+
+        var physicsSettings = new (string Name, object Edited)[]
+        {
+            ("FerrofluidWallLockAngle", 7f),
+            ("FerrofluidWallRestitutionScale", 0.7f),
+            ("FerrofluidWallMinimumReboundSpeed", 0.12f),
+            ("FerrofluidWallFriction", 0.2f),
+            ("FerrofluidSphereRestitution", 0.5f),
+            ("FerrofluidCubeRestitution", 0.4f),
+            ("FerrofluidFloorAssistanceEnabled", false),
+            ("FerrofluidCubeFloorFriction", 0.14f),
+            ("FerrofluidCubeFloorStaticFriction", 0.31f),
+            ("FerrofluidFloorFriction", 0.42f),
+            ("FerrofluidCubeCornerFriction", 0.04f),
+            ("FerrofluidCubeImpactRotationalResistance", 4f),
+            ("FerrofluidCubeImpactMaximumKickSpeed", 3f),
+            ("FerrofluidCubeFaceLandingStrength", 0.7f),
+            ("FerrofluidCubeFaceDampingStrength", 3f),
+            ("FerrofluidCubeFaceDampingExponent", 3f),
+            ("FerrofluidCubeFaceDampingStartAngle", 12f),
+        };
+        Type ignoreType = typeof(IPA.Config.Stores.GeneratedStore).Assembly.GetType("IPA.Config.Stores.Attributes.IgnoreAttribute", true)!;
+        foreach ((string name, object edited) in physicsSettings)
+        {
+            PropertyInfo property = configType.GetProperty(name)!;
+            Assert.That(property.IsDefined(ignoreType, true), Is.True, $"{name} must be session-only");
+            property.SetValue(live, edited);
+        }
+
+        int applies = 0;
+        object apply = CreateTypedCallback(configType, _ => applies++);
+        object ui = Activator.CreateInstance(
+            uiType,
+            BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public,
+            null,
+            new[] { live, apply },
+            null)!;
+        object session = uiType.GetField("_session", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(ui)!;
+        MethodInfo openPhysics = uiType.GetMethod("OpenPhysicsSession", BindingFlags.Instance | BindingFlags.NonPublic)
+            ?? throw new Exception("OpenPhysicsSession missing from the tweak controller.");
+        openPhysics.Invoke(ui, new object[] { (Action)(() => { }) });
+
+        PropertyInfo wallLockBinding = (PropertyInfo)FindBinding(uiType, "UIValue", "ferrofluid-wall-lock-angle")!;
+        wallLockBinding.SetValue(ui, 12f);
+        Assert.That(applies, Is.EqualTo(1), "the wall lock slider must preview through the apply callback");
+        Assert.That((float)configType.GetProperty("FerrofluidWallLockAngle")!.GetValue(live)!, Is.EqualTo(12f));
+        Assert.That((float)exposure.GetValue(live)!, Is.EqualTo(0.6f).Within(0.0001f), "physics previews must not touch appearance settings");
+        Assert.That((int)meshResolution.GetValue(live)!, Is.EqualTo(320), "physics previews must not touch performance settings");
+
+        Invoke(session, "Reset");
+        foreach ((string name, _) in physicsSettings)
+        {
+            PropertyInfo property = configType.GetProperty(name)!;
+            Assert.That(property.GetValue(live), Is.EqualTo(property.GetValue(defaults)), $"physics reset must restore {name}");
+        }
+
+        Assert.That((float)exposure.GetValue(live)!, Is.EqualTo(0.6f).Within(0.0001f), "physics reset must leave tuning settings alone");
+        Assert.That((int)meshResolution.GetValue(live)!, Is.EqualTo(320), "physics reset must leave performance settings alone");
+
+        Invoke(session, "Cancel");
+        foreach ((string name, object edited) in physicsSettings)
+            Assert.That(configType.GetProperty(name)!.GetValue(live), Is.EqualTo(edited), $"physics cancel must restore the opening {name}");
+
+        MethodInfo openSession = uiType.GetMethod("OpenSession", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        openSession.Invoke(ui, new object[] { (Action)(() => { }) });
+        Invoke(session, "Reset");
+        foreach ((string name, object edited) in physicsSettings)
+            Assert.That(configType.GetProperty(name)!.GetValue(live), Is.EqualTo(edited), $"tuning reset must leave {name} alone");
+        Invoke(session, "Cancel");
+
+        MethodInfo openPerformance = uiType.GetMethod("OpenPerformanceSession", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        openPerformance.Invoke(ui, new object[] { (Action)(() => { }) });
+        Invoke(session, "Reset");
+        foreach ((string name, object edited) in physicsSettings)
+            Assert.That(configType.GetProperty(name)!.GetValue(live), Is.EqualTo(edited), $"performance reset must leave {name} alone");
+        Invoke(session, "Cancel");
+        ((IDisposable)ui).Dispose();
+    }
+
+    [Test]
     public void PerformanceModalSplitsLatticeSolverAndResolutionControls()
     {
         XElement root = LoadBsml("ChromaGLS.Settings.modifiers.bsml");
@@ -709,7 +936,6 @@ internal sealed class FerrofluidTweakModalTests
             "ferro-adaptive-mesh-resolution",
             "fluid-mesh-resolution",
             "fluid-mesh-screen-scale",
-            "fluid-height-map-size",
             "ferro-mesh-resolution",
             "ferro-height-map-size",
             "surface-smoothing",
@@ -759,7 +985,6 @@ internal sealed class FerrofluidTweakModalTests
             ("ferrofluid-sphere-spike-density", "0.5", "3", "0.05"),
             ("fluid-mesh-resolution", "64", "448", "32"),
             ("fluid-mesh-screen-scale", "0.25", "2", "0.05"),
-            ("fluid-height-map-size", "64", "256", "32"),
             ("ferro-mesh-resolution", "64", "448", "32"),
             ("ferro-height-map-size", "64", "256", "32"),
         })
@@ -834,7 +1059,7 @@ internal sealed class FerrofluidTweakModalTests
         mediumDistance.SetValue(live, 1.25f);
         farDistance.SetValue(live, 3f);
 
-        foreach (string name in new[] { "FluidMeshResolution", "FluidHeightMapSize", "FerroMeshResolution", "FerroAdaptiveMeshResolution", "FerroHeightMapSize", "FerrofluidSurfaceSmoothing", "FerroAdaptiveSmoothing", "FerroSmoothingCloseWidth", "FerroSmoothingCloseDistance", "FerroSmoothingMediumDistance", "FerroSmoothingFarDistance" })
+        foreach (string name in new[] { "FluidMeshResolution", "FerroMeshResolution", "FerroAdaptiveMeshResolution", "FerroHeightMapSize", "FerrofluidSurfaceSmoothing", "FerroAdaptiveSmoothing", "FerroSmoothingCloseWidth", "FerroSmoothingCloseDistance", "FerroSmoothingMediumDistance", "FerroSmoothingFarDistance" })
             Assert.That(configType.GetProperty(name)!.IsDefined(ignoreType, true), Is.True, $"{name} must be session-only");
 
         int applies = 0;

@@ -100,7 +100,7 @@ namespace ChromaGLS.FerrofluidBundle
                 reflection.SetFloat("_FadeAlpha", 1f);
                 reflection.SetFloat("_Exposure", 1f);
                 Check(ReferenceEquals(Shader.GetGlobalTexture(RoomTexture), off), "The unlit E must select the off map first.");
-                Color offColor = FerrofluidEnvironmentReflectionValidation.Sample(reflection, Vector3.forward, Vector3.forward);
+                Color offColor = FerrofluidValidationRuntime.Sample(reflection, Vector3.forward, Vector3.forward);
                 Check(offColor.maxColorComponent < 0.02f, $"The unlit E must be absent: {offColor}.");
 
                 harmonyType = Assembly.Load("0Harmony").GetType("HarmonyLib.Harmony", true);
@@ -112,7 +112,7 @@ namespace ChromaGLS.FerrofluidBundle
                 MethodInfo setOn = signType.GetMethod("SetOn", Instance);
                 setOn.Invoke(sign, new object[] { true });
                 Check(ReferenceEquals(Shader.GetGlobalTexture(RoomTexture), on), "The lit E must select the other baked map.");
-                Color onColor = FerrofluidEnvironmentReflectionValidation.Sample(reflection, Vector3.forward, Vector3.forward);
+                Color onColor = FerrofluidValidationRuntime.Sample(reflection, Vector3.forward, Vector3.forward);
                 Check(onColor.r > 0.5f && onColor.g < 0.02f && onColor.b < 0.02f, $"The lit E must be reflected red: {onColor}.");
                 for (int index = 0; index < 32; index++)
                 {

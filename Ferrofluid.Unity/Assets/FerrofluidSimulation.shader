@@ -1170,21 +1170,17 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
         {
             secondNearestDistance = nearestDistance;
             nearestDistance = distanceToParticle;
-#if !defined(FERROFLUID_DENSITY_ONLY)
             // Store particle UVs, not surface UVs, so spring history follows a particle through folds and cell boundaries.
             nearestSiteParticleUv = FerrofluidParticleUv(particleId);
-#endif
         }
         else if (distanceToParticle < secondNearestDistance)
         {
             secondNearestDistance = distanceToParticle;
         }
 
-#if !defined(FERROFLUID_DENSITY_ONLY)
         float blend = smoothstep(-1.0, 1.0, (resultDistance - distanceToParticle) / _SmoothFactor);
         resultDistance = lerp(resultDistance, distanceToParticle, blend)
             - (blend * (1.0 - blend) * (_SmoothFactor / (1.0 + (3.0 * _SmoothFactor))));
-#endif
         if (_SurfaceShapeMode > 0.5)
         {
             // Blend density support in physical space, independently of the nearest spike's identity.
@@ -1269,11 +1265,7 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
         // The pairwise smooth minimum stays within one smoothing width of its nearest input.
         // Two widths ensure that omitted sites cannot alter an earlier accumulation before the nearest site replaces it.
         float supportRadius = 1.5 * _PrimitiveCellMetric * _HeightMapScale;
-#if defined(FERROFLUID_DENSITY_ONLY)
-        if (omittedLowerBound <= supportRadius)
-#else
         if (omittedLowerBound <= max(secondNearestDistance + (2.0 * _SmoothFactor), supportRadius))
-#endif
         {
             resultDistance = 1.0;
             nearestDistance = 10000000000.0;
@@ -1337,11 +1329,7 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
             // The pairwise smooth minimum stays within one smoothing width of its nearest input.
             // Two widths ensure that omitted sites cannot alter an earlier accumulation before the nearest site replaces it.
             float supportRadius = 1.5 * _PrimitiveCellMetric * _HeightMapScale;
-#if defined(FERROFLUID_DENSITY_ONLY)
-            if (omittedLowerBound <= supportRadius)
-#else
             if (omittedLowerBound <= max(secondNearestDistance + (2.0 * _SmoothFactor), supportRadius))
-#endif
             {
                 resultDistance = 1.0;
                 nearestDistance = 10000000000.0;
@@ -1455,9 +1443,6 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
         }
     #endif
 
-#if defined(FERROFLUID_DENSITY_ONLY)
-        return float4(0.0, 0.0, densitySupport.x / (densitySupport.y + 0.0001), 0.0);
-#else
         resultDistance = saturate(resultDistance * _SpikeFactor);
         resultDistance = FerrofluidAlmostIdentity(
             resultDistance,
@@ -1503,7 +1488,6 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
             FerrofluidParticleId(nearestSiteParticleUv),
             densitySupport.x / (densitySupport.y + 0.0001),
             sharpConeHeight * _HeightFactor);
-#endif
     }
     ENDCG
 
@@ -1550,7 +1534,6 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
             #pragma fragment FerrofluidHeightMapFragment
             #pragma multi_compile_local _ FERROFLUID_BRUTE_FORCE_HEIGHT_MAP
             #pragma multi_compile_local _ FERROFLUID_PRIMITIVE_CANDIDATE_BUFFER
-            #pragma multi_compile_local _ FERROFLUID_DENSITY_ONLY
             ENDCG
         }
 

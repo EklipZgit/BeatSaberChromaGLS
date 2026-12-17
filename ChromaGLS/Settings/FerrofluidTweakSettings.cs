@@ -9,6 +9,7 @@ namespace ChromaGLS.Settings
         internal static void Copy(Config source, Config destination)
         {
             CopyTuning(source, destination);
+            CopyPhysics(source, destination);
             CopyPerformance(source, destination);
         }
 
@@ -75,6 +76,23 @@ namespace ChromaGLS.Settings
             destination.FerrofluidPrimitiveGlobalFlatten = source.FerrofluidPrimitiveGlobalFlatten;
             destination.FerrofluidSphereBulgeScale = source.FerrofluidSphereBulgeScale;
             destination.FerrofluidCubeRoundness = source.FerrofluidCubeRoundness;
+            destination.FerrofluidSphereChartYaw = source.FerrofluidSphereChartYaw;
+            destination.FerrofluidSphereCompressionStrength = source.FerrofluidSphereCompressionStrength;
+            destination.FerrofluidHomeElasticityGain = source.FerrofluidHomeElasticityGain;
+            destination.FerrofluidHomeQuadraticPower = source.FerrofluidHomeQuadraticPower;
+            destination.FerrofluidHomeSoftRange = source.FerrofluidHomeSoftRange;
+            destination.FerrofluidHomeTravelLimit = source.FerrofluidHomeTravelLimit;
+            destination.FerrofluidHomeDampingGain = source.FerrofluidHomeDampingGain;
+        }
+
+        internal static void CopyPhysics(Config source, Config destination)
+        {
+            destination.FerrofluidWallLockAngle = source.FerrofluidWallLockAngle;
+            destination.FerrofluidWallRestitutionScale = source.FerrofluidWallRestitutionScale;
+            destination.FerrofluidWallMinimumReboundSpeed = source.FerrofluidWallMinimumReboundSpeed;
+            destination.FerrofluidWallFriction = source.FerrofluidWallFriction;
+            destination.FerrofluidSphereRestitution = source.FerrofluidSphereRestitution;
+            destination.FerrofluidCubeRestitution = source.FerrofluidCubeRestitution;
             destination.FerrofluidFloorAssistanceEnabled = source.FerrofluidFloorAssistanceEnabled;
             destination.FerrofluidCubeFloorFriction = source.FerrofluidCubeFloorFriction;
             destination.FerrofluidCubeFloorStaticFriction = source.FerrofluidCubeFloorStaticFriction;
@@ -86,13 +104,6 @@ namespace ChromaGLS.Settings
             destination.FerrofluidCubeFaceDampingStrength = source.FerrofluidCubeFaceDampingStrength;
             destination.FerrofluidCubeFaceDampingExponent = source.FerrofluidCubeFaceDampingExponent;
             destination.FerrofluidCubeFaceDampingStartAngle = source.FerrofluidCubeFaceDampingStartAngle;
-            destination.FerrofluidSphereChartYaw = source.FerrofluidSphereChartYaw;
-            destination.FerrofluidSphereCompressionStrength = source.FerrofluidSphereCompressionStrength;
-            destination.FerrofluidHomeElasticityGain = source.FerrofluidHomeElasticityGain;
-            destination.FerrofluidHomeQuadraticPower = source.FerrofluidHomeQuadraticPower;
-            destination.FerrofluidHomeSoftRange = source.FerrofluidHomeSoftRange;
-            destination.FerrofluidHomeTravelLimit = source.FerrofluidHomeTravelLimit;
-            destination.FerrofluidHomeDampingGain = source.FerrofluidHomeDampingGain;
         }
 
         internal static void CopyPerformance(Config source, Config destination)
@@ -100,7 +111,7 @@ namespace ChromaGLS.Settings
             destination.SimulationSteps = source.SimulationSteps;
             destination.FluidMeshResolution = source.FluidMeshResolution;
             destination.FluidMeshScreenScale = source.FluidMeshScreenScale;
-            destination.FluidHeightMapSize = source.FluidHeightMapSize;
+
             destination.FerroMeshResolution = source.FerroMeshResolution;
             destination.FerroAdaptiveMeshResolution = source.FerroAdaptiveMeshResolution;
             destination.FerroAdaptiveSmoothing = source.FerroAdaptiveSmoothing;

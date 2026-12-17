@@ -48,6 +48,9 @@ namespace ChromaGLS.Settings
         [UIObject("reflection-maps-button")]
         private GameObject? _reflectionMapsButton;
 
+        [UIObject("plugin-update-button")]
+        private GameObject? _pluginUpdateButton;
+
         [UsedImplicitly]
 #if !V1_29_1
         private ChromaGLSSettingsUI(
@@ -67,6 +70,7 @@ namespace ChromaGLS.Settings
             _config = config;
             _updateCheck = updateCheck;
             _packUI = packUI;
+            _updateCheck = updateCheck;
             _parabolaUI = new ParabolicFloorLightSettingsUI(config, parabolicFloorLight, packUI);
 #if FERROFLUID_TWEAKS
             _ferroUI = new FerrofluidSettingsUI(config);
@@ -87,6 +91,7 @@ namespace ChromaGLS.Settings
             _packUI.StatusChanged += RefreshReflectionMapsButton;
             SceneManager.sceneLoaded += HandleSceneLoaded;
             SceneManager.activeSceneChanged += HandleActiveSceneChanged;
+            _ = InitializePluginUpdateButtonAsync();
         }
 
 #pragma warning disable CA1822
@@ -170,6 +175,10 @@ namespace ChromaGLS.Settings
             set => _parabolaUI.SetEnabled(value);
         }
 
+        internal bool PluginUpdateButtonVisible => _availableUpdate != null;
+
+        internal string PluginUpdateButtonText => _availableUpdate == null ? "Update" : $"Update ({_availableUpdate.Version})";
+
         private bool HasAnyFidgetToyEnabled() =>
             _config.FerrofluidCubeEnabled
             || _config.FerrofluidSphereEnabled
@@ -237,6 +246,7 @@ namespace ChromaGLS.Settings
             ConfigureMenuViewport(_menuSettingsScrollView.viewportTransform);
             _menuSettingsScrollView.ScrollTo(0f, false);
             RefreshReflectionMapsButton();
+            RefreshPluginUpdateButton();
 
             ParabolicFloorLightAnchorLifecycle parabolaLifecycle = _ferrofluidPreviewAnchor.gameObject.AddComponent<ParabolicFloorLightAnchorLifecycle>();
             parabolaLifecycle.Initialize(_parabolaUI);
@@ -318,6 +328,10 @@ namespace ChromaGLS.Settings
         [UsedImplicitly]
         [UIAction("ferro-open")]
         private void OpenFerroTweaks() => _ferroUI.Open(_ferrofluidPreviewAnchor);
+
+        [UsedImplicitly]
+        [UIAction("physics-open")]
+        private void OpenPhysicsTweaks() => _ferroUI.OpenPhysics(_ferrofluidPreviewAnchor);
 
         [UsedImplicitly]
         [UIAction("performance-open")]

@@ -13,7 +13,9 @@ namespace ChromaGLS.FerrofluidBundle
     {
         private const int SpringPass = 1;
 
-        public static void Run()
+        public static void Run() => FerrofluidValidationRunner.RunImmediate(RunCore);
+
+        private static void RunCore()
         {
             List<string> failures = new();
             List<UnityEngine.Object> resources = new();

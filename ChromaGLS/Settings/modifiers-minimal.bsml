@@ -6,7 +6,7 @@
                   hover-hint='Enable/disable the ferrofluid button border that indicates a map has a ChromaGLS lightshow.'/>
     <horizontal min-height='4' preferred-height='4' flexible-height='0'/>
     <horizontal horizontal-fit='Unconstrained' vertical-fit='Unconstrained' spacing='2' preferred-height='8' min-height='8' flexible-height='0' child-align='MiddleLeft' child-control-width='true' child-expand-width='false' child-control-height='true' child-expand-height='false'>
-      <text text='Main Menu Tweaks' bold='true' align='Left' font-size='4.5' preferred-height='8' min-height='8' flexible-height='0'/>
+      <text text='Main Menu Toys' bold='true' align='Left' font-size='4.5' preferred-height='8' min-height='8' flexible-height='0' hover-hint='Ok ok its not ChromaGLS related but I was having too much fun with this, hope you do too~'/>
       <horizontal horizontal-fit='Unconstrained' vertical-fit='Unconstrained' min-width='0' preferred-width='0' flexible-width='1' preferred-height='1' min-height='1' flexible-height='0'/>
       <primary-button id='reflection-maps-button' text='Reflection Maps' on-click='reflection-maps-open' preferred-width='30' min-width='30' preferred-height='6' min-height='6' flexible-width='0' flexible-height='0' horizontal-fit='Unconstrained' vertical-fit='Unconstrained' font-size='3'/>
     </horizontal>

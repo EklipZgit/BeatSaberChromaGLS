@@ -9,6 +9,10 @@ internal sealed class FerrofluidSphereBounceTests
 {
     private static System.Type PhysicsType => Assembly.Load("ChromaGLS").GetType("ChromaGLS.Settings.FerrofluidGrabPhysics", true)!;
 
+    private static MethodInfo PhysicsMethod(string name, params System.Type[] parameterTypes)
+        => PhysicsType.GetMethod(name, BindingFlags.Static | BindingFlags.NonPublic, null, parameterTypes, null)
+            ?? throw new AssertionException($"Missing physics method: {name}");
+
     [Test]
     public void ReboundRetainsConfiguredHeightEfficiency()
     {
@@ -20,7 +24,7 @@ internal sealed class FerrofluidSphereBounceTests
     [Test]
     public void StaticSupportPairScalesEnergyWithoutLoweringSphereBounce()
     {
-        MethodInfo method = PhysicsType.GetMethod("EvaluateSphereContactRestitution", BindingFlags.Static | BindingFlags.NonPublic)!;
+        MethodInfo method = PhysicsMethod("EvaluateSphereContactRestitution", typeof(float));
         Assert.That(method, Is.Not.Null);
         float light = (float)method.Invoke(null, new object[] { 0.85f })!;
         Assert.That(light * light, Is.EqualTo(0.85f * 0.85f * 0.9f * 0.9f * 1.05f * 1.05f).Within(0.000001f));
@@ -32,7 +36,7 @@ internal sealed class FerrofluidSphereBounceTests
     [Test]
     public void RestingContactCannotRelaunch()
     {
-        MethodInfo method = PhysicsType.GetMethod("EvaluateSphereFloorReboundVelocity", BindingFlags.Static | BindingFlags.NonPublic)!;
+        MethodInfo method = PhysicsMethod("EvaluateSphereFloorReboundVelocity", typeof(float), typeof(float), typeof(float), typeof(float));
         Assert.That(method, Is.Not.Null);
         Assert.That((float)method.Invoke(null, new object[] { -0.00001f, 0f, 0f, 2f })!, Is.EqualTo(0f));
     }
@@ -41,7 +45,7 @@ internal sealed class FerrofluidSphereBounceTests
     [TestCase(0.01f)]
     public void LowFloorReboundIncludesRemainingFallAndPreservesStrongerSolverBounce(float gap)
     {
-        MethodInfo method = PhysicsType.GetMethod("EvaluateSphereFloorReboundVelocity", BindingFlags.Static | BindingFlags.NonPublic)!;
+        MethodInfo method = PhysicsMethod("EvaluateSphereFloorReboundVelocity", typeof(float), typeof(float), typeof(float), typeof(float));
         Assert.That(method, Is.Not.Null, "Visible sphere rebounds must survive the engine's global cutoff.");
         float restitution = (float)PhysicsType.GetField("SphereRestitution", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
         float expected = Mathf.Sqrt((0.9f * 0.9f) + (2f * 12.397f * gap)) * restitution;
@@ -55,7 +59,7 @@ internal sealed class FerrofluidSphereBounceTests
     [TestCase(-3f, 2.3f)]
     public void FloorReboundLeavesRestOutboundAndAboveThresholdContactsNative(float incoming, float resolved)
     {
-        MethodInfo method = PhysicsType.GetMethod("EvaluateSphereFloorReboundVelocity", BindingFlags.Static | BindingFlags.NonPublic)!;
+        MethodInfo method = PhysicsMethod("EvaluateSphereFloorReboundVelocity", typeof(float), typeof(float), typeof(float), typeof(float));
         Assert.That(method, Is.Not.Null);
         Assert.That((float)method.Invoke(null, new object[] { incoming, resolved, 0f, 2f })!, Is.EqualTo(resolved));
     }
@@ -65,7 +69,7 @@ internal sealed class FerrofluidSphereBounceTests
     [TestCase(0.00101f, true)]
     public void ReboundContinuesDownToOneMillimetre(float reboundHeight, bool bounces)
     {
-        MethodInfo method = PhysicsType.GetMethod("EvaluateSphereFloorReboundVelocity", BindingFlags.Static | BindingFlags.NonPublic)!;
+        MethodInfo method = PhysicsMethod("EvaluateSphereFloorReboundVelocity", typeof(float), typeof(float), typeof(float), typeof(float));
         float restitution = (float)PhysicsType.GetField("SphereRestitution", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
         float impactSpeed = Mathf.Sqrt(2f * 12.397f * reboundHeight) / restitution;
         float result = (float)method.Invoke(null, new object[] { -impactSpeed, 0f, 0f, 2f })!;

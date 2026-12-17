@@ -33,7 +33,9 @@ namespace ChromaGLS.FerrofluidBundle
             internal List<Object> Resources = new();
         }
 
-        public static void Run()
+        public static void Run() => FerrofluidValidationRunner.RunImmediate(RunCore);
+
+        private static void RunCore()
         {
             Failures.Clear();
             SimulationMode previousMode = Physics.simulationMode;
@@ -105,12 +107,11 @@ namespace ChromaGLS.FerrofluidBundle
                     throw new Exception($"{Failures.Count} controller cases failed: {string.Join(" | ", Failures)}");
 
                 Debug.Log("[FerrofluidControllerValidation] PASS: held spin torque, orbit force, hover force, and input clears verified.");
-                EditorApplication.Exit(0);
+                return;
             }
             catch (Exception exception)
             {
-                Debug.LogException(exception);
-                EditorApplication.Exit(1);
+                throw;
             }
             finally
             {

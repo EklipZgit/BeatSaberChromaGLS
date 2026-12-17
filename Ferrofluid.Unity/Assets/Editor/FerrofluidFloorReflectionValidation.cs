@@ -263,7 +263,7 @@ namespace ChromaGLS.FerrofluidBundle
         private static Color ReadAt(Material material, Vector3 worldPosition, Vector3 direction)
         {
             Shader.SetGlobalVector(WorldPosition, worldPosition);
-            return FerrofluidEnvironmentReflectionValidation.Sample(material, Vector3.forward, direction);
+            return FerrofluidValidationRuntime.Sample(material, Vector3.forward, direction);
         }
 
         private static bool Finite(Color color)

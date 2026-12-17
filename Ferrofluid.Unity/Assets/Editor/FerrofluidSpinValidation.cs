@@ -13,19 +13,7 @@ namespace ChromaGLS.FerrofluidBundle
     {
         private const float FixedDelta = 0.02f;
 
-        public static void Run()
-        {
-            try
-            {
-                Execute();
-                EditorApplication.Exit(0);
-            }
-            catch (Exception exception)
-            {
-                Debug.LogError($"[FerrofluidSpinValidation] {exception.Message}");
-                EditorApplication.Exit(1);
-            }
-        }
+        public static void Run() => FerrofluidValidationRunner.RunImmediate(Execute);
 
         private static void Execute()
         {

@@ -34,7 +34,9 @@ namespace ChromaGLS.FerrofluidBundle
             internal List<Object> Resources = new();
         }
 
-        public static void Run()
+        public static void Run() => FerrofluidValidationRunner.RunImmediate(RunCore);
+
+        private static void RunCore()
         {
             Failures.Clear();
             SimulationMode previousMode = Physics.simulationMode;
@@ -101,12 +103,11 @@ namespace ChromaGLS.FerrofluidBundle
                     throw new Exception($"{Failures.Count} pivot damping cases failed: {string.Join(" | ", Failures)}");
 
                 Debug.Log("[FerrofluidPivotDampingValidation] PASS: twist uncapped growth, coast, release, translation immunity, center grab, orbit, spin test, and pendulum settle all verified.");
-                EditorApplication.Exit(0);
+                return;
             }
             catch (Exception exception)
             {
-                Debug.LogException(exception);
-                EditorApplication.Exit(1);
+                throw;
             }
             finally
             {

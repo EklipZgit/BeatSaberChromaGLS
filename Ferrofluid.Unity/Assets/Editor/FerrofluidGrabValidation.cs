@@ -16,7 +16,9 @@ namespace ChromaGLS.FerrofluidBundle
     {
         private const float FixedDelta = 0.02f;
 
-        public static void RunSurfaceMotion()
+        public static void RunSurfaceMotion() => FerrofluidValidationRunner.RunImmediate(RunSurfaceMotionCore);
+
+        private static void RunSurfaceMotionCore()
         {
             var resources = new List<UnityEngine.Object>();
             try
@@ -97,7 +99,6 @@ namespace ChromaGLS.FerrofluidBundle
                     0.05f,
                     "promoting a secondary grip must preserve the measured surface spin");
                 Debug.Log("[FerrofluidGrabValidation] PASS: held motion follows resolved poses and a free rebound follows its physics impulse.");
-                EditorApplication.Exit(0);
 
                 (Vector3 linear, Vector3 angular) Sample(Vector3 travel, float turn, Vector3 endpointVelocity, Vector3 endpointSpin)
                 {
@@ -115,8 +116,7 @@ namespace ChromaGLS.FerrofluidBundle
             }
             catch (Exception exception)
             {
-                Debug.LogException(exception);
-                EditorApplication.Exit(1);
+                throw;
             }
             finally
             {
@@ -125,7 +125,9 @@ namespace ChromaGLS.FerrofluidBundle
             }
         }
 
-        public static void Run()
+        public static void Run() => FerrofluidValidationRunner.RunImmediate(RunCore);
+
+        private static void RunCore()
         {
             try
             {
@@ -139,12 +141,10 @@ namespace ChromaGLS.FerrofluidBundle
                 ValidateSurfaceSlide();
                 ValidateGrabShader();
                 Debug.Log("[FerrofluidGrabValidation] PASS: rigidbody grab physics and GPU lag/scale output all verified.");
-                EditorApplication.Exit(0);
             }
             catch (Exception exception)
             {
-                Debug.LogException(exception);
-                EditorApplication.Exit(1);
+                throw;
             }
         }
 

@@ -14,8 +14,22 @@ namespace ChromaGLS.Settings
         private bool _contactModifySubscribed;
         private bool _sphereContactBody;
         private FerrofluidMenuLightContacts? _menuLightContacts;
-#if !PRE_V1_40_8
         private volatile float _contactDeltaTime;
+        private volatile float _contactWallRestitution = FerrofluidGrabPhysics.FloorRestitution;
+        private volatile float _contactWallFriction = FerrofluidGrabPhysics.WallFriction;
+        private volatile float _contactWallLockAngleDegrees = FerrofluidGrabPhysics.DefaultWallLockAngleDegrees;
+        private volatile float _contactWallMinimumReboundSpeed = FerrofluidGrabPhysics.DefaultWallMinimumReboundSpeed;
+        private volatile float _contactSphereRestitution = FerrofluidGrabPhysics.SphereRestitution;
+        private volatile float _contactNativeBounceThreshold = 2f;
+#if PRE_V1_40_8
+        private volatile float _contactVelocityX;
+        private volatile float _contactVelocityY;
+        private volatile float _contactVelocityZ;
+        private volatile float _contactAngularVelocityX;
+        private volatile float _contactAngularVelocityY;
+        private volatile float _contactAngularVelocityZ;
+#endif
+#if !PRE_V1_40_8
         private volatile bool _spinImpactActive;
         private volatile float _contactMaximumKickSpeed;
         private float _cubeImpactMaximumKickSpeed = FerrofluidGrabPhysics.DefaultCubeImpactMaximumKickSpeed;
@@ -26,6 +40,7 @@ namespace ChromaGLS.Settings
 
         private void InitializeContactModification()
         {
+            CacheContactPhysicsValues();
             _wallColliderInstanceId = _world != null ? _world.ConfigureEnclosure(_enclosure) : 0;
             _menuLightContacts = _world?.MenuLightContacts;
             if (_grabShape.IsSphere)
@@ -60,7 +75,6 @@ namespace ChromaGLS.Settings
         private void UpdateInverseInertiaScale(float deltaTime)
         {
 #if !PRE_V1_40_8
-            _contactDeltaTime = deltaTime;
             _contactMaximumKickSpeed = _cubeImpactMaximumKickSpeed;
 #endif
             bool eligible = !_grabShape.IsSphere
@@ -128,6 +142,81 @@ namespace ChromaGLS.Settings
             return false;
         }
 
+        internal void SetNativeBounceThreshold(float bounceThreshold)
+        {
+            _nativeBounceThreshold = bounceThreshold;
+            _contactNativeBounceThreshold = bounceThreshold;
+        }
+
+        private void CacheContactPhysicsValues()
+        {
+            float baseRestitution = _grabShape.IsSphere ? _sphereRestitution : _cubeRestitution;
+            _contactWallRestitution = FerrofluidGrabPhysics.EvaluateWallRestitution(baseRestitution, _wallRestitutionScale);
+            _contactWallFriction = _wallFriction;
+            _contactWallLockAngleDegrees = _wallLockAngleDegrees;
+            _contactWallMinimumReboundSpeed = _wallMinimumReboundSpeed;
+            _contactSphereRestitution = _sphereRestitution;
+        }
+
+        private Vector3 ReadOwnLinearVelocity(ModifiableContactPair pair, bool first)
+        {
+#if PRE_V1_40_8
+            return new Vector3(_contactVelocityX, _contactVelocityY, _contactVelocityZ);
+#else
+            return first ? pair.bodyVelocity : pair.otherBodyVelocity;
+#endif
+        }
+
+        private Vector3 ReadOwnAngularVelocity(ModifiableContactPair pair, bool first)
+        {
+#if PRE_V1_40_8
+            return new Vector3(_contactAngularVelocityX, _contactAngularVelocityY, _contactAngularVelocityZ);
+#else
+            return first ? pair.bodyAngularVelocity : pair.otherBodyAngularVelocity;
+#endif
+        }
+
+        private Vector3 EvaluateOwnContactPointVelocity(ModifiableContactPair pair, bool first, Vector3 point)
+        {
+            Vector3 ownPosition = first ? pair.position : pair.otherPosition;
+            return ReadOwnLinearVelocity(pair, first)
+                + Vector3.Cross(ReadOwnAngularVelocity(pair, first), point - ownPosition);
+        }
+
+        private void GateNativeBounceThreshold(ModifiableContactPair pair, bool first, float normalSign)
+        {
+            for (int c = 0; c < pair.contactCount; c++)
+            {
+                Vector3 inwardNormal = pair.GetNormal(c) * normalSign;
+                if (IsBelowNativeBounceThreshold(pair, c, first, inwardNormal))
+                    pair.SetBounciness(c, 0f);
+            }
+        }
+
+        private bool IsBelowNativeBounceThreshold(ModifiableContactPair pair, int index, bool first, Vector3 inwardNormal)
+        {
+            Vector3 point = pair.GetPoint(index);
+            Vector3 ownPointVelocity = EvaluateOwnContactPointVelocity(pair, first, point);
+            bool otherHasBody = (first ? pair.otherBodyInstanceID : pair.bodyInstanceID) != 0;
+            Vector3 otherPointVelocity = Vector3.zero;
+#if !PRE_V1_40_8
+            if (otherHasBody)
+            {
+                Vector3 otherPosition = first ? pair.otherPosition : pair.position;
+                Vector3 otherLinearVelocity = first ? pair.otherBodyVelocity : pair.bodyVelocity;
+                Vector3 otherAngularVelocity = first ? pair.otherBodyAngularVelocity : pair.bodyAngularVelocity;
+                otherPointVelocity = otherLinearVelocity + Vector3.Cross(otherAngularVelocity, point - otherPosition);
+            }
+#endif
+
+            Vector3 relativePointVelocity = ownPointVelocity - otherPointVelocity;
+            float gravityStep = otherHasBody
+                ? 0f
+                : FerrofluidGrabPhysics.GravityMagnitude * _contactDeltaTime * Mathf.Max(0f, inwardNormal.y);
+            float closingAfterGravity = -Vector3.Dot(relativePointVelocity, inwardNormal) + gravityStep;
+            return closingAfterGravity < _contactNativeBounceThreshold;
+        }
+
         // Physics-thread callback: only cached IDs, mass, offset, and the volatile spin state may be read here.
         private void OnContactModify(PhysicsScene scene, NativeArray<ModifiableContactPair> contacts)
             => ModifyContacts(contacts, isCcd: false);
@@ -160,15 +249,19 @@ namespace ChromaGLS.Settings
             for (int i = 0; i < contacts.Length; i++)
             {
                 ModifiableContactPair pair = contacts[i];
-                if (pair.colliderInstanceID == _floorColliderInstanceId
-                    || pair.otherColliderInstanceID == _floorColliderInstanceId)
-                    continue;
-
                 bool first = pair.colliderInstanceID == _ownColliderInstanceId;
                 if (!first && pair.otherColliderInstanceID != _ownColliderInstanceId)
                     continue;
 
                 float normalSign = (first ? 1f : -1f) * (isCcd ? -1f : 1f);
+                bool floor = pair.colliderInstanceID == _floorColliderInstanceId
+                    || pair.otherColliderInstanceID == _floorColliderInstanceId;
+                if (floor)
+                {
+                    GateNativeBounceThreshold(pair, first, normalSign);
+                    continue;
+                }
+
                 int otherColliderInstanceId = first ? pair.otherColliderInstanceID : pair.colliderInstanceID;
                 int contactCount = pair.contactCount;
                 ulong ignoredMask = 0UL;
@@ -177,13 +270,6 @@ namespace ChromaGLS.Settings
                     || pair.otherColliderInstanceID == _wallColliderInstanceId;
                 if (wall)
                 {
-                    for (int c = 0; c < contactCount; c++)
-                    {
-                        pair.SetBounciness(c, FerrofluidGrabPhysics.EvaluateWallRestitution(false));
-                        pair.SetStaticFriction(c, FerrofluidGrabPhysics.WallFriction);
-                        pair.SetDynamicFriction(c, FerrofluidGrabPhysics.WallFriction);
-                    }
-
                     bool anyAligned = false;
                     for (int c = 0; c < contactCount; c++)
                     {
@@ -200,6 +286,12 @@ namespace ChromaGLS.Settings
                         break;
                     }
 
+                    Vector3 ownLinearVelocity = ReadOwnLinearVelocity(pair, first);
+                    Vector3 ownAngularVelocity = ReadOwnAngularVelocity(pair, first);
+                    Vector3 ownPosition = first ? pair.position : pair.otherPosition;
+                    float wallDeltaTime = _contactDeltaTime;
+                    bool anyPenetrating = false;
+                    float minimumPositiveSeparation = float.MaxValue;
                     for (int c = 0; c < contactCount; c++)
                     {
                         bool aligned = FerrofluidGrabPhysics.TryResolveCubeWallContactNormal(
@@ -207,7 +299,29 @@ namespace ChromaGLS.Settings
                             pair.GetPoint(c),
                             pair.GetNormal(c) * normalSign,
                             out Vector3 expectedNormal);
-                        if (!aligned && (pair.GetSeparation(c) > 0f || anyAligned))
+                        float separation = pair.GetSeparation(c);
+                        if (!aligned && (separation > 0f || anyAligned))
+                        {
+                            pair.IgnoreContact(c);
+                            MarkContactIgnored(ref ignoredMask, ignoredContacts, c);
+                            continue;
+                        }
+
+                        Vector3 contactPointVelocity = ownLinearVelocity
+                            + Vector3.Cross(ownAngularVelocity, pair.GetPoint(c) - ownPosition);
+                        float closingPoint = Mathf.Max(0f, -Vector3.Dot(contactPointVelocity, expectedNormal));
+                        float tangentialSpeed = FerrofluidGrabPhysics.EvaluateHorizontalTangentialSpeed(ownLinearVelocity, expectedNormal);
+                        float contactRestitution = FerrofluidGrabPhysics.EvaluateWallBounceRestitution(
+                            closingPoint,
+                            tangentialSpeed,
+                            _contactWallRestitution,
+                            _contactWallLockAngleDegrees,
+                            _contactWallMinimumReboundSpeed);
+                        float reachableSeparation = closingPoint * wallDeltaTime;
+#if !PRE_V1_40_8
+                        reachableSeparation += _speculativeContactOffset;
+#endif
+                        if (separation > 0f && (closingPoint <= 0f || separation > reachableSeparation))
                         {
                             pair.IgnoreContact(c);
                             MarkContactIgnored(ref ignoredMask, ignoredContacts, c);
@@ -215,6 +329,30 @@ namespace ChromaGLS.Settings
                         }
 
                         pair.SetNormal(c, expectedNormal * normalSign);
+                        pair.SetBounciness(c, contactRestitution);
+                        pair.SetStaticFriction(c, _contactWallFriction);
+                        pair.SetDynamicFriction(c, _contactWallFriction);
+                        if (separation <= 0f)
+                        {
+                            anyPenetrating = true;
+                        }
+                        else if (contactRestitution > 0f
+                            && separation <= closingPoint * wallDeltaTime
+                            && separation < minimumPositiveSeparation)
+                        {
+                            minimumPositiveSeparation = separation;
+                        }
+                    }
+
+                    if (!anyPenetrating && minimumPositiveSeparation < float.MaxValue)
+                    {
+                        for (int c = 0; c < contactCount; c++)
+                        {
+                            if (IsContactIgnored(ignoredMask, ignoredContacts, c))
+                                continue;
+
+                            pair.SetSeparation(c, Mathf.Max(0f, pair.GetSeparation(c) - minimumPositiveSeparation));
+                        }
                     }
                 }
                 else if (TryFindRibbonCollider(otherColliderInstanceId, out RibbonColliderInfo ribbon))
@@ -241,6 +379,19 @@ namespace ChromaGLS.Settings
 
                         if (cleanedNormal != inwardNormal)
                             pair.SetNormal(c, cleanedNormal * normalSign);
+                    }
+                }
+
+                if (!wall)
+                {
+                    for (int c = 0; c < contactCount; c++)
+                    {
+                        if (IsContactIgnored(ignoredMask, ignoredContacts, c))
+                            continue;
+
+                        Vector3 inwardNormal = pair.GetNormal(c) * normalSign;
+                        if (IsBelowNativeBounceThreshold(pair, c, first, inwardNormal))
+                            pair.SetBounciness(c, 0f);
                     }
                 }
 
@@ -308,10 +459,13 @@ namespace ChromaGLS.Settings
                 bool first = pair.colliderInstanceID == _ownColliderInstanceId;
                 if (!first && pair.otherColliderInstanceID != _ownColliderInstanceId)
                     continue;
-                if ((first ? pair.otherBodyInstanceID : pair.bodyInstanceID) != 0)
-                    continue;
-
                 float normalSign = (first ? 1f : -1f) * (isCcd ? -1f : 1f);
+                if ((first ? pair.otherBodyInstanceID : pair.bodyInstanceID) != 0)
+                {
+                    GateNativeBounceThreshold(pair, first, normalSign);
+                    continue;
+                }
+
                 bool floor = pair.colliderInstanceID == _floorColliderInstanceId
                     || pair.otherColliderInstanceID == _floorColliderInstanceId;
                 if (_skipSphereFloorContacts && floor)
@@ -335,13 +489,33 @@ namespace ChromaGLS.Settings
                         out float exactSeparation);
                     if (pair.contactCount > 0)
                     {
-                        float restitution = FerrofluidGrabPhysics.EvaluateWallRestitution(true);
+                        Vector3 bodyVelocity = ReadOwnLinearVelocity(pair, first);
+                        float incomingNormalSpeed = Mathf.Max(0f, -Vector3.Dot(bodyVelocity, exactInward));
+                        float wallDeltaTime = _contactDeltaTime;
+                        if (exactSeparation > 0f
+                            && (incomingNormalSpeed <= 0f || exactSeparation > incomingNormalSpeed * wallDeltaTime))
+                        {
+                            for (int c = 0; c < pair.contactCount; c++)
+                                pair.IgnoreContact(c);
+                            continue;
+                        }
+
+                        float tangentialSpeed = FerrofluidGrabPhysics.EvaluateHorizontalTangentialSpeed(bodyVelocity, exactInward);
+                        float restitution = FerrofluidGrabPhysics.EvaluateWallBounceRestitution(
+                            incomingNormalSpeed,
+                            tangentialSpeed,
+                            _contactWallRestitution,
+                            _contactWallLockAngleDegrees,
+                            _contactWallMinimumReboundSpeed);
+                        float resolvedSeparation = restitution > 0f && exactSeparation > 0f
+                            ? 0f
+                            : exactSeparation;
                         pair.SetPoint(0, exactPoint);
                         pair.SetNormal(0, exactInward * normalSign);
-                        pair.SetSeparation(0, exactSeparation);
+                        pair.SetSeparation(0, resolvedSeparation);
                         pair.SetBounciness(0, restitution);
-                        pair.SetStaticFriction(0, FerrofluidGrabPhysics.WallFriction);
-                        pair.SetDynamicFriction(0, FerrofluidGrabPhysics.WallFriction);
+                        pair.SetStaticFriction(0, _contactWallFriction);
+                        pair.SetDynamicFriction(0, _contactWallFriction);
                         for (int c = 1; c < pair.contactCount; c++)
                             pair.IgnoreContact(c);
                     }
@@ -352,7 +526,14 @@ namespace ChromaGLS.Settings
                 if (floor)
                 {
                     for (int c = 0; c < pair.contactCount; c++)
-                        pair.SetBounciness(c, FerrofluidGrabPhysics.EvaluateSphereContactRestitution(pair.GetBounciness(c)));
+                    {
+                        Vector3 inwardNormal = pair.GetNormal(c) * normalSign;
+                        float contactRestitution = IsBelowNativeBounceThreshold(pair, c, first, inwardNormal)
+                            ? 0f
+                            : FerrofluidGrabPhysics.EvaluateSphereContactRestitution(pair.GetBounciness(c), _contactSphereRestitution);
+                        pair.SetBounciness(c, contactRestitution);
+                    }
+
                     continue;
                 }
 
@@ -416,7 +597,10 @@ namespace ChromaGLS.Settings
                         continue;
                     }
 #endif
-                    pair.SetBounciness(c, FerrofluidGrabPhysics.EvaluateSphereContactRestitution(pair.GetBounciness(c)));
+                    float contactRestitution = IsBelowNativeBounceThreshold(pair, c, first, inwardNormal)
+                        ? 0f
+                        : FerrofluidGrabPhysics.EvaluateSphereContactRestitution(pair.GetBounciness(c), _contactSphereRestitution);
+                    pair.SetBounciness(c, contactRestitution);
                 }
             }
         }

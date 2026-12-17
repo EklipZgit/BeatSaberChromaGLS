@@ -20,27 +20,82 @@ namespace ChromaGLS.FerrofluidBundle
             EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
         }
 
+        // PlayMode and async runners must never be launched with -quit: Unity exits before the
+        // play loop finishes, silently skipping every check. Failing fast with exit code 2 keeps
+        // a mistyped invocation from idling forever or reporting a silent success.
+        internal static void RejectQuitFlag(string entryName)
+        {
+            foreach (string argument in Environment.GetCommandLineArgs())
+            {
+                if (!string.Equals(argument, "-quit", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                Debug.LogError(
+                    $"{entryName} must not be launched with -quit: Unity exits before PlayMode finishes and no validation runs. " +
+                    "Use 'pwsh ./RunUnityValidation.ps1 -Validation <Name>' or omit -quit; every validation exits batchmode itself through FerrofluidValidationRunner.");
+                EditorApplication.Exit(2);
+                return;
+            }
+        }
+
         internal static void Run(Type validationType)
         {
-            SessionState.SetString(PendingTypeKey, validationType.FullName!);
-            if (EditorApplication.isPlaying)
-                Execute(validationType);
-            else if (!EditorApplication.isPlayingOrWillChangePlaymode)
-                EditorApplication.EnterPlaymode();
+            try
+            {
+                RejectQuitFlag(validationType.Name);
+                SessionState.SetString(PendingTypeKey, validationType.FullName!);
+                if (EditorApplication.isPlaying)
+                    Execute(validationType);
+                else if (!EditorApplication.isPlayingOrWillChangePlaymode)
+                    EditorApplication.EnterPlaymode();
+            }
+            catch (Exception exception)
+            {
+                Debug.LogException(exception);
+                Finish(1);
+            }
+        }
+
+        // Synchronous edit-mode entry points complete inside the executeMethod call itself, so a
+        // direct exit is always safe whether or not the caller passed -quit.
+        internal static void RunImmediate(Action validation, string? name = null)
+        {
+            try
+            {
+                validation();
+                if (Application.isBatchMode)
+                    EditorApplication.Exit(0);
+            }
+            catch (Exception exception)
+            {
+                Debug.LogException(exception);
+                if (Application.isBatchMode)
+                    EditorApplication.Exit(1);
+                else
+                    throw;
+            }
         }
 
         private static void OnPlayModeStateChanged(PlayModeStateChange state)
         {
-            if (state != PlayModeStateChange.EnteredPlayMode)
-                return;
+            try
+            {
+                if (state != PlayModeStateChange.EnteredPlayMode)
+                    return;
 
-            string pending = SessionState.GetString(PendingTypeKey, string.Empty);
-            if (string.IsNullOrEmpty(pending))
-                return;
+                string pending = SessionState.GetString(PendingTypeKey, string.Empty);
+                if (string.IsNullOrEmpty(pending))
+                    return;
 
-            Type validationType = FindValidationType(pending);
-            if (validationType != null)
-                Execute(validationType);
+                Type validationType = FindValidationType(pending);
+                if (validationType != null)
+                    Execute(validationType);
+            }
+            catch (Exception exception)
+            {
+                Debug.LogException(exception);
+                Finish(1);
+            }
         }
 
         private static Type FindValidationType(string name)

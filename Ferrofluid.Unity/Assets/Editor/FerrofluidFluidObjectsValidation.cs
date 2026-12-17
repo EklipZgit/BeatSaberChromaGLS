@@ -139,8 +139,17 @@ namespace ChromaGLS.FerrofluidBundle
                     AssertTrue(originalBody.useGravity == fluidBody.useGravity, "matching gravity");
                     AssertTrue(((Component)original).GetComponentInChildren<Collider>().GetType()
                         == ((Component)fluid).GetComponentInChildren<Collider>().GetType(), "matching collider type");
-                    AssertTrue(((Component)original).GetComponentInChildren<Collider>().sharedMaterial
-                        == ((Component)fluid).GetComponentInChildren<Collider>().sharedMaterial, "matching contact material");
+                    // Spheres clone the shared enclosure material per grabbable, so compare
+                    // the contact behavior rather than object identity.
+                    PhysicsMaterial? originalMaterial = ((Component)original).GetComponentInChildren<Collider>().sharedMaterial;
+                    PhysicsMaterial? fluidMaterial = ((Component)fluid).GetComponentInChildren<Collider>().sharedMaterial;
+                    AssertTrue(originalMaterial != null && fluidMaterial != null
+                        && Mathf.Approximately(originalMaterial.dynamicFriction, fluidMaterial.dynamicFriction)
+                        && Mathf.Approximately(originalMaterial.staticFriction, fluidMaterial.staticFriction)
+                        && originalMaterial.frictionCombine == fluidMaterial.frictionCombine
+                        && Mathf.Approximately(originalMaterial.bounciness, fluidMaterial.bounciness)
+                        && originalMaterial.bounceCombine == fluidMaterial.bounceCombine,
+                        $"matching contact material ({(originalMaterial == null ? "none" : originalMaterial.name)} vs {(fluidMaterial == null ? "none" : fluidMaterial.name)})");
                 }
 
                 Debug.Log("[FerrofluidFluidObjectsValidation] CASE placement/shape equivalence PASS");
@@ -276,7 +285,6 @@ namespace ChromaGLS.FerrofluidBundle
         private static class PerformanceValidation
         {
             private const string DensityOnlyKeyword = "FERROFLUID_DENSITY_ONLY";
-            private const float ParityTolerance = 0.000001f;
 
             private static void RunRuntime()
             {
@@ -288,9 +296,8 @@ namespace ChromaGLS.FerrofluidBundle
                     using var ferro = new FerrofluidValidationRuntime(shapeName, config);
                     ValidateResources(shapeName, fluid, ferro, failures);
                     ValidateGeometryAndHeightMap(shapeName, config, fluid, ferro, failures);
-                    ValidateGpuParity(shapeName, fluid, failures);
-                    ValidateCandidateParity(shapeName, "fluid", fluid, failures);
                     ValidateCandidateParity(shapeName, "ferro", ferro, failures);
+                    ValidateAnalyticFluidSpin(shapeName, fluid, failures);
                     ValidateCameraBounds(shapeName, config, fluid, failures);
                     ValidateMeshLod(shapeName, config, fluid, failures);
                     ValidateFluidMeshCache(shapeName, fluid, failures);
@@ -609,7 +616,6 @@ namespace ChromaGLS.FerrofluidBundle
                 fluid.Invoke("SetPrimitiveMeshLodEnabled", true);
                 var filter = ((MeshRenderer)fluid.Get("_renderer")).GetComponent<MeshFilter>();
                 Mesh fullMesh = filter.sharedMesh;
-                object state = fluid.Get("_currentState");
                 fluid.Invoke("UpdatePrimitiveMeshLod", 0.30f);
                 if (filter.sharedMesh.vertexCount != 385 * 385)
                     failures.Add($"{shapeName} fluid: shrinking on screen must select the 384-quad mesh.");
@@ -627,8 +633,8 @@ namespace ChromaGLS.FerrofluidBundle
                 FerrofluidValidationRuntime.SetConfig(config, "FluidMeshScreenScale", 2f);
                 fluid.Apply(config);
                 fluid.Invoke("UpdatePrimitiveMeshLod", 0.30f);
-                if (!ReferenceEquals(filter.sharedMesh, fullMesh) || !ReferenceEquals(fluid.Get("_currentState"), state))
-                    failures.Add($"{shapeName} fluid: raising screen scale must restore the original mesh without replacing simulation state.");
+                if (!ReferenceEquals(filter.sharedMesh, fullMesh))
+                    failures.Add($"{shapeName} fluid: raising screen scale must restore the original mesh.");
 
                 FerrofluidValidationRuntime.SetConfig(config, "FluidMeshScreenScale", 1f);
                 fluid.Apply(config);
@@ -789,35 +795,31 @@ namespace ChromaGLS.FerrofluidBundle
 
             private static void ValidateResources(string shapeName, FerrofluidValidationRuntime fluid, FerrofluidValidationRuntime ferro, List<string> failures)
             {
-                foreach ((string label, FerrofluidValidationRuntime runtime, bool densityOnly) in new[]
+                Material fluidSurface = (Material)fluid.Get("_surfaceMaterial");
+                if (!fluidSurface.IsKeywordEnabled(DensityOnlyKeyword))
+                    failures.Add($"{shapeName} fluid: surface density-only keyword must be enabled.");
+                foreach (string field in new[]
                 {
-                    ("fluid", fluid, true),
-                    ("ferro", ferro, false),
+                    "_simulationMaterial", "_stateA", "_stateB", "_currentState", "_densityPressure",
+                    "_force", "_heightMap", "_coarseCandidates", "_restPositionTexture", "_siteSurface",
+                    "_restSurface", "_siteBulge", "_springCurrent", "_siteDeformation", "_neighborSlabs",
+                    "_primitiveCandidateBuffer", "_surfaceDisplacementBounds",
                 })
                 {
-                    Material surface = (Material)runtime.Get("_surfaceMaterial");
-                    Material simulation = (Material)runtime.Get("_simulationMaterial");
-                    if (surface.IsKeywordEnabled(DensityOnlyKeyword) != densityOnly)
-                        failures.Add($"{shapeName} {label}: surface density-only keyword mismatch.");
-                    if (simulation.IsKeywordEnabled(DensityOnlyKeyword) != densityOnly)
-                        failures.Add($"{shapeName} {label}: simulation density-only keyword mismatch.");
-                    if (densityOnly)
-                    {
-                        if (runtime.Get("_springCurrent") != null)
-                            failures.Add($"{shapeName} fluid: _springCurrent must stay unallocated.");
-                        if (runtime.Get("_siteDeformation") != null)
-                            failures.Add($"{shapeName} fluid: _siteDeformation must stay unallocated.");
-                    }
-                    else
-                    {
-                        if (runtime.Get("_springCurrent") is not RenderTexture)
-                            failures.Add($"{shapeName} ferro: _springCurrent must exist.");
-                        if (runtime.Get("_siteDeformation") is not RenderTexture)
-                            failures.Add($"{shapeName} ferro: _siteDeformation must exist.");
-                    }
+                    if (fluid.Get(field) != null)
+                        failures.Add($"{shapeName} fluid: {field} must stay unallocated.");
+                }
 
-                    if (runtime.Get("_siteBulge") is not RenderTexture)
-                        failures.Add($"{shapeName} {label}: _siteBulge must exist.");
+                Material ferroSurface = (Material)ferro.Get("_surfaceMaterial");
+                Material ferroSimulation = (Material)ferro.Get("_simulationMaterial");
+                if (ferroSurface.IsKeywordEnabled(DensityOnlyKeyword))
+                    failures.Add($"{shapeName} ferro: surface density-only keyword must stay disabled.");
+                if (ferroSimulation == null)
+                    failures.Add($"{shapeName} ferro: _simulationMaterial must exist.");
+                foreach (string field in new[] { "_springCurrent", "_siteDeformation", "_siteBulge", "_heightMap" })
+                {
+                    if (ferro.Get(field) is not RenderTexture)
+                        failures.Add($"{shapeName} ferro: {field} must exist.");
                 }
             }
 
@@ -836,16 +838,14 @@ namespace ChromaGLS.FerrofluidBundle
                 if (fluidMesh.vertexCount != defaultVertices || ferroMesh.vertexCount != defaultVertices)
                     failures.Add($"{shapeName}: default meshes must hold {(defaultResolution + 1)} squared vertices, got {fluidMesh.vertexCount}/{ferroMesh.vertexCount}.");
 
-                CheckMapSize("default", 96);
+                CheckMapSize("default", 384, 192);
+                if (fluid.Get("_heightMap") != null)
+                    failures.Add($"{shapeName} fluid: _heightMap must stay unallocated.");
 
                 Type configType = config.GetType();
                 configType.GetProperty("FluidMeshResolution")!.SetValue(config, 224);
-                configType.GetProperty("FluidHeightMapSize")!.SetValue(config, 128);
-                RenderTexture fluidState = (RenderTexture)fluid.Get("_currentState");
                 fluid.Apply(config);
                 ferro.Apply(config);
-                if (!ReferenceEquals(fluidState, fluid.Get("_currentState")))
-                    failures.Add($"{shapeName} fluid: Apply must not rebuild the simulation state.");
                 if (!ReferenceEquals(ferroMesh, ferroFilter.sharedMesh))
                     failures.Add($"{shapeName} ferro: Apply must not rebuild the ferro mesh.");
                 Mesh resizedMesh = (Mesh)fluid.Get("_surfaceMesh");
@@ -855,98 +855,159 @@ namespace ChromaGLS.FerrofluidBundle
                     failures.Add($"{shapeName} fluid: resized mesh must reach the MeshFilter.");
                 if (ferroMesh.vertexCount != defaultVertices)
                     failures.Add($"{shapeName} ferro: mesh must not follow the fluid-only resolution.");
-                CheckMapSize("queued resize", 96);
-
-                RenderTexture pendingMap = (RenderTexture)fluid.Get("_heightMap");
-                Step(fluid);
-                RenderTexture resizedMap = (RenderTexture)fluid.Get("_heightMap");
-                CheckMapSize("completed resize", 128);
-                if (ReferenceEquals(resizedMap, pendingMap))
-                    failures.Add($"{shapeName} fluid: height map resize must replace the texture.");
-                if (pendingMap.IsCreated())
-                    failures.Add($"{shapeName} fluid: released height map must be destroyed.");
+                CheckMapSize("queued resize", 384, 192);
 
                 RenderTexture ferroMap = (RenderTexture)ferro.Get("_heightMap");
+                Step(fluid);
+                if (fluid.Get("_heightMap") != null)
+                    failures.Add($"{shapeName} fluid: stepping must not allocate a height map.");
                 Step(ferro);
                 if (!ReferenceEquals(ferroMap, ferro.Get("_heightMap")))
                     failures.Add($"{shapeName} ferro: step must not resize the ferro height map.");
 
                 configType.GetProperty("FluidMeshResolution")!.SetValue(config, defaultResolution);
-                configType.GetProperty("FluidHeightMapSize")!.SetValue(config, 96);
                 fluid.Apply(config);
                 if (((Mesh)fluid.Get("_surfaceMesh")).vertexCount != defaultVertices)
                     failures.Add($"{shapeName} fluid: restored mesh must return to 449 squared vertices.");
                 Step(fluid);
-                CheckMapSize("restored", 96);
+                if (fluid.Get("_heightMap") != null)
+                    failures.Add($"{shapeName} fluid: restored mesh must not allocate a height map.");
+                CheckMapSize("restored", 384, 192);
 
-                void CheckMapSize(string phase, int size)
+                void CheckMapSize(string phase, int width, int height)
                 {
-                    RenderTexture map = (RenderTexture)fluid.Get("_heightMap");
-                    Vector2Int expected = new(size * 3 / 2, size * 3 / 4);
-                    if (map.width != expected.x || map.height != expected.y)
-                        failures.Add($"{shapeName} fluid: {phase} height map must be {expected.x}×{expected.y}, got {map.width}×{map.height}.");
+                    RenderTexture map = (RenderTexture)ferro.Get("_heightMap");
+                    if (map.width != width || map.height != height)
+                        failures.Add($"{shapeName} ferro: {phase} height map must be {width}×{height}, got {map.width}×{map.height}.");
                 }
             }
 
-            private static void ValidateGpuParity(string shapeName, FerrofluidValidationRuntime fluid, List<string> failures)
+            // Plain fluid carries no height map; centrifugal spin must thin the spin poles,
+            // thicken the equator, conserve volume, and keep the analytic normal accurate.
+            private static void ValidateAnalyticFluidSpin(string shapeName, FerrofluidValidationRuntime fluid, List<string> failures)
             {
-                Material fluidSimulation = (Material)fluid.Get("_simulationMaterial");
-                Texture observedMap = (Texture)fluid.Get("_heightMap");
-                RenderTexture referenceHeight = RenderTexture.GetTemporary(
-                    observedMap.width,
-                    observedMap.height,
-                    0,
-                    RenderTextureFormat.ARGBFloat,
-                    RenderTextureReadWrite.Linear);
-                Color[] baseline;
-                try
+                var surface = (Material)fluid.Get("_surfaceMaterial");
+                var renderer = (MeshRenderer)fluid.Get("_renderer");
+                Transform transform = renderer.transform;
+                transform.localScale = Vector3.one * 0.55f;
+                transform.rotation = Quaternion.identity;
+                transform.position = new Vector3(1.7f, 0.9f, -1.3f);
+                surface.SetFloat("_BulgeFieldStrength", 0f);
+                surface.SetFloat("_BulgeSecondaryFieldStrength", 0f);
+                surface.SetVector("_FluidSpinDeformation", Vector4.zero);
+                Matrix4x4 objectToWorld = transform.localToWorldMatrix;
+
+                const int side = 9;
+                var uvs = new Vector2[side * side];
+                for (int y = 0; y < side; y++)
+                for (int x = 0; x < side; x++)
+                    uvs[y * side + x] = new Vector2((x + 0.5f) / side, (y + 0.5f) / side);
+
+                if (surface.GetVector("_FluidSpinDeformation").w != 0f)
+                    failures.Add($"{shapeName} fluid: resting spin deformation must be zero.");
+
+                Color[] baselinePositions = FerrofluidSurfaceProbe.Sample(surface, uvs, 0, objectToWorld);
+                Color[] baselineNormals = FerrofluidSurfaceProbe.Sample(surface, uvs, 1, objectToWorld);
+
+                var spinAxis = new Vector3(0f, 1f, 0f);
+                fluid.Invoke("SetPrimitiveMotion", Vector3.zero, Vector3.zero);
+                fluid.Invoke("SetPrimitiveMotion", Vector3.zero, spinAxis * 20f * 2f * Mathf.PI);
+                for (int tick = 0; tick < 60; tick++)
+                    fluid.Invoke("AdvancePrimitiveSimulation", 1f / 120f);
+
+                float amplitude = surface.GetVector("_FluidSpinDeformation").w;
+                if (amplitude <= 0f)
+                    failures.Add($"{shapeName} fluid: sustained spin must raise a nonzero deformation amplitude.");
+
+                Color[] spunPositions = FerrofluidSurfaceProbe.Sample(surface, uvs, 0, objectToWorld);
+                Color[] spunNormals = FerrofluidSurfaceProbe.Sample(surface, uvs, 1, objectToWorld);
+
+                float polarMin = float.MaxValue;
+                float equatorMax = float.MinValue;
+                float displacementSum = 0f;
+                int polarCount = 0;
+                int equatorCount = 0;
+                for (int index = 0; index < uvs.Length; index++)
                 {
-                    // Material clones drop runtime-set uniforms, so the reference blit reuses the
-                    // production material with the keyword toggled off instead of a clone.
-                    fluidSimulation.DisableKeyword(DensityOnlyKeyword);
-                    try
+                    Vector3 baseline = (Vector4)baselinePositions[index];
+                    Vector3 baselineNormal = ((Vector4)baselineNormals[index]).normalized;
+                    Vector3 spun = (Vector4)spunPositions[index];
+                    Vector3 local = transform.InverseTransformPoint(baseline);
+                    float axial = Vector3.Dot(local.normalized, spinAxis);
+                    float offset = Vector3.Dot(spun - baseline, baselineNormal);
+                    displacementSum += offset;
+                    if (Mathf.Abs(axial) >= 0.7f)
                     {
-                        Graphics.Blit(Texture2D.blackTexture, referenceHeight, fluidSimulation, fluidSimulation.FindPass("HEIGHT_MAP"));
-                        baseline = FerrofluidValidationRuntime.Read(referenceHeight);
+                        polarMin = Mathf.Min(polarMin, offset);
+                        polarCount++;
                     }
-                    finally
+                    else if (Mathf.Abs(axial) <= 0.25f)
                     {
-                        fluidSimulation.EnableKeyword(DensityOnlyKeyword);
+                        equatorMax = Mathf.Max(equatorMax, offset);
+                        equatorCount++;
                     }
-                }
-                finally
-                {
-                    RenderTexture.ReleaseTemporary(referenceHeight);
                 }
 
-                Color[] observed = FerrofluidValidationRuntime.Read(observedMap);
-                if (observed.Length != baseline.Length)
-                {
-                    failures.Add($"{shapeName}: height map readback sizes differ ({observed.Length} vs {baseline.Length}).");
-                    return;
-                }
+                if (polarCount == 0 || polarMin > -0.001f)
+                    failures.Add($"{shapeName} fluid: spin poles must thin (deepest polar offset {polarMin:F5} over {polarCount} samples).");
+                if (equatorCount == 0 || equatorMax < 0.0005f)
+                    failures.Add($"{shapeName} fluid: spin equator must thicken (largest equatorial offset {equatorMax:F5} over {equatorCount} samples).");
+                float meanOffset = displacementSum / uvs.Length;
+                if (Mathf.Abs(meanOffset) > 0.0015f)
+                    failures.Add($"{shapeName} fluid: spin deformation must conserve volume (mean normal offset {meanOffset:F5}).");
 
-                int diverged = 0;
-                float maxDelta = 0f;
-                int firstIndex = -1;
-                for (int index = 0; index < observed.Length; index++)
+                // Mid-latitudes carry the steepest spin slope; the analytic normal must match a
+                // finite-difference normal of the displaced surface there.
+                const float uvStep = 0.002f;
+                float worstDot = 1f;
+                int checked_ = 0;
+                for (int index = 0; index < uvs.Length; index++)
                 {
-                    bool mismatch = !(Mathf.Abs(observed[index].b - baseline[index].b) <= ParityTolerance)
-                        || observed[index].r != 0f
-                        || observed[index].g != 0f
-                        || observed[index].a != 0f;
-                    if (!mismatch)
+                    Vector3 local = transform.InverseTransformPoint((Vector4)baselinePositions[index]);
+                    float axial = Mathf.Abs(Vector3.Dot(local.normalized, spinAxis));
+                    if (axial < 0.35f || axial > 0.65f)
                         continue;
-                    diverged++;
-                    float delta = Mathf.Abs(observed[index].b - baseline[index].b);
-                    if (delta > maxDelta)
-                        maxDelta = delta;
-                    if (firstIndex < 0)
-                        firstIndex = index;
+                    Vector2 uv = uvs[index];
+                    Color[] neighbors = FerrofluidSurfaceProbe.Sample(
+                        surface,
+                        new[]
+                        {
+                            uv - new Vector2(uvStep, 0f), uv + new Vector2(uvStep, 0f),
+                            uv - new Vector2(0f, uvStep), uv + new Vector2(0f, uvStep),
+                        },
+                        0,
+                        objectToWorld);
+                    Vector3 du = ((Vector4)neighbors[1]) - ((Vector4)neighbors[0]);
+                    Vector3 dv = ((Vector4)neighbors[3]) - ((Vector4)neighbors[2]);
+                    Vector3 finiteNormal = Vector3.Cross(du, dv);
+                    if (finiteNormal.sqrMagnitude < 1e-12f)
+                        continue;
+                    finiteNormal.Normalize();
+                    Vector3 shaderNormal = ((Vector4)spunNormals[index]).normalized;
+                    float agreement = Mathf.Abs(Vector3.Dot(shaderNormal, finiteNormal));
+                    worstDot = Mathf.Min(worstDot, agreement);
+                    checked_++;
                 }
 
-                if (diverged != 0)
-                    failures.Add($"{shapeName}: density-only height map diverges from the reference variant in {diverged} pixels (maxBlueDelta={maxDelta:F6}, first=[{firstIndex}] observed={observed[firstIndex]} baseline={baseline[firstIndex]}).");
+                if (checked_ == 0 || worstDot < 0.9999f)
+                    failures.Add($"{shapeName} fluid: spin surface normals diverge from the displaced geometry (worst dot {worstDot:F6} over {checked_} mid-latitude samples).");
+
+                fluid.Invoke("SetPrimitiveMotion", Vector3.zero, Vector3.zero);
+                for (int tick = 0; tick < 120; tick++)
+                    fluid.Invoke("AdvancePrimitiveSimulation", 1f / 120f);
+
+                if (surface.GetVector("_FluidSpinDeformation").w != 0f)
+                    failures.Add($"{shapeName} fluid: stopping the spin must settle the deformation to zero.");
+
+                Color[] restPositions = FerrofluidSurfaceProbe.Sample(surface, uvs, 0, objectToWorld);
+                float restError = 0f;
+                for (int index = 0; index < uvs.Length; index++)
+                    restError = Mathf.Max(restError, Vector4.Distance(restPositions[index], baselinePositions[index]));
+                if (restError > 1e-5f)
+                    failures.Add($"{shapeName} fluid: the surface must return to its resting shape after the spin stops (max error {restError:F7}).");
+
+                transform.localScale = Vector3.one;
+                transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
             }
 
             private static void Step(FerrofluidValidationRuntime runtime)
@@ -982,6 +1043,9 @@ namespace ChromaGLS.FerrofluidBundle
             MethodInfo applyFace = grabbableType.GetMethod("ApplyCubeFaceSettling", instance)!;
             MethodInfo setInput = grabbableType.GetMethod("SetControllerInput", instance)!;
             FieldInfo incoming = grabbableType.GetField("_incomingYVelocity", instance)!;
+            FieldInfo incomingContact = grabbableType.GetField("_incomingFloorContactYVelocity", instance)!;
+            FieldInfo faceStrength = grabbableType.GetField("_faceDampingStrength", instance)!;
+            PropertyInfo bodyVelocity = grabbableType.GetProperty("BodyVelocity", instance)!;
             FieldInfo shape = grabbableType.GetField("_grabShape", instance)!;
             MethodInfo support = plugin.GetType("ChromaGLS.Settings.FerrofluidGrabPhysics", true)!
                 .GetMethod("EvaluateSupportExtent", BindingFlags.Static | BindingFlags.NonPublic)!;
@@ -1025,6 +1089,7 @@ namespace ChromaGLS.FerrofluidBundle
                 body.angularVelocity = Vector3.forward * omega;
                 body.linearVelocity = Vector3.right * 0.25f;
                 incoming.SetValue(grabbables[index], 0f);
+                incomingContact.SetValue(grabbables[index], 0f);
                 setInput.Invoke(grabbables[index], new object[] { Vector2.zero, Vector2.zero, Quaternion.identity, Vector3.right });
             }
 
@@ -1046,7 +1111,11 @@ namespace ChromaGLS.FerrofluidBundle
                     Vector3 actual = Apply(index);
                     AssertTrue(
                         Vector3.Distance(actual, Vector3.forward * expected) < 0.0001f,
-                        $"cube slot {index} post-contact omega {actual.z:F6}, expected {expected:F6}");
+                        $"cube slot {index} post-contact omega {actual.z:F6}, expected {expected:F6}"
+                        + $" strength={(float)faceStrength.GetValue(grabbables[index])!:F3}"
+                        + $" bodyV={((Vector3)bodyVelocity.GetValue(grabbables[index])!).magnitude:F3}"
+                        + $" contactY={(float)incomingContact.GetValue(grabbables[index])!:F3}"
+                        + $" config={config.GetType().GetProperty("FerrofluidCubeFaceDampingStrength")!.GetValue(config):F3}");
                     Debug.Log($"[FerrofluidFluidObjectsValidation] cube damping slot={index} input={omega:F3} output={actual.z:F6} expected={expected:F6}");
                 }
             }
@@ -1064,8 +1133,12 @@ namespace ChromaGLS.FerrofluidBundle
                 SetSlider("CubeFaceDampingStartAngle", 4f);
                 CheckCubes(0.5f, 0.5f);
                 cancel.Invoke(session, null);
-                CheckCubes(0.5f, 0.5f * Mathf.Exp(-8f * 0.02f));
+                CheckCubes(0.5f, 0.5f);
                 Debug.Log("[FerrofluidFluidObjectsValidation] CASE live damping sliders and Cancel PASS");
+
+                // The remaining applier checks need live damping; Cancel restored the default of 0.
+                config.GetType().GetProperty("FerrofluidCubeFaceDampingStrength")!.SetValue(config, 2f);
+                applyConfiguration.DynamicInvoke(config);
 
                 foreach (int index in new[] { 0, 2 })
                 {
@@ -1083,6 +1156,7 @@ namespace ChromaGLS.FerrofluidBundle
                     AssertTrue(Vector3.Distance(Apply(index, gap: 0.02f), Vector3.forward * 0.5f) < 0.00001f, "clearance must exclude damping");
                     Prepare(index, 0.5f);
                     incoming.SetValue(grabbables[index], -2f);
+                    incomingContact.SetValue(grabbables[index], -2f);
                     AssertTrue(Vector3.Distance(Apply(index), Vector3.forward * 0.5f) < 0.00001f, "fast impact must exclude damping");
                     foreach ((Vector2 force, Vector2 spin) in new[] { (Vector2.right, Vector2.zero), (Vector2.zero, Vector2.up) })
                     {

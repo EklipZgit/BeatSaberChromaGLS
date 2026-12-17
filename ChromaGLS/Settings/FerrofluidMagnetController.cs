@@ -9,9 +9,11 @@ namespace ChromaGLS.Settings
     // The active UI pointer aims one magnet. The other controller supplies a magnet at its hand position.
     internal sealed partial class FerrofluidMagnetController
     {
-#if !V1_29_1
+        internal const float SecondaryPointerFadeDistance = 0.5f;
         private const float PointerTriggerThreshold = 0.1f;
-#endif
+        private static readonly int ColorId = Shader.PropertyToID("_Color");
+        private static readonly int FadeStartId = Shader.PropertyToID("_FadeStartNormalizedDistance");
+        private static readonly int OpacityId = Shader.PropertyToID("_Opacity");
 
         private readonly Transform? _leftPointer;
         private readonly Transform? _rightPointer;
@@ -24,9 +26,11 @@ namespace ChromaGLS.Settings
         private readonly Component? _leftHand;
         private readonly Component? _rightHand;
         private readonly bool _hasControllers;
-#if !V1_29_1
-        private VRLaserPointer? _dualGrabBeam;
-#endif
+        private GameObject? _secondaryBeamRoot;
+        private MeshRenderer? _secondaryBeamRenderer;
+        private Material? _secondaryBeamMaterial;
+        private MaterialPropertyBlock? _secondaryBeamBlock;
+        private Transform? _secondaryBeamParent;
 #if V1_29_1 && FERROFLUID_TWEAKS
         private readonly FirstPersonFlyingController? _fpfc;
 #endif
@@ -298,29 +302,111 @@ namespace ChromaGLS.Settings
                 _vrPointer!._cursorTransform.gameObject.SetActive(false);
         }
 
-#if !V1_29_1
-        // While both grips are held the non-selected hand still aims its own grab; show that
-        // hand's existing laser as an aim beam only. The beam never becomes a menu cursor or a
-        // second EventSystem pointer, and the game's own selected pointer is never touched.
-        internal void UpdateDualGrabPointer(float leftTrigger, float rightTrigger)
+        // Pure proximity fade of the non-primary hand's virtual pointer towards the fidget toys:
+        // fully faded in once the ray passes inside the outer sphere, smoothly fading out over
+        // the next half meter outside it, with a smoothstep forward cone so sweeping sideways
+        // past a toy never pops the beam in.
+        internal static float EvaluateSecondaryPointerTargetFade(
+            Vector3 rayOrigin,
+            Vector3 rayDirection,
+            Vector3 targetCenter,
+            float outerRadius,
+            float fadeDistance = SecondaryPointerFadeDistance)
         {
-            if (!_hasControllers
-                || !_vrPointer!.isActiveAndEnabled
-                || !_eventSystem!.isActiveAndEnabled
-                || !_vrPointer._hasLaserPointers
-                || leftTrigger <= PointerTriggerThreshold
-                || rightTrigger <= PointerTriggerThreshold)
+            if (rayDirection.sqrMagnitude < 1e-8f)
+                return 0f;
+
+            Vector3 dir = rayDirection.normalized;
+            Vector3 toCenter = targetCenter - rayOrigin;
+            float centerDistanceSqr = toCenter.sqrMagnitude;
+            if (centerDistanceSqr < 1e-8f)
+                return 0f;
+
+            float projection = Vector3.Dot(toCenter, dir);
+            if (projection <= 0f)
+                return 0f;
+
+            float centerDistance = Mathf.Sqrt(centerDistanceSqr);
+            float forwardT = Mathf.Clamp01((projection / centerDistance) / 0.25f);
+            float forwardWeight = forwardT * forwardT * (3f - (2f * forwardT));
+            float perpendicularSqr = Mathf.Max(0f, centerDistanceSqr - (projection * projection));
+            float outsideDistance = Mathf.Sqrt(perpendicularSqr) - Mathf.Max(outerRadius, 0f);
+            float distanceWeight;
+            if (outsideDistance <= 0f)
             {
-                ResetDualGrabPointer();
+                distanceWeight = 1f;
+            }
+            else if (fadeDistance <= 0f || outsideDistance >= fadeDistance)
+            {
+                distanceWeight = 0f;
+            }
+            else
+            {
+                float t = outsideDistance / fadeDistance;
+                distanceWeight = 1f - (t * t * (3f - (2f * t)));
+            }
+
+            return distanceWeight * forwardWeight;
+        }
+
+        internal static float EvaluateSecondaryPointerFade(
+            Vector3 rayOrigin,
+            Vector3 rayDirection,
+            Vector4[] targets,
+            int targetCount,
+            float fadeDistance = SecondaryPointerFadeDistance)
+        {
+            float strongest = 0f;
+            for (int index = 0; index < targetCount && index < targets.Length; index++)
+            {
+                Vector4 target = targets[index];
+                float fade = EvaluateSecondaryPointerTargetFade(
+                    rayOrigin,
+                    rayDirection,
+                    new Vector3(target.x, target.y, target.z),
+                    target.w,
+                    fadeDistance);
+                strongest = Mathf.Max(strongest, fade);
+            }
+
+            return strongest;
+        }
+
+        // One owned beam serves both dual-grab aiming and proximity fade, so the two never
+        // double-draw and Beat Saber's own laser pointers stay untouched.
+        internal void UpdateSecondaryPointer(float leftTrigger, float rightTrigger, Vector4[] targets, int targetCount)
+        {
+            if (!_hasControllers || !_vrPointer!.isActiveAndEnabled || !_eventSystem!.isActiveAndEnabled)
+            {
+                HideSecondaryPointer();
                 return;
             }
 
             VRController selected = GetSelectedController(_vrPointer);
             VRController other = (VRController)(ReferenceEquals(selected, _leftHand) ? _rightHand! : _leftHand!);
-            if (!selected.active || !other.active)
+            if (!other.active)
             {
-                ResetDualGrabPointer();
+                HideSecondaryPointer();
                 return;
+            }
+
+            Transform pointer = ResolveVirtualPointerTransform(other);
+            bool dualGrab = selected.active && leftTrigger > PointerTriggerThreshold && rightTrigger > PointerTriggerThreshold;
+            float opacity = dualGrab ? 1f : EvaluateSecondaryPointerFade(pointer.position, pointer.forward, targets, targetCount);
+            if (opacity <= 0.0001f)
+            {
+                HideSecondaryPointer();
+                return;
+            }
+
+            if (!EnsureSecondaryBeam())
+                return;
+
+            if (_secondaryBeamParent != pointer)
+            {
+                _secondaryBeamRoot!.transform.SetParent(pointer, worldPositionStays: false);
+                _secondaryBeamRoot.transform.localRotation = Quaternion.identity;
+                _secondaryBeamParent = pointer;
             }
 
             float length = _vrPointer._defaultLaserPointerLength;
@@ -328,36 +414,86 @@ namespace ChromaGLS.Settings
             if (hit)
                 length = hovering.distance;
 
-            VRLaserPointer beam = ReferenceEquals(other, _leftHand)
-                ? _vrPointer._leftLaserPointer
-                : _vrPointer._rightLaserPointer;
-            beam.SetLocalPosition(new Vector3(0f, 0f, length / 2f));
-            beam.SetLocalScale(new Vector3(_vrPointer._laserPointerWidth, _vrPointer._laserPointerWidth, length));
-            beam.SetFadeDistance(hit ? Mathf.Epsilon : 1f);
-            beam.gameObject.SetActive(true);
-            _dualGrabBeam = beam;
+            _secondaryBeamRoot!.transform.localPosition = new Vector3(0f, 0f, length * 0.5f);
+            _secondaryBeamRoot.transform.localScale = new Vector3(_vrPointer._laserPointerWidth, _vrPointer._laserPointerWidth, length);
+            _secondaryBeamBlock!.SetFloat(FadeStartId, hit ? Mathf.Epsilon : 1f);
+            _secondaryBeamBlock.SetFloat(OpacityId, opacity);
+            _secondaryBeamRenderer!.SetPropertyBlock(_secondaryBeamBlock);
+            if (!_secondaryBeamRoot.activeSelf)
+                _secondaryBeamRoot.SetActive(true);
         }
 
-        internal void ResetDualGrabPointer()
+        internal void HideSecondaryPointer()
         {
-            // Only the beam this feature activated may be hidden; the selected pointer's beam is
-            // owned by the game and stays untouched.
-            if (_dualGrabBeam != null
-                && _vrPointer != null
-                && !ReferenceEquals(_dualGrabBeam, _vrPointer._laserPointer))
-                _dualGrabBeam.gameObject.SetActive(false);
-            _dualGrabBeam = null;
-        }
-#else
-        // 1.29.1's VRPointer owns a single shared laser; there is no second beam to show.
-        internal void UpdateDualGrabPointer(float leftTrigger, float rightTrigger)
-        {
+            if (_secondaryBeamRoot != null && _secondaryBeamRoot.activeSelf)
+                _secondaryBeamRoot.SetActive(false);
         }
 
-        internal void ResetDualGrabPointer()
+        internal void DisposeSecondaryPointer()
         {
+            if (_secondaryBeamRoot != null)
+                Object.Destroy(_secondaryBeamRoot);
+
+            if (_secondaryBeamMaterial != null)
+                Object.Destroy(_secondaryBeamMaterial);
+
+            _secondaryBeamRoot = null;
+            _secondaryBeamRenderer = null;
+            _secondaryBeamMaterial = null;
+            _secondaryBeamBlock = null;
+            _secondaryBeamParent = null;
         }
-#endif
+
+        // Lazily clones the laser mesh off the game's beam template onto a single owned object
+        // with the fade-capable shader; returns false when the template or shader is missing.
+        private bool EnsureSecondaryBeam()
+        {
+            if (_secondaryBeamRoot != null)
+                return true;
+
+            VRLaserPointer? template = _vrPointer!._laserPointer != null ? _vrPointer._laserPointer : _vrPointer._laserPointerPrefab;
+            if (template == null)
+                return false;
+
+            if (!FerrofluidGpuResources.TryGet(out FerrofluidGpuResources? resources)
+                || resources!.SecondaryPointerShader == null
+                || !resources.SecondaryPointerShader.isSupported)
+            {
+                return false;
+            }
+
+            MeshFilter? templateFilter = template.GetComponent<MeshFilter>();
+            if (templateFilter == null || templateFilter.sharedMesh == null || template._renderer == null)
+                return false;
+
+            _secondaryBeamMaterial = new Material(resources.SecondaryPointerShader)
+            {
+                hideFlags = HideFlags.DontSave,
+                enableInstancing = true,
+            };
+            Color beamColor = new(0.1254902f, 0.7529412f, 1f, 0.5019608f);
+            Material? templateMaterial = template._renderer.sharedMaterial;
+            if (templateMaterial != null && templateMaterial.HasProperty(ColorId))
+                beamColor = templateMaterial.color;
+            _secondaryBeamMaterial.SetColor(ColorId, beamColor);
+
+            _secondaryBeamRoot = new GameObject("ChromaGLS Secondary Laser Pointer", typeof(MeshFilter), typeof(MeshRenderer))
+            {
+                layer = template.gameObject.layer,
+            };
+            _secondaryBeamRoot.GetComponent<MeshFilter>().sharedMesh = templateFilter.sharedMesh;
+            _secondaryBeamRenderer = _secondaryBeamRoot.GetComponent<MeshRenderer>();
+            _secondaryBeamRenderer.sharedMaterial = _secondaryBeamMaterial;
+            _secondaryBeamRenderer.sortingLayerID = template._renderer.sortingLayerID;
+            _secondaryBeamRenderer.sortingOrder = template._renderer.sortingOrder;
+            _secondaryBeamRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            _secondaryBeamRenderer.receiveShadows = false;
+            _secondaryBeamRenderer.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.Off;
+            _secondaryBeamRenderer.reflectionProbeUsage = UnityEngine.Rendering.ReflectionProbeUsage.Off;
+            _secondaryBeamBlock = new MaterialPropertyBlock();
+            _secondaryBeamRoot.SetActive(false);
+            return true;
+        }
 
         // Held objects track the same aim anchor the laser pointer uses.
         internal static Transform GetAttachTransform(VRController controller)

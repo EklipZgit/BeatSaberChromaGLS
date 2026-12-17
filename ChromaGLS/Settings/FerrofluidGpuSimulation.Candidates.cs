@@ -55,9 +55,9 @@ namespace ChromaGLS.Settings
                 {
                     name = "ChromaGLS Ferrofluid Candidate Tiles",
                 };
-                _simulationMaterial.SetBuffer("_PrimitiveCandidateQueries", _primitiveCandidateQueries);
-                _simulationMaterial.SetBuffer("_PrimitiveCandidateBuffer", _primitiveCandidateBuffer);
-                _simulationMaterial.EnableKeyword("FERROFLUID_PRIMITIVE_CANDIDATE_BUFFER");
+                _simulationMaterial!.SetBuffer("_PrimitiveCandidateQueries", _primitiveCandidateQueries);
+                _simulationMaterial!.SetBuffer("_PrimitiveCandidateBuffer", _primitiveCandidateBuffer);
+                _simulationMaterial!.EnableKeyword("FERROFLUID_PRIMITIVE_CANDIDATE_BUFFER");
                 _candidateQueriesDirty = true;
                 return;
             }
@@ -67,13 +67,13 @@ namespace ChromaGLS.Settings
                 return;
             }
 
-            _candidateTilePass = _simulationMaterial.FindPass("PRIMITIVE_CANDIDATE_TILES");
+            _candidateTilePass = _simulationMaterial!.FindPass("PRIMITIVE_CANDIDATE_TILES");
             if (_candidateTilePass < 0)
             {
                 throw new System.InvalidOperationException("The ferrofluid simulation shader lacks the primitive candidate tiles pass; rebuild the shader bundle.");
             }
 
-            _candidatePackPass = _simulationMaterial.FindPass("PACK_PRIMITIVE_CANDIDATES");
+            _candidatePackPass = _simulationMaterial!.FindPass("PACK_PRIMITIVE_CANDIDATES");
             if (_candidatePackPass < 0)
             {
                 throw new System.InvalidOperationException("The ferrofluid simulation shader lacks the primitive candidate pack pass; rebuild the shader bundle.");
@@ -89,19 +89,19 @@ namespace ChromaGLS.Settings
                     FilterMode.Point,
                     TextureWrapMode.Clamp);
                 _candidateTileTargets[index] = (RenderTargetIdentifier)_candidateTileTextures[index];
-                _simulationMaterial.SetTexture(PrimitiveCandidateTextureIds[index], _candidateTileTextures[index]);
+                _simulationMaterial!.SetTexture(PrimitiveCandidateTextureIds[index], _candidateTileTextures[index]);
             }
 
             _candidateCommands = new CommandBuffer { name = "ChromaGLS Ferrofluid Primitive Candidates" };
             _candidateCommands.SetRenderTarget(_candidateTileTargets, BuiltinRenderTextureType.None);
             _candidateCommands.DrawProcedural(
                 Matrix4x4.identity,
-                _simulationMaterial,
+                _simulationMaterial!,
                 _candidateTilePass,
                 MeshTopology.Triangles,
                 3);
-            _simulationMaterial.SetFloat("_PrimitiveCandidatesSorted", 1f);
-            RecordSnapshotFloat(_simulationMaterial, "_PrimitiveCandidatesSorted", 1f);
+            _simulationMaterial!.SetFloat("_PrimitiveCandidatesSorted", 1f);
+            RecordSnapshotFloat(_simulationMaterial!, "_PrimitiveCandidatesSorted", 1f);
         }
 
         private void RenderCoarseCandidates()
@@ -113,8 +113,8 @@ namespace ChromaGLS.Settings
                 {
                     shader.SetInt("_CoarseCandidateSize", PrimitiveCandidateMapSize);
                     shader.SetFloat("_SurfaceShapeMode", (float)_shape);
-                    shader.SetFloat("_SurfaceRoundness", _simulationMaterial.GetFloat(SurfaceRoundnessId));
-                    shader.SetVector("_PrimitiveYawCosSin", _simulationMaterial.GetVector(PrimitiveYawCosSinId));
+                    shader.SetFloat("_SurfaceRoundness", _simulationMaterial!.GetFloat(SurfaceRoundnessId));
+                    shader.SetVector("_PrimitiveYawCosSin", _simulationMaterial!.GetVector(PrimitiveYawCosSinId));
                     shader.SetBuffer(_candidateQueryKernel, "_PrimitiveCandidateQueries", _primitiveCandidateQueries);
                     shader.Dispatch(_candidateQueryKernel, 8, 8, 1);
                     _candidateQueriesDirty = false;
@@ -123,7 +123,7 @@ namespace ChromaGLS.Settings
                 shader.SetInt("_ParticleCount", _particleCount);
                 shader.SetInt("_ParticleTextureSize", _particleTextureSize);
                 shader.SetInt("_CoarseCandidateSize", PrimitiveCandidateMapSize);
-                shader.SetFloat("_PrimitiveCellMetric", _simulationMaterial.GetFloat(PrimitiveCellMetricId));
+                shader.SetFloat("_PrimitiveCellMetric", _simulationMaterial!.GetFloat(PrimitiveCellMetricId));
                 shader.SetFloat("_HeightMapScale", HeightMapScaleFactor);
                 shader.SetTexture(_candidateFindKernel, "_SiteSurfaceTex", _siteSurface!);
                 shader.SetBuffer(_candidateFindKernel, "_PrimitiveCandidateQueries", _primitiveCandidateQueries);
@@ -134,7 +134,7 @@ namespace ChromaGLS.Settings
 
             if (_candidateCommands == null)
             {
-                Graphics.Blit(Texture2D.blackTexture, _coarseCandidates, _simulationMaterial, 5);
+                Graphics.Blit(Texture2D.blackTexture, _coarseCandidates!, _simulationMaterial!, 5);
                 return;
             }
 
@@ -142,7 +142,7 @@ namespace ChromaGLS.Settings
             try
             {
                 Graphics.ExecuteCommandBuffer(_candidateCommands);
-                Graphics.Blit(Texture2D.blackTexture, _coarseCandidates, _simulationMaterial, _candidatePackPass);
+                Graphics.Blit(Texture2D.blackTexture, _coarseCandidates!, _simulationMaterial!, _candidatePackPass);
             }
             finally
             {
@@ -152,7 +152,8 @@ namespace ChromaGLS.Settings
 
         private void ReleasePrimitiveCandidates()
         {
-            _simulationMaterial.DisableKeyword("FERROFLUID_PRIMITIVE_CANDIDATE_BUFFER");
+            if (_simulationMaterial != null)
+                _simulationMaterial.DisableKeyword("FERROFLUID_PRIMITIVE_CANDIDATE_BUFFER");
             if (_primitiveCandidateQueries != null)
             {
                 _primitiveCandidateQueries.Release();

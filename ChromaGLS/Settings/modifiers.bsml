@@ -22,9 +22,10 @@
                       hover-hint='Add an extra spike-free fluid cube with the same physics on the left side behind the originals.'/>
     <bool-setting text='Enable Fluid Fidget Sphere' value='fluid-sphere-enabled' apply-on-change='true'
                       hover-hint='Add an extra spike-free fluid sphere with the same physics on the right side behind the originals.'/>
-    <horizontal spacing='4' child-align='MiddleCenter' child-expand-width='false' preferred-height='8'>
-      <primary-button id='ferro-tweak-button' text='TWEAK FERRO' on-click='ferro-open' preferred-width='30' preferred-height='8' font-size='4'/>
-      <primary-button id='performance-tweak-button' text='TWEAK PERFORMANCE' on-click='performance-open' preferred-width='38' preferred-height='8' font-size='4'/>
+    <horizontal spacing='2' child-align='MiddleCenter' child-expand-width='false' preferred-height='8'>
+      <primary-button id='ferro-tweak-button' text='TWEAK FERRO' on-click='ferro-open' preferred-width='26' preferred-height='8' font-size='3.5'/>
+      <primary-button id='physics-tweak-button' text='TWEAK PHYSICS' on-click='physics-open' preferred-width='28' preferred-height='8' font-size='3.5'/>
+      <primary-button id='performance-tweak-button' text='TWEAK PERFORMANCE' on-click='performance-open' preferred-width='36' preferred-height='8' font-size='3.5'/>
     </horizontal>
     <primary-button id='plugin-update-button' text='Update' on-click='plugin-update-open' preferred-width='36' preferred-height='7' min-height='7' flexible-height='0' font-size='3.5' hover-hint='A newer version of ChromaGLS is available on GitHub. Click to open the releases page.'/>
   </settings-container>

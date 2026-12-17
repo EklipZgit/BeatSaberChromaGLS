@@ -79,6 +79,13 @@ namespace ChromaGLS.Settings
         private float _faceDampingExponent = FerrofluidGrabPhysics.DefaultCubeFaceDampingExponent;
         private float _faceDampingStartAngle = FerrofluidGrabPhysics.DefaultCubeFaceDampingStartAngle;
         private bool _floorAssistanceEnabled = true;
+        private float _sphereRestitution = FerrofluidGrabPhysics.SphereRestitution;
+        private float _cubeRestitution = FerrofluidGrabPhysics.FloorRestitution;
+        private float _wallRestitutionScale = FerrofluidGrabPhysics.DefaultWallRestitutionScale;
+        private float _wallLockAngleDegrees = FerrofluidGrabPhysics.DefaultWallLockAngleDegrees;
+        private float _wallMinimumReboundSpeed = FerrofluidGrabPhysics.DefaultWallMinimumReboundSpeed;
+        private float _wallFriction = FerrofluidGrabPhysics.WallFriction;
+        private float _nativeBounceThreshold = 2f;
         private bool _pendingFloorContact;
         private bool _pendingFloorContactIsStay;
         private bool _otherUpwardSupport;
@@ -92,6 +99,7 @@ namespace ChromaGLS.Settings
         private Vector3 _spinLiftEnd;
         private GameObject? _physicsRoot;
         private GameObject? _colliderObject;
+        private Collider? _bodyCollider;
         private FerrofluidPhysicsWorld? _world;
         private bool _worldRegistered;
         private float _physicsDeltaTime;
@@ -121,6 +129,8 @@ namespace ChromaGLS.Settings
         }
 
         internal bool IsHeld => _attachTransform != null;
+
+        internal float BoundingRadius => _grabShape.BoundingRadius;
 
         internal bool IsSpinTesting => _spinTestPhase != SpinPhase.Idle;
 
@@ -152,6 +162,8 @@ namespace ChromaGLS.Settings
         internal Vector3 SurfaceBodyAngularVelocity => UseHeldSurfaceMotion ? _heldSurfaceAngularVelocity : RenderedBodyAngularVelocity;
 
         internal Rigidbody PhysicsBody => _body;
+
+        internal Collider? BodyCollider => _bodyCollider;
 
         internal bool OwnsColliderGameObject(GameObject candidate)
             => ReferenceEquals(candidate, _colliderObject);
@@ -473,6 +485,7 @@ namespace ChromaGLS.Settings
                     hideFlags = HideFlags.DontSave,
                 };
                 SphereCollider collider = colliderObject.AddComponent<SphereCollider>();
+                _bodyCollider = collider;
                 collider.radius = 0.5f;
 
                 // The default skin can be thicker than a floor light and generate an early edge normal.
@@ -484,6 +497,7 @@ namespace ChromaGLS.Settings
             else
             {
                 _cubeCollider = colliderObject.AddComponent<MeshCollider>();
+                _bodyCollider = _cubeCollider;
                 _cubeCollider.convex = true;
                 _cubeCollider.sharedMaterial = material;
                 _cubeContactMesh = FerrofluidContactGeometry.CreateCubeColliderMesh(0f);
@@ -621,8 +635,28 @@ namespace ChromaGLS.Settings
         internal void ConfigureContactPhysics(Config config)
         {
             _floorAssistanceEnabled = config.FerrofluidFloorAssistanceEnabled;
+            _sphereRestitution = Mathf.Clamp01(config.FerrofluidSphereRestitution);
+            _cubeRestitution = Mathf.Clamp01(config.FerrofluidCubeRestitution);
+            _wallRestitutionScale = Mathf.Clamp(config.FerrofluidWallRestitutionScale, 0f, 1.5f);
+            _wallLockAngleDegrees = Mathf.Clamp(config.FerrofluidWallLockAngle, 0f, 15f);
+            _wallMinimumReboundSpeed = Mathf.Clamp(config.FerrofluidWallMinimumReboundSpeed, 0f, 0.5f);
+            _wallFriction = Mathf.Clamp01(config.FerrofluidWallFriction);
+#if !V1_29_1
+            CacheContactPhysicsValues();
+#endif
             if (_grabShape.IsSphere)
+            {
+                if (_sphereMaterial != null)
+                    _sphereMaterial.bounciness = _sphereRestitution;
                 return;
+            }
+
+            if (_cornerMaterial != null)
+                _cornerMaterial.bounciness = _cubeRestitution;
+            if (_floorContactMaterial != null)
+                _floorContactMaterial.bounciness = _cubeRestitution;
+            if (_movingCornerMaterial != null)
+                _movingCornerMaterial.bounciness = _cubeRestitution;
 
             _faceLandingStrength = Mathf.Clamp(config.FerrofluidCubeFaceLandingStrength, 0f, 1f);
 
@@ -869,21 +903,21 @@ namespace ChromaGLS.Settings
                     _incomingYVelocity,
                     velocity.y,
                     _incomingSphereFloorGap,
-                    Physics.bounceThreshold);
+                    _nativeBounceThreshold,
+                    _sphereRestitution);
             }
             else
 #endif
             {
                 FerroMaterial? supportMaterial = supportCollider.sharedMaterial;
                 float restitution = supportMaterial != null
-                    ? FerrofluidGrabPhysics.EvaluateSphereContactRestitution(
-                        Mathf.Max(FerrofluidGrabPhysics.SphereRestitution, supportMaterial.bounciness))
-                    : FerrofluidGrabPhysics.SphereRestitution;
+                    ? FerrofluidGrabPhysics.EvaluateSphereContactRestitution(supportMaterial.bounciness, _sphereRestitution)
+                    : _sphereRestitution;
                 reboundVelocity = FerrofluidGrabPhysics.EvaluateSphereSurfaceReboundVelocity(
                     _incomingYVelocity,
                     velocity.y,
                     _physicsDeltaTime,
-                    Physics.bounceThreshold,
+                    _nativeBounceThreshold,
                     restitution);
             }
 
@@ -1269,6 +1303,9 @@ namespace ChromaGLS.Settings
         internal void AdvancePhysics(float deltaTime, float sampleTime)
         {
             _physicsDeltaTime = deltaTime;
+#if !V1_29_1
+            _contactDeltaTime = deltaTime;
+#endif
             if (_sphereBounceTailTime > 0f)
                 _sphereBounceTailTime = Mathf.Max(0f, _sphereBounceTailTime - deltaTime);
             _pendingFloorContact = false;
@@ -1334,7 +1371,11 @@ namespace ChromaGLS.Settings
                     _body.centerOfMass,
                     pendingVelocityDelta,
                     deltaTime,
-                    FerrofluidGrabPhysics.EvaluateWallRestitution(_grabShape.IsSphere),
+                    FerrofluidGrabPhysics.EvaluateWallRestitution(
+                        _grabShape.IsSphere ? _sphereRestitution : _cubeRestitution,
+                        _wallRestitutionScale),
+                    _wallLockAngleDegrees,
+                    _wallMinimumReboundSpeed,
                     out position,
                     out velocity);
                 if (position != _body.position)
@@ -1349,7 +1390,7 @@ namespace ChromaGLS.Settings
                         _body.angularVelocity,
                         _grabShape.Radius,
                         _freeInertiaTensor.x / _body.mass,
-                        FerrofluidGrabPhysics.WallFriction,
+                        _wallFriction,
                         out Vector3 wallVelocity,
                         out Vector3 wallSpin);
                     velocity = wallVelocity;
@@ -1382,6 +1423,14 @@ namespace ChromaGLS.Settings
             UpdateCornerContactMaterial(deltaTime);
 #if !V1_29_1
             UpdateInverseInertiaScale(deltaTime);
+#if PRE_V1_40_8
+            _contactVelocityX = _body.velocity.x;
+            _contactVelocityY = _body.velocity.y;
+            _contactVelocityZ = _body.velocity.z;
+            _contactAngularVelocityX = _body.angularVelocity.x;
+            _contactAngularVelocityY = _body.angularVelocity.y;
+            _contactAngularVelocityZ = _body.angularVelocity.z;
+#endif
 #endif
         }
 #pragma warning restore CS0618
@@ -1553,6 +1602,7 @@ namespace ChromaGLS.Settings
 
         private void OnEnable()
         {
+            _nativeBounceThreshold = Physics.bounceThreshold;
 #if !V1_29_1
             SubscribeContactModification();
 #endif
