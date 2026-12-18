@@ -90,8 +90,7 @@ namespace ChromaGLS.Settings
             RecordSnapshotTexture(_surfaceMaterial, SurfacePositionTextureId, _surfacePositionCache);
             _surfaceNormalsReady = false;
 
-            if (_shape != FerrofluidSurfaceShape.Torus
-                && _spikesAllowed
+            if (_spikesAllowed
                 && SystemInfo.supportedRenderTargetCount >= 2
                 && SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.RFloat))
             {

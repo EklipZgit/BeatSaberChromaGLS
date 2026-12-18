@@ -14,6 +14,7 @@ namespace ChromaGLS.Settings
         private ComputeBuffer? _exactNeighborBuffer;
         private int _neighborSlabKernel;
         private int _solveStepKernel;
+        private int _solveTorusStepKernel;
         private float _neighborHalfKernelScale;
         private int _pressurePass = 0;
         private int _forcePass = 1;
@@ -22,7 +23,20 @@ namespace ChromaGLS.Settings
         // torus and unsupported targets keep the dense pressure/force passes.
         private void InitializePrimitiveNeighbors(ComputeShader? shader)
         {
-            if (_shape == FerrofluidSurfaceShape.Torus || !SystemInfo.supportsComputeShaders)
+            if (_shape == FerrofluidSurfaceShape.Torus)
+            {
+                if (shader == null || !SystemInfo.supportsComputeShaders)
+                    return;
+
+                _solveTorusStepKernel = shader.FindKernel("SolveTorusStep");
+                if (_solveTorusStepKernel < 0)
+                    throw new System.InvalidOperationException("The ferrofluid neighbor slab compute shader lacks the SolveTorusStep kernel; rebuild the shader bundle.");
+
+                _neighborSlabShader = shader;
+                return;
+            }
+
+            if (!SystemInfo.supportsComputeShaders)
             {
                 return;
             }
@@ -156,6 +170,56 @@ namespace ChromaGLS.Settings
             RecordSnapshotTexture(_simulationMaterial!, ForceTextureId, _force!);
             _simulationMaterial!.SetTexture(SiteSurfaceTextureId, _siteSurface);
             RecordSnapshotTexture(_simulationMaterial!, SiteSurfaceTextureId, _siteSurface);
+            _simulationMaterial!.SetFloat(DeltaTimeMillisecondsId, deltaTimeMilliseconds);
+            RecordSnapshotFloat(_simulationMaterial!, DeltaTimeMillisecondsId, deltaTimeMilliseconds);
+            return true;
+        }
+
+        // Fuses torus pressure, force, and integration into one dispatch when the lattice fits
+        // a single thread group. Larger custom densities keep the existing multi-pass solver.
+        private bool TrySolveTorusStepCompute(float deltaTimeMilliseconds)
+        {
+            if (_neighborSlabShader == null || _solveTorusStepKernel < 0 || _particleCount > 512)
+                return false;
+
+            ComputeShader shader = _neighborSlabShader;
+            shader.SetInt("_ParticleCount", _particleCount);
+            shader.SetInt("_ParticleTextureSize", _particleTextureSize);
+            shader.SetFloat("_DeltaTimeMilliseconds", deltaTimeMilliseconds);
+            shader.SetVector("_DomainScale", _simulationMaterial!.GetVector(DomainScaleId));
+            shader.SetVector("_PointerPosition", _simulationMaterial!.GetVector(PointerPositionId));
+            shader.SetVector("_SecondaryPointerPosition", _simulationMaterial!.GetVector(SecondaryPointerPositionId));
+            shader.SetFloat("_H", _simulationMaterial!.GetFloat("_H"));
+            shader.SetFloat("_HSQ", _simulationMaterial!.GetFloat("_HSQ"));
+            shader.SetFloat("_Mass", _simulationMaterial!.GetFloat("_Mass"));
+            shader.SetFloat("_RestDensity", _simulationMaterial!.GetFloat("_RestDensity"));
+            shader.SetFloat("_GasConstant", _simulationMaterial!.GetFloat("_GasConstant"));
+            shader.SetFloat("_Viscosity", _simulationMaterial!.GetFloat("_Viscosity"));
+            shader.SetFloat("_Poly6", _simulationMaterial!.GetFloat("_Poly6"));
+            shader.SetFloat("_SpikyGradient", _simulationMaterial!.GetFloat("_SpikyGradient"));
+            shader.SetFloat("_ViscosityLaplacian", _simulationMaterial!.GetFloat("_ViscosityLaplacian"));
+            shader.SetFloat("_PointerStrength", _simulationMaterial!.GetFloat(PointerStrengthId));
+            shader.SetFloat("_SecondaryMagneticFieldStrength", _simulationMaterial!.GetFloat(SecondaryMagneticFieldStrengthId));
+            shader.SetFloat("_PointerRadius", _simulationMaterial!.GetFloat("_PointerRadius"));
+            shader.SetFloat("_MaximumSlide", _simulationMaterial!.GetFloat("_MaximumSlide"));
+            shader.SetFloat("_SlideFraction", _simulationMaterial!.GetFloat("_SlideFraction"));
+            shader.SetFloat("_SlideFalloffExponent", _simulationMaterial!.GetFloat("_SlideFalloffExponent"));
+            shader.SetFloat("_Elasticity", _simulationMaterial!.GetFloat("_Elasticity"));
+            shader.SetFloat("_Damping", _simulationMaterial!.GetFloat("_Damping"));
+            shader.SetTexture(_solveTorusStepKernel, "_StateTex", _currentState!);
+            shader.SetTexture(_solveTorusStepKernel, "_RestPositionTex", _restPositionTexture!);
+            shader.SetTexture(_solveTorusStepKernel, "_NextStateOut", _nextState!);
+            shader.SetTexture(_solveTorusStepKernel, "_DensityPressureOut", _densityPressure!);
+            shader.SetTexture(_solveTorusStepKernel, "_ForceOut", _force!);
+            shader.Dispatch(_solveTorusStepKernel, 1, 1, 1);
+
+            (_currentState!, _nextState!) = (_nextState!, _currentState!);
+            _simulationMaterial!.SetTexture(StateTextureId, _currentState!);
+            RecordSnapshotTexture(_simulationMaterial!, StateTextureId, _currentState!);
+            _simulationMaterial!.SetTexture(DensityPressureTextureId, _densityPressure!);
+            RecordSnapshotTexture(_simulationMaterial!, DensityPressureTextureId, _densityPressure!);
+            _simulationMaterial!.SetTexture(ForceTextureId, _force!);
+            RecordSnapshotTexture(_simulationMaterial!, ForceTextureId, _force!);
             _simulationMaterial!.SetFloat(DeltaTimeMillisecondsId, deltaTimeMilliseconds);
             RecordSnapshotFloat(_simulationMaterial!, DeltaTimeMillisecondsId, deltaTimeMilliseconds);
             return true;

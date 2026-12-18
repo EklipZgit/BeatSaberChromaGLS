@@ -115,12 +115,11 @@ internal sealed class FerrofluidTweakModalTests
             {
                 "ferrofluid-wall-lock-angle",
                 "ferrofluid-wall-restitution-scale",
-                "ferrofluid-wall-min-rebound-speed",
                 "ferrofluid-wall-friction",
                 "ferrofluid-sphere-restitution",
                 "ferrofluid-cube-restitution",
             }),
-            "the wall bounce group must hold the six wall and restitution sliders");
+            "the wall bounce group must hold the five wall and restitution sliders");
 
         XElement? gripGroup = root.Descendants("vertical")
             .FirstOrDefault(section => (string?)section.Elements().FirstOrDefault()?.Attribute("text") == "Contact grip");
@@ -746,7 +745,6 @@ internal sealed class FerrofluidTweakModalTests
         {
             "ferrofluid-wall-lock-angle",
             "ferrofluid-wall-restitution-scale",
-            "ferrofluid-wall-min-rebound-speed",
             "ferrofluid-wall-friction",
             "ferrofluid-sphere-restitution",
             "ferrofluid-cube-restitution",
@@ -796,7 +794,6 @@ internal sealed class FerrofluidTweakModalTests
         {
             ("ferrofluid-wall-lock-angle", "0", "15", "0.25", "FormatDegrees"),
             ("ferrofluid-wall-restitution-scale", "0", "1.5", "0.05", null),
-            ("ferrofluid-wall-min-rebound-speed", "0", "0.5", "0.01", "FormatSpeed"),
             ("ferrofluid-wall-friction", "0", "1", "0.01", null),
             ("ferrofluid-sphere-restitution", "0", "1", "0.01", null),
             ("ferrofluid-cube-restitution", "0", "1", "0.01", null),
@@ -818,7 +815,7 @@ internal sealed class FerrofluidTweakModalTests
 #else
         Assert.That(FindBinding(settingsHost, "UIAction", "physics-open"), Is.Null);
 #endif
-        foreach (string binding in physicsBindings.Take(6))
+        foreach (string binding in physicsBindings.Take(5))
             Assert.That(FindBinding(modalHost, "UIValue", binding), Is.Not.Null, $"the modal host must expose {binding}");
     }
 
@@ -838,7 +835,6 @@ internal sealed class FerrofluidTweakModalTests
         {
             ("FerrofluidWallLockAngle", 7f),
             ("FerrofluidWallRestitutionScale", 0.7f),
-            ("FerrofluidWallMinimumReboundSpeed", 0.12f),
             ("FerrofluidWallFriction", 0.2f),
             ("FerrofluidSphereRestitution", 0.5f),
             ("FerrofluidCubeRestitution", 0.4f),
@@ -1035,8 +1031,8 @@ internal sealed class FerrofluidTweakModalTests
             ("FerroCacheMediumDistance", "ferro-cache-medium-distance", 2.5f, 1.1f),
             ("FerroCacheFarDistance", "ferro-cache-far-distance", 5f, 4f),
             ("FerroCacheCloseSize", "ferro-cache-close-size", 512, 448),
-            ("FerroCacheMediumSize", "ferro-cache-medium-size", 512, 320),
-            ("FerroCacheFarSize", "ferro-cache-far-size", 384, 192),
+            ("FerroCacheMediumSize", "ferro-cache-medium-size", 384, 320),
+            ("FerroCacheFarSize", "ferro-cache-far-size", 128, 192),
         };
         Type ignoreType = typeof(IPA.Config.Stores.GeneratedStore).Assembly.GetType("IPA.Config.Stores.Attributes.IgnoreAttribute", true)!;
         foreach (var setting in cacheAndScreenSettings)
@@ -1115,9 +1111,9 @@ internal sealed class FerrofluidTweakModalTests
         Assert.That((int)smoothing.GetValue(live)!, Is.EqualTo(4), "performance reset restores the default smoothing width");
         Assert.That(adaptiveSmoothing.GetValue(live), Is.True);
         Assert.That(closeWidth.GetValue(live), Is.EqualTo(8));
-        Assert.That(closeDistance.GetValue(live), Is.EqualTo(0.3f));
-        Assert.That(mediumDistance.GetValue(live), Is.EqualTo(0.9f));
-        Assert.That(farDistance.GetValue(live), Is.EqualTo(2f));
+        Assert.That(closeDistance.GetValue(live), Is.EqualTo(0.5f));
+        Assert.That(mediumDistance.GetValue(live), Is.EqualTo(2f));
+        Assert.That(farDistance.GetValue(live), Is.EqualTo(4f));
         Assert.That((float)exposure.GetValue(live)!, Is.EqualTo(0.6f).Within(0.0001f), "performance reset must leave appearance settings alone");
         Assert.That((float)latticeDensity.GetValue(live)!, Is.EqualTo(0.6f), "performance reset must leave the lattice density alone");
 

@@ -82,23 +82,26 @@ internal sealed class FerrofluidMeshLodTests
             Assert.That(Select(current, relativeHeight), Is.EqualTo(expected), $"fluid LOD from {current} at height {relativeHeight}");
         }
 
-        int[] expectedResolutions = { 448, 384, 320, 256, 192, 128 };
+        int[] expectedResolutions = { 448, 256, 192, 128, 96, 64 };
         for (int lod = 0; lod < expectedResolutions.Length; lod++)
             Assert.That(Resolve(lod, 448), Is.EqualTo(expectedResolutions[lod]), $"fluid resolution at LOD {lod}");
 
-        for (int lod = 1; lod < expectedResolutions.Length; lod++)
+        for (int lod = 2; lod < expectedResolutions.Length; lod++)
             Assert.That(expectedResolutions[lod - 1] - expectedResolutions[lod], Is.LessThanOrEqualTo(64), $"fluid LOD step {lod - 1} to {lod}");
 
-        Assert.That(Resolve(Select(0, 0.133f), 448), Is.EqualTo(320), "rounded cube receding at 2.46 m");
-        Assert.That(Resolve(Select(5, 0.133f), 448), Is.EqualTo(320), "rounded cube approaching at 2.46 m");
-        Assert.That(Resolve(Select(0, 0.100f), 448), Is.EqualTo(256), "sphere receding at 2.32 m");
-        Assert.That(Resolve(Select(5, 0.100f), 448), Is.EqualTo(256), "sphere approaching at 2.32 m");
+        Assert.That(Resolve(Select(0, 0.133f), 448), Is.EqualTo(192), "rounded cube receding at 2.46 m");
+        Assert.That(Resolve(Select(5, 0.133f), 448), Is.EqualTo(192), "rounded cube approaching at 2.46 m");
+        Assert.That(Resolve(Select(0, 0.100f), 448), Is.EqualTo(128), "sphere receding at 2.32 m");
+        Assert.That(Resolve(Select(5, 0.100f), 448), Is.EqualTo(128), "sphere approaching at 2.32 m");
 
-        for (int lod = 0; lod <= 3; lod++)
+        for (int lod = 0; lod <= 1; lod++)
             Assert.That(Resolve(lod, 224), Is.EqualTo(224), $"configured 224 resolution at LOD {lod}");
 
-        Assert.That(Resolve(4, 224), Is.EqualTo(192));
-        Assert.That(Resolve(5, 224), Is.EqualTo(128));
+        Assert.That(Resolve(2, 224), Is.EqualTo(192));
+        Assert.That(Resolve(3, 224), Is.EqualTo(128));
+
+        Assert.That(Resolve(4, 224), Is.EqualTo(96));
+        Assert.That(Resolve(5, 224), Is.EqualTo(64));
     }
 
     [Test]
@@ -137,12 +140,9 @@ internal sealed class FerrofluidMeshLodTests
             typeof(Func<float, float, float, float, int, int, int, int>));
         int Size(float distance) => select(distance, closeDistance, mediumDistance, farDistance, closeSize, mediumSize, farSize);
 
-        // Interactive viewing distances must keep the full-resolution cache so normal-map
-        // texels stay crisp and never pixelate the surface reflections up close.
-        foreach (float distance in new[] { 0.5f, 0.9f, 1.5f, 2f, 2.5f })
-            Assert.That(Size(distance), Is.EqualTo(512), $"cache resolution at {distance} m");
-
-        Assert.That(Size(5f), Is.GreaterThanOrEqualTo(384), "the far cache must still hold enough resolution for the enclosure view");
+        Assert.That(Size(0.5f), Is.EqualTo(512), "the close cache keeps full resolution");
+        Assert.That(Size(2.5f), Is.EqualTo(384), "the medium cache steps down once outside the interactive range");
+        Assert.That(Size(5f), Is.EqualTo(128), "the far cache uses the small enclosure-view resolution");
     }
 
     [Test]

@@ -500,6 +500,26 @@ internal sealed class FerrofluidFloorFrictionTests
     private static bool Snap(float gap, float incoming, float resolved, float dt, bool isStay)
         => (bool)GetPhysicsMethod("ShouldSnapFloorContact").Invoke(null, [gap, incoming, resolved, dt, isStay])!;
 
+    private static bool ResolvedSnap(bool restored, float gap, float incoming, float resolved, float dt, bool isStay)
+        => (bool)GetPhysicsMethod("ShouldSnapResolvedFloorContact").Invoke(null, [restored, gap, incoming, resolved, dt, isStay])!;
+
+    private static bool TryStepRebound(
+        float gap,
+        float incoming,
+        float dt,
+        float restitution,
+        out float endGap,
+        out float endVerticalVelocity,
+        out float reboundSpeed)
+    {
+        object?[] arguments = [gap, incoming, dt, restitution, 0f, 0f, 0f];
+        bool result = (bool)GetPhysicsMethod("TryEvaluateSphereFloorStepRebound").Invoke(null, arguments)!;
+        endGap = (float)arguments[4]!;
+        endVerticalVelocity = (float)arguments[5]!;
+        reboundSpeed = (float)arguments[6]!;
+        return result;
+    }
+
     [Test]
     public void FloorSnapOnlyCoversSlopPlusOneStep()
     {
@@ -512,5 +532,47 @@ internal sealed class FerrofluidFloorFrictionTests
         Assert.That(Snap(0.0015f, 0f, -1f, 0.02f, true), Is.False, "stay with downward resolve never snaps");
         Assert.That(Snap(0.004f, -0.15f, 1f, 0.02f, false), Is.True, "entry inside the travel budget snaps");
         Assert.That(Snap(0.0126f, -0.11f, 0f, 1f / 90f, false), Is.False, "fine step gap beyond budget must not snap");
+    }
+
+    [Test]
+    public void ResolvedFloorSnapPreservesNativeOutgoingBounce()
+    {
+        Assert.That(ResolvedSnap(false, 0.01f, -3f, 2.5f, 0.02f, false), Is.False, "native outgoing bounce must not snap down");
+        Assert.That(ResolvedSnap(true, 0.01f, -1f, 0.85f, 0.02f, false), Is.True, "restored rebound starts at the floor");
+        Assert.That(ResolvedSnap(false, 0.0015f, 0f, 0f, 0.02f, true), Is.True, "resting contact slop still snaps");
+        Assert.That(ResolvedSnap(false, -0.001f, -0.5f, 0f, 0.02f, true), Is.False, "penetrating stay contact does not snap");
+    }
+
+    [Test]
+    public void SphereFloorStepReboundUsesTrueSubstepImpactTime()
+    {
+        float gravity = GetPhysicsFloat("GravityMagnitude");
+        const float restitution = 0.85f;
+
+        Assert.That(TryStepRebound(0.02285f, -3.3885f, 1f / 150f, restitution, out float midGap, out float midVelocity, out float midRebound), Is.True);
+        float midImpactSpeed = Mathf.Sqrt((3.3885f * 3.3885f) + (2f * gravity * 0.02285f));
+        float midTimeToImpact = 2f * 0.02285f / (3.3885f + midImpactSpeed);
+        float midRemainingTime = (1f / 150f) - midTimeToImpact;
+        Assert.That(midGap, Is.LessThan(0.0005f), "late impact must not bounce in midair");
+        Assert.That(midVelocity, Is.EqualTo(midRebound - (gravity * midRemainingTime)).Within(0.00001f));
+        float midPeak = midGap + ((midVelocity * midVelocity) / (2f * gravity));
+        Assert.That(midPeak, Is.EqualTo((midRebound * midRebound) / (2f * gravity)).Within(0.00001f));
+
+        Assert.That(TryStepRebound(0.002f, -1.70f, 1f / 150f, restitution, out float earlyGap, out float earlyVelocity, out float earlyRebound), Is.True);
+        Assert.That(earlyGap, Is.GreaterThan(0.005f), "early impact rises during the remainder of the substep");
+        float earlyPeak = earlyGap + ((earlyVelocity * earlyVelocity) / (2f * gravity));
+        float initialHeight = 0.002f + ((1.70f * 1.70f) / (2f * gravity));
+        Assert.That(earlyPeak, Is.EqualTo(restitution * restitution * initialHeight).Within(0.00001f));
+        Assert.That(earlyRebound, Is.GreaterThan(0f));
+
+        Assert.That(TryStepRebound(0.0005f, -0.20f, 0.004f, restitution, out float tinyGap, out _, out float tinyRebound), Is.True);
+        Assert.That(tinyGap, Is.GreaterThan(0f));
+        float minimumRebound = Mathf.Sqrt(2f * gravity * 0.001f);
+        Assert.That(tinyRebound, Is.GreaterThanOrEqualTo(minimumRebound));
+
+        Assert.That(TryStepRebound(0.0005f, -0.10f, 0.004f, restitution, out _, out _, out _), Is.False, "below the minimum rebound speed falls through");
+        Assert.That(TryStepRebound(0f, 0f, 0.004f, restitution, out _, out _, out _), Is.False, "resting contact falls through");
+        Assert.That(TryStepRebound(0.0005f, 0.20f, 0.004f, restitution, out _, out _, out _), Is.False, "already rising contact falls through");
+        Assert.That(TryStepRebound(0.0005f, -0.20f, 0.004f, 0f, out _, out _, out _), Is.False, "zero restitution falls through");
     }
 }

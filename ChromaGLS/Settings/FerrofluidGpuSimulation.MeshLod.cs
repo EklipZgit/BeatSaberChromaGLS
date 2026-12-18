@@ -9,8 +9,10 @@ namespace ChromaGLS.Settings
         private const float PrimitiveLodReturnMargin = 1.15f;
         private const float PrimitivePrototypeWidth = 0.9f;
         private static readonly int[] PrimitiveLodResolutions = { 352, 256, 128 };
-        private static readonly int[] FluidLodResolutions = { 384, 320, 256, 192, 128 };
+        private static readonly int[] TorusLodResolutions = { 160, 128, 96 };
+        private static readonly int[] FluidLodResolutions = { 256, 192, 128, 96, 64 };
         private static readonly float[] PrimitiveLodDropHeights = { 0.75f, 0.35f, 0.16f };
+        private static readonly float[] TorusLodDropHeights = { 0.30f, 0.15f, 0.05f };
         private static readonly float[] FluidLodDropHeights = { 0.36f, 0.21f, 0.11f, 0.07f, 0.045f };
 
         private Mesh _configuredSurfaceMesh;
@@ -21,9 +23,13 @@ namespace ChromaGLS.Settings
 
         internal Bounds PresentationBounds => _renderer.bounds;
 
-        private int[] MeshLodResolutions => _spikesAllowed ? PrimitiveLodResolutions : FluidLodResolutions;
+        private int[] MeshLodResolutions => !_spikesAllowed
+            ? FluidLodResolutions
+            : _shape == FerrofluidSurfaceShape.Torus ? TorusLodResolutions : PrimitiveLodResolutions;
 
-        private float[] MeshLodDropHeights => _spikesAllowed ? PrimitiveLodDropHeights : FluidLodDropHeights;
+        private float[] MeshLodDropHeights => !_spikesAllowed
+            ? FluidLodDropHeights
+            : _shape == FerrofluidSurfaceShape.Torus ? TorusLodDropHeights : PrimitiveLodDropHeights;
 
         internal Mesh ShadowOnlyMesh
             => _primitiveLodMeshes != null && MeshLodResolutions[MeshLodResolutions.Length - 1] < _surfaceResolution
@@ -83,9 +89,17 @@ namespace ChromaGLS.Settings
         internal static int SelectFluidMeshLod(int current, float relativeHeight)
             => SelectMeshLod(current, relativeHeight, FluidLodDropHeights);
 
+        internal static int SelectTorusMeshLod(int current, float relativeHeight)
+            => SelectMeshLod(current, relativeHeight, TorusLodDropHeights);
+
         internal static int ResolveFluidMeshResolution(int lod, int configuredResolution)
             => lod > 0 && FluidLodResolutions[lod - 1] < configuredResolution
                 ? FluidLodResolutions[lod - 1]
+                : configuredResolution;
+
+        internal static int ResolveTorusMeshResolution(int lod, int configuredResolution)
+            => lod > 0 && TorusLodResolutions[lod - 1] < configuredResolution
+                ? TorusLodResolutions[lod - 1]
                 : configuredResolution;
 
         private static int SelectMeshLod(int current, float relativeHeight, float[] dropHeights)
@@ -101,10 +115,23 @@ namespace ChromaGLS.Settings
         {
             Transform body = _renderer.transform;
             Transform view = camera.transform;
-            Vector3 scale = body.lossyScale;
-            float diameter = Mathf.Max(Mathf.Abs(scale.x), Mathf.Max(Mathf.Abs(scale.y), Mathf.Abs(scale.z)));
-            float radius = diameter * (_shape == FerrofluidSurfaceShape.RoundedCube ? 0.7f : 0.5f);
-            float depth = Vector3.Dot(body.position - view.position, view.forward);
+            float radius;
+            float depth;
+            if (_shape == FerrofluidSurfaceShape.Torus)
+            {
+                Bounds bounds = PresentationBounds;
+                Vector3 center = bounds.center;
+                radius = bounds.extents.magnitude;
+                depth = Vector3.Dot(center - view.position, view.forward);
+            }
+            else
+            {
+                Vector3 scale = body.lossyScale;
+                float diameter = Mathf.Max(Mathf.Abs(scale.x), Mathf.Max(Mathf.Abs(scale.y), Mathf.Abs(scale.z)));
+                radius = diameter * (_shape == FerrofluidSurfaceShape.RoundedCube ? 0.7f : 0.5f);
+                depth = Vector3.Dot(body.position - view.position, view.forward);
+            }
+
             float projectionY = Mathf.Abs(camera.projectionMatrix.m11);
             if (camera.stereoEnabled)
             {
@@ -148,6 +175,21 @@ namespace ChromaGLS.Settings
 
         private void RefreshPresentationBounds()
         {
+            if (_shape == FerrofluidSurfaceShape.Torus)
+            {
+                if (!_hasTorusLocalBounds)
+                    return;
+
+                _configuredSurfaceMesh.bounds = _torusLocalBounds;
+                if (_primitiveLodMeshes != null)
+                {
+                    foreach (Mesh mesh in _primitiveLodMeshes)
+                        mesh.bounds = _torusLocalBounds;
+                }
+
+                return;
+            }
+
             // The toy scales uniformly. Leave twice the existing shadow deformation envelope for spike overshoot.
             _presentationHalfExtent = Mathf.Max(_presentationHalfExtent, 0.5f + ((2f * _shadowDeformationPerScale) / PrimitivePrototypeWidth));
             Bounds bounds = new(Vector3.zero, Vector3.one * (2f * _presentationHalfExtent));

@@ -75,7 +75,7 @@ namespace ChromaGLS.Settings
         private void InitializeSurfaceVisibility()
         {
             _surfaceFrustumPlanes = new Vector4[2 * FrustumPlaneCount];
-            if (_neighborSlabShader == null)
+            if (_neighborSlabShader == null || _shape == FerrofluidSurfaceShape.Torus)
                 return;
 
             _surfaceDisplacementKernel = _neighborSlabShader.FindKernel("MeasurePrimitiveDisplacement");
@@ -138,10 +138,12 @@ namespace ChromaGLS.Settings
             bool planesChanged = false;
             int firstEye = 0;
             int secondEye = -1;
-            float diameter = Mathf.Abs(_renderer.transform.lossyScale.x);
+            float diameter = _shape == FerrofluidSurfaceShape.Torus
+                ? bounds.size.magnitude
+                : Mathf.Abs(_renderer.transform.lossyScale.x);
             Vector4 leftEye = Vector4.zero;
             Vector4 rightEye = Vector4.zero;
-            bool canOcclude = _surfaceDisplacementBounds != null && !camera.orthographic && _lastFadeAlpha >= 0.999f;
+            bool canOcclude = _shape != FerrofluidSurfaceShape.Torus && _surfaceDisplacementBounds != null && !camera.orthographic && _lastFadeAlpha >= 0.999f;
             if (_useSurfaceNormals)
             {
                 if (camera.stereoEnabled)
@@ -182,7 +184,10 @@ namespace ChromaGLS.Settings
                 MeasureSurfaceDisplacement();
 
             Vector4 body = new(center.x, center.y, center.z, diameter);
-            Vector4 counts = new(firstEye, secondEye, (_presentationHalfExtent - 0.5f) * diameter, useDisplacement ? 2f : 1f);
+            float padding = _shape == FerrofluidSurfaceShape.Torus
+                ? 2f * _shadowDeformationPerScale * _absSourceWorldScale
+                : (_presentationHalfExtent - 0.5f) * diameter;
+            Vector4 counts = new(firstEye, secondEye, padding, _shape == FerrofluidSurfaceShape.Torus ? 1f : useDisplacement ? 2f : 1f);
             if (wasClipped && !planesChanged && counts == _surfaceFrustumCounts && body == _surfaceVisibilityBody
                 && leftEye == _surfaceVisibilityLeftEye && rightEye == _surfaceVisibilityRightEye)
             {

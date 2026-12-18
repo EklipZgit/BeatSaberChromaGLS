@@ -20,7 +20,7 @@ namespace ChromaGLS.FerrofluidBundle
         {
             ValidateNoneShader();
             ValidateCacheTiers();
-            Debug.Log("[FerrofluidReflectionQualityValidation] PASS: None suppresses room and fallback reflection; Low/High/None cache transitions preserve saved planes, dimensions, AA and lifecycle.");
+            Debug.Log("[FerrofluidReflectionQualityValidation] PASS: None suppresses room and fallback reflection; close-light Low/High/Ultra/None cache transitions preserve saved planes, dimensions, AA and lifecycle.");
         }
 
         private static void ValidateNoneShader()
@@ -98,7 +98,7 @@ namespace ChromaGLS.FerrofluidBundle
             IDictionary meshes = (IDictionary)Activator.CreateInstance(typeof(System.Collections.Generic.Dictionary<,>).MakeGenericType(typeof(string), meshesType));
             meshes.Add("quality-marker", createArguments[4]);
             int calls = 0;
-            int expectedResolution = 1024;
+            int expectedResolution = 2048;
             int cameras = 0;
             Camera.CameraCallback hook = _ => cameras++;
             object cache = null;
@@ -130,7 +130,7 @@ namespace ChromaGLS.FerrofluidBundle
                 Synchronize();
                 Check(calls == 1, "The initial Low cache must bake its saved light once.");
                 RenderTexture low = Current();
-                Check(low != null && low.width == 1024 && low.mipmapCount == 11 && low.volumeDepth == 1, "Low must preserve the current 1024 packed-HDR array with full mips.");
+                Check(low != null && low.width == 2048 && low.mipmapCount == 12 && low.volumeDepth == 1, "Low must allocate the close-light 2048 packed-HDR array with full mips.");
                 Matrix4x4[] planes = Shader.GetGlobalMatrixArray("_FerrofluidMenuLightWorldToLocal");
                 Vector4[] bounds = Shader.GetGlobalVectorArray("_FerrofluidMenuLightBounds");
                 expectedResolution = 4096;
@@ -146,19 +146,49 @@ namespace ChromaGLS.FerrofluidBundle
                 Change("High");
                 Synchronize();
                 Check(ReferenceEquals(high, Current()) && calls == 2, "Selecting the same tier must not allocate or rebake.");
+                expectedResolution = 5020;
+                Change("Ultra");
+                Synchronize();
+                RenderTexture ultra = Current();
+                Check(ultra != null && ultra != high && ultra.width == 5020 && ultra.mipmapCount == 13 && ultra.volumeDepth == 1 && ultra.format == RenderTextureFormat.RGB111110Float, "Ultra must allocate a close-light 5020 packed-HDR array with full mips.");
+                Check(high == null || !high.IsCreated(), "Ultra must release the High array.");
+                Check(calls == 3, "Ultra must regenerate exactly the saved slice once.");
                 expectedResolution = 0;
                 Change("None");
                 Synchronize();
                 Check(Current() == null && Shader.GetGlobalFloat("_FerrofluidMenuLightCount") == 0f, "None must clear storage and count.");
-                Check(high == null || !high.IsCreated(), "None must release the High array.");
-                Check(calls == 2, "None must perform no postprocessing.");
-                expectedResolution = 1024;
+                Check(ultra == null || !ultra.IsCreated(), "None must release the Ultra array.");
+                Check(calls == 3, "None must perform no postprocessing.");
+                expectedResolution = 2048;
                 Change("Low");
                 Synchronize();
-                Check(Current() != null && Current().width == 1024 && calls == 3, "Re-enabling Low must rebuild the saved source exactly once.");
+                Check(Current() != null && Current().width == 2048 && calls == 4, "Re-enabling Low must rebuild the saved source exactly once.");
                 Same(planes, Shader.GetGlobalMatrixArray("_FerrofluidMenuLightWorldToLocal"));
                 Check(bounds[0] == Shader.GetGlobalVectorArray("_FerrofluidMenuLightBounds")[0], "Re-enabling reflections must preserve the saved footprint.");
                 Check(cameras == 0, "Tier changes must never render scene cameras.");
+
+                definitionType.GetProperty("PositionX").SetValue(definition, 2.1f);
+                createArguments = new object[] { enclosure, Vector3.zero, Vector3.forward, definition, null };
+                Check((bool)plugin.GetType("ChromaGLS.Settings.MenuLightGeometry", true).GetMethod("TryCreate", Static).Invoke(null, createArguments), "The moved square must create real non-close bake geometry.");
+                meshes["quality-marker"] = createArguments[4];
+                expectedResolution = 1024;
+                Synchronize();
+                RenderTexture nonCloseLow = Current();
+                Check(nonCloseLow != null && nonCloseLow.width == 1024 && nonCloseLow.mipmapCount == 11 && calls == 5, "Moving outside the 3m cube must rebuild Low at the non-close 1024 resolution.");
+                expectedResolution = 2048;
+                Change("High");
+                Synchronize();
+                RenderTexture nonCloseHigh = Current();
+                Check(nonCloseHigh != null && nonCloseHigh.width == 2048 && nonCloseHigh.mipmapCount == 12 && calls == 6, "High must use 2048 for a non-close light.");
+                expectedResolution = 4096;
+                Change("Ultra");
+                Synchronize();
+                RenderTexture nonCloseUltra = Current();
+                Check(nonCloseUltra != null && nonCloseUltra.width == 4096 && nonCloseUltra.mipmapCount == 13 && calls == 7, "Ultra must use 4096 for a non-close light.");
+                expectedResolution = 0;
+                Change("None");
+                Synchronize();
+                Check(Current() == null && calls == 7, "None must clear the non-close cache without postprocessing.");
 
                 void Change(string quality) => qualityMethod.Invoke(cache, new[] { Enum.Parse(qualityType, quality) });
                 void Synchronize() => cacheType.GetMethod("Synchronize", Instance).Invoke(cache, new object[] { definitions, meshes, true });

@@ -172,8 +172,8 @@ namespace ChromaGLS.FerrofluidBundle
             float depthB = Vector3.Dot(Target(context, body) - attach.transform.position, attach.transform.forward);
             float rateB = StepDistance(context, body, attach, 10) / 0.2f;
             AssertTrue(
-                rateA > depthA * 0.55f && rateA < depthA * 1.45f && rateB > depthB * 0.55f && rateB < depthB * 1.45f,
-                $"post-ramp rate must track current depth at 1x (rateA={rateA:F3} depthA={depthA:F3} rateB={rateB:F3} depthB={depthB:F3})");
+                Mathf.Abs(rateA - 0.75f) < 0.05f && Mathf.Abs(rateB - 0.75f) < 0.05f && Mathf.Abs(rateA - rateB) < 0.02f,
+                $"post-ramp rate must stay at constant arm's-length speed regardless of depth (rateA={rateA:F3} depthA={depthA:F3} rateB={rateB:F3} depthB={depthB:F3})");
             ReleaseAndCleanup(context, body, attach);
         }
 

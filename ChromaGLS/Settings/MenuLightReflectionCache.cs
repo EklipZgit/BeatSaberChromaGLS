@@ -7,8 +7,6 @@ namespace ChromaGLS.Settings
 {
     internal sealed class MenuLightReflectionCache : IDisposable
     {
-        internal const int Resolution = 1024;
-
         // Each array must stay under the guaranteed D3D11 per-resource bound.
         internal const long MaximumArrayBytes = (2L * 1024 * 1024 * 1024) - (64 * 1024); // 2 GiB bound with 64 KiB alignment headroom
 
@@ -31,7 +29,6 @@ namespace ChromaGLS.Settings
         private static readonly int WorldToLocalId = Shader.PropertyToID("_FerrofluidMenuLightWorldToLocal");
         private static readonly int BoundsId = Shader.PropertyToID("_FerrofluidMenuLightBounds");
         private static readonly int FlagsId = Shader.PropertyToID("_FerrofluidMenuLightFlags");
-        private static readonly int SlicesPerArrayId = Shader.PropertyToID("_FerrofluidMenuLightSlicesPerArray");
         private static readonly int LegacyEnabledId = Shader.PropertyToID("_FerrofluidParabolaReflectionEnabled");
 
         private readonly Material _material;
@@ -39,8 +36,9 @@ namespace ChromaGLS.Settings
         private readonly List<MenuLightDefinition> _saved = new();
         private readonly Dictionary<string, MenuLightMeshes> _meshes = new();
         private readonly List<RenderTexture> _banks = new();
-        private int _resolution = Resolution;
-        private int _slicesPerArray = MaximumLights;
+        private readonly List<BankSlot> _slots = new();
+        private readonly List<int> _bankResolutions = new();
+        private ReflectionQuality _quality = ReflectionQuality.Low;
         private bool _masterEnabled;
         private bool _hasContent;
 
@@ -68,25 +66,61 @@ namespace ChromaGLS.Settings
                 throw new InvalidOperationException("The menu light collection cannot exceed eight lights.");
 
             _masterEnabled = masterEnabled;
-            if (_resolution == 0)
+            if (_quality == ReflectionQuality.None)
             {
+                ReleaseBanks();
                 _saved.Clear();
                 _meshes.Clear();
+                _slots.Clear();
+                _bankResolutions.Clear();
                 _hasContent = false;
                 Publish();
                 return;
             }
 
             List<MenuLightDefinition> next = new(definitions.Count);
-            foreach (MenuLightDefinition definition in definitions)
+            List<BankSlot> nextSlots = new(definitions.Count);
+            List<int> closeIndices = new();
+            List<int> nonCloseIndices = new();
+            for (int index = 0; index < definitions.Count; index++)
+            {
+                MenuLightDefinition definition = definitions[index];
                 next.Add(definition.Clone());
+                nextSlots.Add(default);
+                bool isClose = meshes.TryGetValue(definition.Id, out MenuLightMeshes current) && current.IsCloseToPlayer;
+                if (isClose)
+                    closeIndices.Add(index);
+                else
+                    nonCloseIndices.Add(index);
+            }
 
-            bool layoutChanged = next.Count != _saved.Count;
+            List<int> plannedBankResolutions = new();
+            List<int> plannedBankSlices = new();
+            if (closeIndices.Count > 0)
+                PlanGroup(closeIndices, ReflectionQualitySettings.GetMenuLightResolution(_quality, true));
+            if (nonCloseIndices.Count > 0)
+                PlanGroup(nonCloseIndices, ReflectionQualitySettings.GetMenuLightResolution(_quality, false));
+
+            bool layoutChanged = next.Count != _saved.Count
+                || nextSlots.Count != _slots.Count
+                || plannedBankResolutions.Count != _bankResolutions.Count;
             if (!layoutChanged)
             {
                 for (int index = 0; index < next.Count; index++)
                 {
-                    if (next[index].Id != _saved[index].Id)
+                    if (next[index].Id != _saved[index].Id || !nextSlots[index].Equals(_slots[index]))
+                    {
+                        layoutChanged = true;
+                        break;
+                    }
+                }
+            }
+
+            if (!layoutChanged)
+            {
+                for (int bank = 0; bank < plannedBankResolutions.Count; bank++)
+                {
+                    if (plannedBankResolutions[bank] != _bankResolutions[bank])
                     {
                         layoutChanged = true;
                         break;
@@ -98,31 +132,34 @@ namespace ChromaGLS.Settings
             {
                 List<RenderTexture> previous = new(_banks);
                 _banks.Clear();
-                int bankCount = (next.Count + _slicesPerArray - 1) / _slicesPerArray;
-                for (int bank = 0; bank < bankCount; bank++)
+                for (int bank = 0; bank < plannedBankResolutions.Count; bank++)
                 {
-                    int slices = Math.Min(_slicesPerArray, next.Count - (bank * _slicesPerArray));
-                    RenderTexture created = CreateArray(slices);
+                    RenderTexture created = CreateArray(plannedBankResolutions[bank], plannedBankSlices[bank]);
                     created.name = bank == 0 ? "ChromaGLS Menu Light Reflections" : $"ChromaGLS Menu Light Reflections {bank}";
                     _banks.Add(created);
                     bool made = created.Create();
-                    Plugin.Log.Info($"[ChromaGLS Menu Lights] reflection atlas requested={_resolution} actual={created.width}x{created.height} slices={created.volumeDepth} bank={bank} created={made} filter={created.filterMode} aniso={created.anisoLevel} mips={created.mipmapCount} globalAniso={QualitySettings.anisotropicFiltering}");
+                    Plugin.Log.Info($"[ChromaGLS Menu Lights] reflection atlas requested={plannedBankResolutions[bank]} actual={created.width}x{created.height} slices={created.volumeDepth} bank={bank} created={made} filter={created.filterMode} aniso={created.anisoLevel} mips={created.mipmapCount} globalAniso={QualitySettings.anisotropicFiltering}");
                 }
 
                 if (previous.Count > 0 && _banks.Count > 0)
                 {
                     // Copy surviving slices and every mip by stable Id before releasing the old
-                    // banks; both layouts share the current slices-per-array capacity.
+                    // banks; resolution changes rebake instead of resampling copied texels.
                     for (int nextIndex = 0; nextIndex < next.Count; nextIndex++)
                     {
                         int oldIndex = _saved.FindIndex(definition => definition.Id == next[nextIndex].Id);
-                        if (oldIndex < 0)
+                        if (oldIndex < 0 || oldIndex >= _slots.Count)
                             continue;
 
-                        RenderTexture source = previous[oldIndex / _slicesPerArray];
-                        RenderTexture destination = _banks[nextIndex / _slicesPerArray];
+                        BankSlot oldSlot = _slots[oldIndex];
+                        BankSlot newSlot = nextSlots[nextIndex];
+                        if (oldSlot.Resolution != newSlot.Resolution || oldSlot.Bank >= previous.Count)
+                            continue;
+
+                        RenderTexture source = previous[oldSlot.Bank];
+                        RenderTexture destination = _banks[newSlot.Bank];
                         for (int mip = 0; mip < source.mipmapCount; mip++)
-                            Graphics.CopyTexture(source, oldIndex % _slicesPerArray, mip, destination, nextIndex % _slicesPerArray, mip);
+                            Graphics.CopyTexture(source, oldSlot.Slice, mip, destination, newSlot.Slice, mip);
                     }
                 }
 
@@ -133,8 +170,9 @@ namespace ChromaGLS.Settings
                 }
             }
 
-            // Bake only slices whose geometry or appearance changed; compare against the prior
-            // snapshots before they are replaced so layout copies never re-run the bake.
+            // Bake only slices whose geometry, category resolution, or appearance changed;
+            // compare against the prior snapshots before they are replaced so layout copies
+            // never re-run the bake.
             bool[] bakedBanks = new bool[_banks.Count];
             if (_banks.Count > 0)
             {
@@ -144,14 +182,17 @@ namespace ChromaGLS.Settings
                     for (int index = 0; index < next.Count; index++)
                     {
                         MenuLightDefinition definition = next[index];
+                        BankSlot newSlot = nextSlots[index];
                         bool hasMeshes = meshes.TryGetValue(definition.Id, out MenuLightMeshes current);
                         bool bake = !hasMeshes;
-                        MenuLightDefinition? previous = _saved.Find(saved => saved.Id == definition.Id);
+                        int previousIndex = _saved.FindIndex(saved => saved.Id == definition.Id);
+                        MenuLightDefinition? previous = previousIndex >= 0 ? _saved[previousIndex] : null;
                         if (hasMeshes && previous != null && _meshes.TryGetValue(definition.Id, out MenuLightMeshes old))
                         {
                             // An unchanged mesh or appearance keeps the copied slice; a changed
-                            // footprint, dimensions, or appearance re-runs the bake.
-                            if (!ReferenceEquals(current.Core.Vertices, old.Core.Vertices)
+                            // footprint, dimensions, category, or appearance re-runs the bake.
+                            if ((previousIndex < _slots.Count && _slots[previousIndex].Resolution != newSlot.Resolution)
+                                || !ReferenceEquals(current.Core.Vertices, old.Core.Vertices)
                                 || !ReferenceEquals(current.Glow.Vertices, old.Glow.Vertices)
                                 || !previous.Appearance.Equals(definition.Appearance))
                             {
@@ -166,7 +207,13 @@ namespace ChromaGLS.Settings
                         if (!bake)
                             continue;
 
-                        temp ??= RenderTexture.GetTemporary(_resolution, _resolution, 0, RenderTextureFormat.RGB111110Float, RenderTextureReadWrite.Linear);
+                        if (temp != null && temp.width != newSlot.Resolution)
+                        {
+                            RenderTexture.ReleaseTemporary(temp);
+                            temp = null;
+                        }
+
+                        temp ??= RenderTexture.GetTemporary(newSlot.Resolution, newSlot.Resolution, 0, RenderTextureFormat.RGB111110Float, RenderTextureReadWrite.Linear);
                         temp.Create();
                         (Mesh? core, Mesh? halo, Vector4 bounds) = hasMeshes && IsVisible(definition)
                             ? BuildBakeMeshes(definition, current)
@@ -185,8 +232,8 @@ namespace ChromaGLS.Settings
                                 ParabolicFloorReflectionCache.Bake(_material, core, halo, definition.Appearance, bounds, temp, _renderBloom);
                             }
 
-                            Graphics.CopyTexture(temp, 0, 0, _banks[index / _slicesPerArray], index % _slicesPerArray, 0);
-                            bakedBanks[index / _slicesPerArray] = true;
+                            Graphics.CopyTexture(temp, 0, 0, _banks[newSlot.Bank], newSlot.Slice, 0);
+                            bakedBanks[newSlot.Bank] = true;
                         }
                         finally
                         {
@@ -224,8 +271,26 @@ namespace ChromaGLS.Settings
                     _meshes[pair.Key] = pair.Value;
             }
 
+            _slots.Clear();
+            _slots.AddRange(nextSlots);
+            _bankResolutions.Clear();
+            _bankResolutions.AddRange(plannedBankResolutions);
             _hasContent = _saved.Count > 0;
             Publish();
+
+            void PlanGroup(List<int> groupIndices, int resolution)
+            {
+                int capacity = GetSlicesPerArray(resolution);
+                for (int offset = 0; offset < groupIndices.Count; offset += capacity)
+                {
+                    int bank = plannedBankResolutions.Count;
+                    int slices = Math.Min(capacity, groupIndices.Count - offset);
+                    plannedBankResolutions.Add(resolution);
+                    plannedBankSlices.Add(slices);
+                    for (int slice = 0; slice < slices; slice++)
+                        nextSlots[groupIndices[offset + slice]] = new BankSlot(bank, slice, resolution);
+                }
+            }
         }
 
         internal void SetEnabled(bool masterEnabled)
@@ -236,15 +301,15 @@ namespace ChromaGLS.Settings
 
         internal bool SetQuality(ReflectionQuality quality)
         {
-            int resolution = ReflectionQualitySettings.GetMenuLightResolution(quality);
-            if (resolution == _resolution)
+            if (quality == _quality)
                 return false;
 
-            _resolution = resolution;
-            _slicesPerArray = GetSlicesPerArray(resolution);
+            _quality = quality;
             ReleaseBanks();
             _saved.Clear();
             _meshes.Clear();
+            _slots.Clear();
+            _bankResolutions.Clear();
             _hasContent = false;
             Publish();
             return true;
@@ -254,12 +319,13 @@ namespace ChromaGLS.Settings
         {
             _saved.Clear();
             _meshes.Clear();
+            _slots.Clear();
+            _bankResolutions.Clear();
             _hasContent = false;
             for (int index = 0; index < BankIds.Length; index++)
                 Shader.SetGlobalTexture(BankIds[index], null);
 
             Shader.SetGlobalFloat(CountId, 0f);
-            Shader.SetGlobalFloat(SlicesPerArrayId, 0f);
             Shader.SetGlobalMatrixArray(WorldToLocalId, new Matrix4x4[MaximumLights]);
             Shader.SetGlobalVectorArray(BoundsId, new Vector4[MaximumLights]);
             Shader.SetGlobalVectorArray(FlagsId, new Vector4[MaximumLights]);
@@ -289,7 +355,6 @@ namespace ChromaGLS.Settings
                 Shader.SetGlobalTexture(BankIds[index], active && index < _banks.Count ? _banks[index] : null);
 
             Shader.SetGlobalFloat(CountId, active ? _saved.Count : 0f);
-            Shader.SetGlobalFloat(SlicesPerArrayId, _slicesPerArray);
 
             // Only a multi-bank collection compiles the bank-select sampling; a packed
             // collection keeps the original single-array path.
@@ -323,11 +388,12 @@ namespace ChromaGLS.Settings
                 matrices[index] = localToWorld.inverse;
                 MenuLightReflectionBounds local = meshes.Bounds;
                 bounds[index] = new Vector4(local.MinX, local.MinZ, local.InverseWidth, local.InverseHeight);
+                BankSlot slot = index < _slots.Count ? _slots[index] : default;
                 flags[index] = new Vector4(
                     _masterEnabled && definition.Enabled ? 1f : 0f,
                     floor ? (MenuLightGeometry.FloorSideRadianceScale * MenuLightGeometry.FloorSideEmissionScale / MenuLightGeometry.FloorTopRadianceScale) - 1f : 0f,
                     floor ? 2f * ParabolicFloorLightGeometry.BaseCurveScale / (definition.Appearance.WidthScale * definition.Appearance.WidthScale) : 0f,
-                    0f);
+                    (slot.Bank * MaximumLights) + slot.Slice);
             }
 
             Shader.SetGlobalMatrixArray(WorldToLocalId, matrices);
@@ -354,8 +420,8 @@ namespace ChromaGLS.Settings
             return (int)Math.Min(MaximumLights, Math.Max(1L, MaximumArrayBytes / sliceBytes));
         }
 
-        private RenderTexture CreateArray(int count)
-            => new(_resolution, _resolution, 0, RenderTextureFormat.RGB111110Float, RenderTextureReadWrite.Linear)
+        private static RenderTexture CreateArray(int resolution, int count)
+            => new(resolution, resolution, 0, RenderTextureFormat.RGB111110Float, RenderTextureReadWrite.Linear)
             {
                 name = "ChromaGLS Menu Light Reflections",
                 hideFlags = HideFlags.DontSave,
@@ -388,6 +454,29 @@ namespace ChromaGLS.Settings
 
             MenuLightReflectionBounds local = meshes.Bounds;
             return (core, halo, new Vector4(local.MinX, local.MinZ, local.InverseWidth, local.InverseHeight));
+        }
+
+        private readonly struct BankSlot : IEquatable<BankSlot>
+        {
+            internal readonly int Bank;
+            internal readonly int Slice;
+            internal readonly int Resolution;
+
+            internal BankSlot(int bank, int slice, int resolution)
+            {
+                Bank = bank;
+                Slice = slice;
+                Resolution = resolution;
+            }
+
+            public bool Equals(BankSlot other)
+                => Bank == other.Bank && Slice == other.Slice && Resolution == other.Resolution;
+
+            public override bool Equals(object? obj)
+                => obj is BankSlot other && Equals(other);
+
+            public override int GetHashCode()
+                => (Bank * 397) ^ (Slice * 31) ^ Resolution;
         }
     }
 }

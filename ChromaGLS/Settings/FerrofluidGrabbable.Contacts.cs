@@ -18,7 +18,6 @@ namespace ChromaGLS.Settings
         private volatile float _contactWallRestitution = FerrofluidGrabPhysics.FloorRestitution;
         private volatile float _contactWallFriction = FerrofluidGrabPhysics.WallFriction;
         private volatile float _contactWallLockAngleDegrees = FerrofluidGrabPhysics.DefaultWallLockAngleDegrees;
-        private volatile float _contactWallMinimumReboundSpeed = FerrofluidGrabPhysics.DefaultWallMinimumReboundSpeed;
         private volatile float _contactSphereRestitution = FerrofluidGrabPhysics.SphereRestitution;
         private volatile float _contactNativeBounceThreshold = 2f;
 #if PRE_V1_40_8
@@ -154,7 +153,6 @@ namespace ChromaGLS.Settings
             _contactWallRestitution = FerrofluidGrabPhysics.EvaluateWallRestitution(baseRestitution, _wallRestitutionScale);
             _contactWallFriction = _wallFriction;
             _contactWallLockAngleDegrees = _wallLockAngleDegrees;
-            _contactWallMinimumReboundSpeed = _wallMinimumReboundSpeed;
             _contactSphereRestitution = _sphereRestitution;
         }
 
@@ -315,8 +313,7 @@ namespace ChromaGLS.Settings
                             closingPoint,
                             tangentialSpeed,
                             _contactWallRestitution,
-                            _contactWallLockAngleDegrees,
-                            _contactWallMinimumReboundSpeed);
+                            _contactWallLockAngleDegrees);
                         float reachableSeparation = closingPoint * wallDeltaTime;
 #if !PRE_V1_40_8
                         reachableSeparation += _speculativeContactOffset;
@@ -505,8 +502,7 @@ namespace ChromaGLS.Settings
                             incomingNormalSpeed,
                             tangentialSpeed,
                             _contactWallRestitution,
-                            _contactWallLockAngleDegrees,
-                            _contactWallMinimumReboundSpeed);
+                            _contactWallLockAngleDegrees);
                         float resolvedSeparation = restitution > 0f && exactSeparation > 0f
                             ? 0f
                             : exactSeparation;

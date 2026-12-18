@@ -1815,7 +1815,10 @@ namespace ChromaGLS.Settings
 
             _simulation!.SetPrimitiveManualHold(Grabbable != null && Grabbable.UseHeldSurfaceMotion);
             if (Grabbable != null && Grabbable.TryTakeSurfaceImpulse(out Vector3 linearKick, out Vector3 angularKick))
-                _simulation!.RecordPrimitivePhysicsImpulse(linearKick, angularKick);
+            {
+                _simulation!.SetPrimitiveFluidGravity(Grabbable.SurfaceFluidGravity);
+                _simulation.RecordPrimitivePhysicsImpulse(linearKick, angularKick);
+            }
 
             _simulation!.UpdatePrimitiveFrame(
                 _sourceWorldScale,

@@ -26,8 +26,10 @@ namespace ChromaGLS.FerrofluidBundle
             "assets/generated/room-reflections.json",
             "assets/generated/room-reflections-high-on.cubemap",
             "assets/generated/room-reflections-high-off.cubemap",
-            "assets/generated/floor-feet-high.asset",
             "assets/generated/room-reflections-high.json",
+            "assets/generated/room-reflections-ultra-on.cubemap",
+            "assets/generated/room-reflections-ultra-off.cubemap",
+            "assets/generated/room-reflections-ultra.json",
         };
         private static readonly string[] TextureNames =
         {
@@ -86,7 +88,7 @@ namespace ChromaGLS.FerrofluidBundle
                     core.Unload(true);
                 }
 
-                Debug.Log("[FerrofluidOptionalReflectionPackValidation] core bundle contains none of the 8 reflection assets");
+                Debug.Log("[FerrofluidOptionalReflectionPackValidation] core bundle contains none of the 10 reflection assets");
 
                 // The optional pack supplies every reflection asset from disk.
                 AssetBundle? pack = FerrofluidValidationRuntime.LoadReflectionPack()
@@ -104,7 +106,7 @@ namespace ChromaGLS.FerrofluidBundle
                     pack.Unload(true);
                 }
 
-                Debug.Log("[FerrofluidOptionalReflectionPackValidation] pack contains all 8 reflection assets");
+                Debug.Log("[FerrofluidOptionalReflectionPackValidation] pack contains all 10 reflection assets");
 
                 MethodInfo quality = roomType.GetMethod("SetReflectionQuality", Flags);
                 MethodInfo setPath = roomType.GetMethod("SetReflectionPackPath", Flags);
@@ -168,7 +170,7 @@ namespace ChromaGLS.FerrofluidBundle
                 if (actual.maxColorComponent <= 0f)
                     throw new Exception("Bound pack room produced black radiance.");
 
-                // Ultra reuses the High pack assets: the load must succeed and publish the same dimensions.
+                // Ultra uses its own 2048 pack assets and the shared feet texture.
                 Task<bool> ultraLoad = (Task<bool>)resourceType.GetMethod("TryLoadReflectionsAsync", InstanceFlags).Invoke(resources, new[] { Enum.Parse(qualityType, "Ultra") });
                 while (!ultraLoad.IsCompleted)
                     yield return null;
@@ -180,10 +182,10 @@ namespace ChromaGLS.FerrofluidBundle
                 if (ultraOn == null || ultraOff == null || ultraFeet == null)
                     throw new Exception("Pack Ultra load must provide room cubemaps and the feet texture.");
                 if (((Cubemap)ultraOn).width != 2048 || ((Cubemap)ultraOff).width != 2048)
-                    throw new Exception("Ultra room cubemaps must reuse the 2048 High assets, got " + ((Cubemap)ultraOn).width + "/" + ((Cubemap)ultraOff).width);
+                    throw new Exception("Ultra room cubemaps must use the 2048 Ultra assets, got " + ((Cubemap)ultraOn).width + "/" + ((Cubemap)ultraOff).width);
                 Texture2D ultraFeet2D = (Texture2D)ultraFeet;
-                if (ultraFeet2D.width != 4096 || ultraFeet2D.height != 4096)
-                    throw new Exception("Ultra feet texture must reuse the 4096 High asset, got " + ultraFeet2D.width + "x" + ultraFeet2D.height);
+                if (ultraFeet2D.width != 512 || ultraFeet2D.height != 512)
+                    throw new Exception("Ultra feet texture must reuse the shared 512 asset, got " + ultraFeet2D.width + "x" + ultraFeet2D.height);
                 roomType.GetMethod("ApplyEnvironment", Flags).Invoke(null, new object[] { ultraOn, ultraOff, null });
                 if (Shader.IsKeywordEnabled(DisabledKeyword) || !Shader.IsKeywordEnabled(RoomKeyword))
                     throw new Exception("Bound Ultra room must disable FERROFLUID_NO_REFLECTIONS and enable the room keyword.");
@@ -226,7 +228,7 @@ namespace ChromaGLS.FerrofluidBundle
                 if (highPending.Result || !lowPending.Result)
                     throw new Exception("The latest Low request must complete after superseding High.");
                 Cubemap surviving = resourceType.GetProperty("RoomEnvironmentOn", InstanceFlags).GetValue(resources) as Cubemap;
-                if (surviving == null || surviving.width != 1024)
+                if (surviving == null || surviving.width != 512)
                     throw new Exception("Only the latest Low tier must survive a superseded High load.");
                 HashSet<int> lowBundles = GetBundleIds();
                 lowBundles.ExceptWith(baselineBundles);

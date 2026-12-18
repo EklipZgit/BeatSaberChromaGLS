@@ -101,8 +101,22 @@ namespace ChromaGLS.FerrofluidBundle
                     new[] { typeof(Vector3), typeof(float), typeof(Vector3), typeof(Vector3), typeof(float) },
                     null)!;
                 Ctx.EnclosureCtor = enclosureCtor;
-                Ctx.EnforceMethod = physics.GetMethod("EnforceEnclosureFromMassFrame", BindingFlags.Static | BindingFlags.NonPublic)!;
-                Ctx.EvaluateWallRestitution = physics.GetMethod("EvaluateWallRestitution", BindingFlags.Static | BindingFlags.NonPublic)!;
+                foreach (MethodInfo candidate in physics.GetMethods(BindingFlags.Static | BindingFlags.NonPublic))
+                {
+                    if (candidate.Name == "EnforceEnclosureFromMassFrame" && candidate.GetParameters().Length == 12)
+                    {
+                        Ctx.EnforceMethod = candidate;
+                        break;
+                    }
+                }
+                foreach (MethodInfo candidate in physics.GetMethods(BindingFlags.Static | BindingFlags.NonPublic))
+                {
+                    if (candidate.Name == "EvaluateWallRestitution" && candidate.GetParameters().Length == 1)
+                    {
+                        Ctx.EvaluateWallRestitution = candidate;
+                        break;
+                    }
+                }
                 Ctx.Enclosure = enclosureCtor.Invoke(new object[] { Vector3.zero, 100f, new Vector3(0f, 0f, -100f), Vector3.forward, 0f });
                 Ctx.EnclosureNarrow = enclosureCtor.Invoke(new object[] { Vector3.zero, 3f, new Vector3(0f, 0f, -3f), Vector3.forward, 0f });
                 Ctx.Ownership = Activator.CreateInstance(plugin.GetType("ChromaGLS.Settings.FerrofluidGrabOwnership", true), nonPublic: true);

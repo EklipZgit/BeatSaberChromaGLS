@@ -12,7 +12,9 @@ public class MenuLightReflectionLayoutTests
 
     [TestCase(0, 8)]
     [TestCase(1024, 8)]
+    [TestCase(2048, 8)]
     [TestCase(4096, 8)]
+    [TestCase(5020, 8)]
     [TestCase(8192, 5)]
     [TestCase(16384, 1)]
     public void BankCapacityKeepsEveryArrayUnderTheGuaranteedBound(int resolution, int expected)

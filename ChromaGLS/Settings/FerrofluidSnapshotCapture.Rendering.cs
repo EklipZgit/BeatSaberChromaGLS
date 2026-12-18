@@ -23,7 +23,6 @@ namespace ChromaGLS.Settings
             "_BaseColorBoostThreshold",
             "_StereoCameraEyeOffset",
             "_FerrofluidMenuLightCount",
-            "_FerrofluidMenuLightSlicesPerArray",
         };
 
         private static readonly string[] GlobalVectorNames =

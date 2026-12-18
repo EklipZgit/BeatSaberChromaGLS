@@ -1,8 +1,8 @@
 # Main-menu reflection maps
 
-These are the Beat Saber main-menu HDR room and floor reflection captures used by ChromaGLS's main-menu fidget toys to achieve super fast, high quality 3d reflections. The standard tier contains 1024px room faces and floor captures. The 'high' reflection quality maps are 2048px room faces and 4096px floor.
+These are the Beat Saber main-menu HDR room and floor reflection captures used by ChromaGLS's main-menu fidget toys to achieve super fast, high quality 3d reflections. The standard tier contains 512px room faces, the 'high' reflection quality maps are 1024px room faces, and the 'ultra' maps are 2048px room faces. All tiers share one tightly cropped 512px floor-feet texture.
 
-The packed reflection bundle is large, roughly 285 MB, and these captures rarely change. They therefore live in this minimal Unity project outside `Ferrofluid.Unity` and are published independently as `reflections-v<version>` GitHub releases. Those releases use `makeLatest: false` so the plugin's `/releases/latest` URL continues to mean the latest ChromaGLS plugin release.
+The packed reflection bundle is roughly 295 MiB with the 2048px Ultra faces included, and these captures rarely change. They therefore live in this minimal Unity project outside `Ferrofluid.Unity` and are published independently as `reflections-v<version>` GitHub releases. Those releases use `makeLatest: false` so the plugin's `/releases/latest` URL continues to mean the latest ChromaGLS plugin release.
 
 At runtime, ChromaGLS downloads and loads the pack through Unity's `AssetBundle` loader (`FerrofluidReflectionPackService` / `FerrofluidRoomReflections`) only when players enable the fidget toys and accept the download. The large optional maps are not bundled with every ChromaGLS plugin release.
 

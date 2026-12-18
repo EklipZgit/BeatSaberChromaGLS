@@ -31,7 +31,7 @@ New-Item -ItemType Directory -Path $LogDirectory -Force | Out-Null
 New-Item -ItemType Directory -Path $CaptureDir -Force | Out-Null
 
 # Check the committed XR dependencies before compiling the stereo test player.
-. (Join-Path $PSScriptRoot "AssertFerrofluidProjectDependencies.ps1")
+. (Join-Path $PSScriptRoot "Scripts/AssertFerrofluidProjectDependencies.ps1")
 Assert-FerrofluidXrPackages -ProjectPath $ProjectPath
 
 function Wait-ForProcess {

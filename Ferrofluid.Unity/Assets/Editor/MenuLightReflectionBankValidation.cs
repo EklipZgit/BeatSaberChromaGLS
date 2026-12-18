@@ -78,9 +78,11 @@ namespace ChromaGLS.FerrofluidBundle
                 banks[0] = Marker(1, new Color(2f, 0f, 0f));
                 banks[1] = Marker(1, new Color(0f, 3f, 0f));
                 BindBanks(banks, 2);
-                SetSlicesPerBank(material, 1);
+                SetSplit(material, true);
                 flags[0].x = 1f;
+                flags[0].w = 0f;
                 flags[1].x = 1f;
+                flags[1].w = 8f;
                 Publish(2);
                 Sample("two-bank HDR sum", origin, view, Vector3.up, new Color(2f, 3f, 0f));
                 Publish(1);
@@ -106,7 +108,10 @@ namespace ChromaGLS.FerrofluidBundle
                 banks[7] = Marker(1, new Color(0f, 9f, 0f));
                 BindBanks(banks, 8);
                 for (int index = 0; index < 8; index++)
+                {
                     flags[index].x = 1f;
+                    flags[index].w = index * 8f;
+                }
 
                 Publish(8);
                 Sample("eight-bank HDR sum", origin, view, Vector3.up, new Color(15f, 18f, 11f));
@@ -125,7 +130,7 @@ namespace ChromaGLS.FerrofluidBundle
                     Sample("bank " + index + " only", origin, view, Vector3.up, singles[index]);
                 }
 
-                // Capacity above one: indices map to bank index / slices and slice index % slices.
+                // Capacity above one: flags.w carries the packed bank/slice slot independently per light.
                 for (int index = 0; index < 8; index++)
                 {
                     if (banks[index] != null)
@@ -139,10 +144,13 @@ namespace ChromaGLS.FerrofluidBundle
                 banks[0] = Marker(2, new Color(2f, 0f, 0f), new Color(0f, 3f, 0f));
                 banks[1] = Marker(2, new Color(0f, 0f, 4f), new Color(5f, 0f, 0f));
                 BindBanks(banks, 2);
-                SetSlicesPerBank(material, 2);
+                SetSplit(material, true);
                 for (int index = 0; index < 8; index++)
                     flags[index].x = 0f;
 
+                flags[0].w = 0f;
+                flags[1].w = 1f;
+                flags[2].w = 8f;
                 flags[0].x = 1f;
                 Publish(3);
                 Sample("bank0 slice0", origin, view, Vector3.up, new Color(2f, 0f, 0f));
@@ -174,8 +182,10 @@ namespace ChromaGLS.FerrofluidBundle
                 banks[0] = Marker(1, new Color(2f, 0f, 0f));
                 banks[1] = Marker(1, new Color(0f, 3f, 0f));
                 BindBanks(banks, 2);
-                SetSlicesPerBank(material, 1);
+                SetSplit(material, true);
                 flags[2].x = 0f;
+                flags[0].w = 0f;
+                flags[1].w = 8f;
                 flags[0].x = 1f;
                 flags[1].x = 1f;
                 Publish(2);
@@ -235,12 +245,6 @@ namespace ChromaGLS.FerrofluidBundle
             {
                 Shader.SetGlobalVector("_FerrofluidReflectionStrengths", strengths);
                 material.SetVector("_FerrofluidReflectionStrengths", strengths);
-            }
-
-            void SetSlicesPerBank(Material target, int slices)
-            {
-                Shader.SetGlobalFloat("_FerrofluidMenuLightSlicesPerArray", slices);
-                SetSplit(target, true);
             }
 
             void Sample(string name, Vector3 sampleOrigin, Vector3 sampleView, Vector3 normal, Color expected)
@@ -357,13 +361,13 @@ namespace ChromaGLS.FerrofluidBundle
             {
                 using (BankGlobals saved = new())
                 {
-                    ValidateUltraSplit();
+                    ValidateMixedResolutionBanks();
                 }
 
-                Debug.Log("[MenuLightReflectionBankValidation] PASS: production Ultra cache keeps each 16384 bank under the bound.");
+                Debug.Log("[MenuLightReflectionBankValidation] PASS: mixed close/non-close banks keep category resolutions, packed slots, copies and quality lifecycle correct.");
             }
 
-            private static void ValidateUltraSplit()
+            private static void ValidateMixedResolutionBanks()
             {
                 object config = FerrofluidValidationRuntime.CreateConfig();
                 Set(config, "MenuLightsJson", "[]");
@@ -401,85 +405,96 @@ namespace ChromaGLS.FerrofluidBundle
                         null);
                     object red = Definition("red-light", "Square", new Color(2f, 0f, 0f));
                     object green = Definition("green-light", "Sphere", new Color(0f, 3f, 0f));
+                    Set(green, "PositionX", 2.1f);
                     definitions.Add(red);
                     definitions.Add(green);
                     meshes.Add("red-light", BuildMeshes(red));
                     meshes.Add("green-light", BuildMeshes(green));
-                    object ultra = Enum.Parse(qualityType, "Ultra");
+                    object low = Enum.Parse(qualityType, "Low");
                     object high = Enum.Parse(qualityType, "High");
+                    object ultra = Enum.Parse(qualityType, "Ultra");
                     object none = Enum.Parse(qualityType, "None");
-                    cacheType.GetMethod("SetQuality", Instance)!.Invoke(cache, new[] { ultra });
+                    cacheType.GetMethod("SetQuality", Instance)!.Invoke(cache, new[] { low });
                     Sync();
-                    RenderTexture first = GlobalBank(0);
-                    RenderTexture second = GlobalBank(1);
-                    CheckBank(first, "Ultra bank0");
-                    CheckBank(second, "Ultra bank1");
-                    Check(BankBytes(first) <= maximumBytes && BankBytes(second) <= maximumBytes, "Each 16384 bank must stay under the guaranteed bound.");
-                    for (int index = 2; index < 8; index++)
-                        Check(GlobalBank(index) == null, "Unused bank slots must publish null.");
 
+                    RenderTexture lowClose = GlobalBank(0);
+                    RenderTexture lowNonClose = GlobalBank(1);
+                    CheckBank(lowClose, "Low close bank", 2048, 1, 12);
+                    CheckBank(lowNonClose, "Low non-close bank", 1024, 1, 11);
+                    Check(BankBytes(lowClose) <= maximumBytes && BankBytes(lowNonClose) <= maximumBytes, "Every Low bank must stay under the guaranteed bound.");
                     Check(Shader.GetGlobalFloat("_FerrofluidMenuLightCount") == 2f, "Both lights stay published.");
-                    Check(Shader.IsKeywordEnabled(SplitKeyword), "Two banks must enable the split variant.");
-                    Check(Shader.GetGlobalFloat("_FerrofluidMenuLightSlicesPerArray") == 1f, "Ultra must publish one slice per bank.");
+                    Check(Shader.IsKeywordEnabled(SplitKeyword), "Mixed resolutions must enable the split variant.");
+                    Vector4[] flags = Shader.GetGlobalVectorArray("_FerrofluidMenuLightFlags");
+                    Check(flags[0].w == 0f && flags[1].w == 8f, "Low must publish packed bank/slice slots, not a shared slice capacity.");
                     Check(calls == 2, "Each new saved light must bake once.");
                     Sync();
                     Check(calls == 2, "An unchanged sync must not bake.");
-                    Color firstTail = MipTail(first);
-                    Color secondTail = MipTail(second);
-                    Check(firstTail.r > firstTail.g && secondTail.g > secondTail.r, "Each bank must retain its own baked color.");
+                    Check(MipTail(lowClose, 0).r > MipTail(lowClose, 0).g, "The close bank must retain the red light.");
+                    Check(MipTail(lowNonClose, 0).g > MipTail(lowNonClose, 0).r, "The non-close bank must retain the green light.");
 
-                    // Reorder by stable Id: banks reallocate but colors copy without baking.
+                    // Crossing into the 3m proximity cube packs both lights into one close bank;
+                    // only the light whose category resolution changed rebakes.
+                    Set(green, "PositionX", 0f);
+                    meshes["green-light"] = BuildMeshes(green);
+                    Sync();
+                    Check(calls == 3, "Moving a light across the close boundary must rebake only that light.");
+                    RenderTexture packedLow = GlobalBank(0);
+                    CheckBank(packedLow, "packed Low close bank", 2048, 2, 12);
+                    Check(GlobalBank(1) == null, "Two close lights must pack into one Low bank.");
+                    Check(!Shader.IsKeywordEnabled(SplitKeyword), "A same-category packed collection must disable the split variant.");
+                    flags = Shader.GetGlobalVectorArray("_FerrofluidMenuLightFlags");
+                    Check(flags[0].w == 0f && flags[1].w == 1f, "Packed close lights must use adjacent slices in bank zero.");
+
+                    // Crossing back out restores the mixed two-bank layout and rebakes only the mover.
+                    Set(green, "PositionX", 2.1f);
+                    meshes["green-light"] = BuildMeshes(green);
+                    Sync();
+                    Check(calls == 4, "Moving back across the close boundary must rebake only the moving light.");
+                    CheckBank(GlobalBank(0), "restored Low close bank", 2048, 1, 12);
+                    CheckBank(GlobalBank(1), "restored Low non-close bank", 1024, 1, 11);
+                    Check(Shader.IsKeywordEnabled(SplitKeyword), "The restored mixed collection must enable the split variant.");
+
+                    // Reorder by stable Id: category banks keep red first even when green is the
+                    // first definition, and same-resolution slices copy without baking.
                     object moved = definitions[0]!;
                     definitions.RemoveAt(0);
                     definitions.Add(moved);
                     Sync();
-                    Check(calls == 2, "Reordering saved lights must copy, not bake.");
-                    RenderTexture swappedFirst = GlobalBank(0);
-                    RenderTexture swappedSecond = GlobalBank(1);
-                    CheckBank(swappedFirst, "reordered bank0");
-                    CheckBank(swappedSecond, "reordered bank1");
-                    Color newFirstTail = MipTail(swappedFirst);
-                    Color newSecondTail = MipTail(swappedSecond);
-                    Check(newFirstTail.g > newFirstTail.r && newSecondTail.r > newSecondTail.g, "Reordered banks must keep their lights' colors.");
+                    Check(calls == 4, "Reordering saved lights must copy, not bake.");
+                    Check(MipTail(GlobalBank(0), 0).r > MipTail(GlobalBank(0), 0).g, "The reordered close bank must keep the red light.");
+                    Check(MipTail(GlobalBank(1), 0).g > MipTail(GlobalBank(1), 0).r, "The reordered non-close bank must keep the green light.");
+                    flags = Shader.GetGlobalVectorArray("_FerrofluidMenuLightFlags");
+                    Check(flags[0].w == 8f && flags[1].w == 0f, "Packed slots must follow definition indices after reordering.");
 
-                    // Removing one light leaves a single bank, so the split keyword turns off.
-                    // The reorder moved green first, so index zero is the light being removed.
-                    definitions.RemoveAt(0);
-                    meshes.Remove("green-light");
-                    Sync();
-                    Check(calls == 2, "Removing a light must copy the survivor without baking.");
-                    Check(GlobalBank(0) != null && GlobalBank(1) == null, "One light needs one bank.");
-                    Check(MipTail(GlobalBank(0)).r > MipTail(GlobalBank(0)).g, "The surviving bank must keep the red light.");
-                    Check(!Shader.IsKeywordEnabled(SplitKeyword), "A single bank must disable the split variant.");
-
-                    definitions.Add(green);
-                    meshes.Add("green-light", BuildMeshes(green));
-                    Sync();
-                    Check(calls == 3, "Only the re-added light must bake.");
-                    Check(Shader.IsKeywordEnabled(SplitKeyword), "Two banks must re-enable the split variant.");
-
-                    // Ultra to High releases both huge banks and re-packs into a single array.
-                    RenderTexture oldFirst = GlobalBank(0);
-                    RenderTexture oldSecond = GlobalBank(1);
+                    RenderTexture oldClose = GlobalBank(0);
+                    RenderTexture oldNonClose = GlobalBank(1);
                     cacheType.GetMethod("SetQuality", Instance)!.Invoke(cache, new[] { high });
                     Sync();
-                    Check(!oldFirst.IsCreated() && !oldSecond.IsCreated(), "The quality switch must release every old bank.");
-                    RenderTexture highBank = GlobalBank(0);
-                    Check(highBank != null && highBank.IsCreated(), "High must publish a bank.");
-                    Check(highBank.width == 8192 && highBank.volumeDepth == 2, "8192 capacity five keeps two lights in one bank.");
-                    Check(BankBytes(highBank) <= maximumBytes, "The High bank must stay under the bound.");
-                    Check(GlobalBank(1) == null, "High must not publish a second bank.");
-                    Check(!Shader.IsKeywordEnabled(SplitKeyword), "A packed High collection must disable the split variant.");
-                    Check(Shader.GetGlobalFloat("_FerrofluidMenuLightSlicesPerArray") == 5f, "High must publish five slices per bank.");
-                    Check(calls == 5, "The quality switch must rebake both lights once.");
+                    Check(!oldClose.IsCreated() && !oldNonClose.IsCreated(), "The quality switch must release every Low bank.");
+                    CheckBank(GlobalBank(0), "High close bank", 4096, 1, 13);
+                    CheckBank(GlobalBank(1), "High non-close bank", 2048, 1, 12);
+                    Check(BankBytes(GlobalBank(0)) <= maximumBytes && BankBytes(GlobalBank(1)) <= maximumBytes, "Every High bank must stay under the guaranteed bound.");
+                    Check(calls == 6, "High must rebake both category resolutions once.");
 
-                    // None keeps the procedural Low atlas; the collection stays published.
+                    cacheType.GetMethod("SetQuality", Instance)!.Invoke(cache, new[] { ultra });
+                    Sync();
+                    CheckBank(GlobalBank(0), "Ultra close bank", 5020, 1, 13);
+                    CheckBank(GlobalBank(1), "Ultra non-close bank", 4096, 1, 13);
+                    Check(BankBytes(GlobalBank(0)) <= maximumBytes && BankBytes(GlobalBank(1)) <= maximumBytes, "Every Ultra bank must stay under the guaranteed bound.");
+                    Check(calls == 8, "Ultra must rebake both category resolutions once.");
+
                     cacheType.GetMethod("SetQuality", Instance)!.Invoke(cache, new[] { none });
                     Sync();
-                    RenderTexture lowBank = GlobalBank(0);
-                    Check(lowBank != null && lowBank.width == 1024, "None must keep the Low procedural atlas.");
-                    Check(Shader.GetGlobalFloat("_FerrofluidMenuLightCount") == 2f, "None must keep both procedural lights published.");
-                    Check(calls == 7, "The None rebake must run each light once.");
+                    Check(GlobalBank(0) == null && GlobalBank(1) == null, "None must release every procedural bank.");
+                    Check(Shader.GetGlobalFloat("_FerrofluidMenuLightCount") == 0f, "None must clear the published collection.");
+                    Check(!Shader.IsKeywordEnabled(SplitKeyword), "None must disable the split variant.");
+                    Check(calls == 8, "None must perform no postprocessing.");
+
+                    cacheType.GetMethod("SetQuality", Instance)!.Invoke(cache, new[] { low });
+                    Sync();
+                    CheckBank(GlobalBank(0), "re-enabled Low close bank", 2048, 1, 12);
+                    CheckBank(GlobalBank(1), "re-enabled Low non-close bank", 1024, 1, 11);
+                    Check(calls == 10, "Re-enabling Low must rebake both saved lights once.");
                     ((IDisposable)cache).Dispose();
                     cache = null;
                     Check(Shader.GetGlobalFloat("_FerrofluidMenuLightCount") == 0f, "Dispose must clear the collection count.");
@@ -498,12 +513,12 @@ namespace ChromaGLS.FerrofluidBundle
 
                 RenderTexture GlobalBank(int index) => (RenderTexture)Shader.GetGlobalTexture(BankName(index))!;
 
-                void CheckBank(RenderTexture bank, string name)
+                void CheckBank(RenderTexture bank, string name, int resolution, int slices, int mipCount)
                 {
                     Check(bank != null && bank.IsCreated(), name + " must be created.");
-                    Check(bank.width == 16384 && bank.height == 16384 && bank.depth == 0, name + " must be 16384 square without depth.");
+                    Check(bank.width == resolution && bank.height == resolution && bank.depth == 0, name + " must match its category resolution without depth.");
                     Check(bank.format == RenderTextureFormat.RGB111110Float && bank.dimension == TextureDimension.Tex2DArray, name + " must stay a packed HDR array.");
-                    Check(bank.volumeDepth == 1 && bank.useMipMap && bank.mipmapCount == 15, name + " needs one slice and fifteen mip levels.");
+                    Check(bank.volumeDepth == slices && bank.useMipMap && bank.mipmapCount == mipCount, name + " needs the planned slices and full mip chain.");
                     Check(bank.filterMode == FilterMode.Trilinear && bank.wrapMode == TextureWrapMode.Clamp && bank.anisoLevel == 16, name + " needs trilinear/clamp/aniso16 filtering.");
                 }
 
@@ -516,12 +531,12 @@ namespace ChromaGLS.FerrofluidBundle
                     return bytes * bank.volumeDepth;
                 }
 
-                Color MipTail(RenderTexture bank)
+                Color MipTail(RenderTexture bank, int slice)
                 {
                     RenderTexture single = RenderTexture.GetTemporary(1, 1, 0, bank.format, RenderTextureReadWrite.Linear);
                     try
                     {
-                        Graphics.CopyTexture(bank, 0, bank.mipmapCount - 1, single, 0, 0);
+                        Graphics.CopyTexture(bank, slice, bank.mipmapCount - 1, single, 0, 0);
                         return FerrofluidValidationRuntime.Read(single)[0];
                     }
                     finally
@@ -570,7 +585,6 @@ namespace ChromaGLS.FerrofluidBundle
             private readonly Texture _floor = Shader.GetGlobalTexture("_FerrofluidFloorReflection");
             private readonly Texture _parabola = Shader.GetGlobalTexture("_FerrofluidParabolaReflection");
             private readonly float _count = Shader.GetGlobalFloat("_FerrofluidMenuLightCount");
-            private readonly float _slices = Shader.GetGlobalFloat("_FerrofluidMenuLightSlicesPerArray");
             private readonly float _legacy = Shader.GetGlobalFloat("_FerrofluidParabolaReflectionEnabled");
             private readonly float _floorY = Shader.GetGlobalFloat("_FerrofluidFloorReflectionY");
             private readonly float _parabolaY = Shader.GetGlobalFloat("_FerrofluidParabolaReflectionY");
@@ -601,7 +615,6 @@ namespace ChromaGLS.FerrofluidBundle
                 Shader.SetGlobalTexture("_FerrofluidFloorReflection", _floor);
                 Shader.SetGlobalTexture("_FerrofluidParabolaReflection", _parabola);
                 Shader.SetGlobalFloat("_FerrofluidMenuLightCount", _count);
-                Shader.SetGlobalFloat("_FerrofluidMenuLightSlicesPerArray", _slices);
                 Shader.SetGlobalFloat("_FerrofluidParabolaReflectionEnabled", _legacy);
                 Shader.SetGlobalFloat("_FerrofluidFloorReflectionY", _floorY);
                 Shader.SetGlobalFloat("_FerrofluidParabolaReflectionY", _parabolaY);

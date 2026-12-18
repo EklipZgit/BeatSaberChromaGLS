@@ -236,9 +236,6 @@ namespace ChromaGLS.Settings
         public virtual float FerrofluidWallRestitutionScale { get; set; } = FerrofluidGrabPhysics.DefaultWallRestitutionScale;
 
         [Ignore]
-        public virtual float FerrofluidWallMinimumReboundSpeed { get; set; } = FerrofluidGrabPhysics.DefaultWallMinimumReboundSpeed;
-
-        [Ignore]
         public virtual float FerrofluidWallFriction { get; set; } = FerrofluidGrabPhysics.WallFriction;
 
         [Ignore]
@@ -321,13 +318,13 @@ namespace ChromaGLS.Settings
         public virtual int FerroSmoothingCloseWidth { get; set; } = 8;
 
         [Ignore]
-        public virtual float FerroSmoothingCloseDistance { get; set; } = 0.3f;
+        public virtual float FerroSmoothingCloseDistance { get; set; } = 0.5f;
 
         [Ignore]
-        public virtual float FerroSmoothingMediumDistance { get; set; } = 0.9f;
+        public virtual float FerroSmoothingMediumDistance { get; set; } = 2f;
 
         [Ignore]
-        public virtual float FerroSmoothingFarDistance { get; set; } = 2f;
+        public virtual float FerroSmoothingFarDistance { get; set; } = 4f;
 
         [Ignore]
         public virtual float FerroCacheCloseDistance { get; set; } = 0.5f;
@@ -342,10 +339,10 @@ namespace ChromaGLS.Settings
         public virtual int FerroCacheCloseSize { get; set; } = 512;
 
         [Ignore]
-        public virtual int FerroCacheMediumSize { get; set; } = 512;
+        public virtual int FerroCacheMediumSize { get; set; } = 384;
 
         [Ignore]
-        public virtual int FerroCacheFarSize { get; set; } = 384;
+        public virtual int FerroCacheFarSize { get; set; } = 128;
 
         [Ignore]
         public virtual int FerroHeightMapSize { get; set; } = FerrofluidGpuSimulation.PrimitiveHeightMapSize;

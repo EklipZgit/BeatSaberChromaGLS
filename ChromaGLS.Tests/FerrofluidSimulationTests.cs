@@ -34,6 +34,20 @@ internal sealed class FerrofluidSimulationTests
         Assert.That(countsMethod.Invoke(null, [100f]), Is.EqualTo(countsMethod.Invoke(null, [1.5f])));
     }
 
+    [Test]
+    public void TorusReflectionShadowAppliesOnlyToTorus()
+    {
+        Type simulation = GetPluginType("ChromaGLS.Settings.FerrofluidGpuSimulation");
+        Type shapeType = GetPluginType("ChromaGLS.Settings.FerrofluidSurfaceShape");
+        MethodInfo? evaluate = simulation.GetMethod("EvaluateTorusReflectionShadow", BindingFlags.Static | BindingFlags.NonPublic);
+        Assert.That(evaluate, Is.Not.Null);
+        Assert.That(
+            (Vector4)evaluate!.Invoke(null, [Enum.ToObject(shapeType, 0)])!,
+            Is.EqualTo(new Vector4(0.30f, 0.20f, 0f, 0f)));
+        Assert.That((Vector4)evaluate.Invoke(null, [Enum.ToObject(shapeType, 1)])!, Is.EqualTo(Vector4.zero));
+        Assert.That((Vector4)evaluate.Invoke(null, [Enum.ToObject(shapeType, 2)])!, Is.EqualTo(Vector4.zero));
+    }
+
     // SpikeShapeMultipliersPreserveDefaultAndActIndependently verifies that widening divides the inverse cone width while tallness multiplies only the extrusion, not the reservoir or magnetic cap.
     [Test]
     public void SpikeShapeMultipliersPreserveDefaultAndActIndependently()

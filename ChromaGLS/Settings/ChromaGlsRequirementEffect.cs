@@ -115,6 +115,9 @@ namespace ChromaGLS.Settings
         private Transform? _outlineWrapperTransform;
         private Graphic? _buttonBackgroundGraphic;
         private MeshRenderer? _sceneRenderer;
+        private Plane[]? _presentationPlanes;
+        private bool _normalsPending = true;
+        private bool _useMeshLod;
 
         // CanvasRenderer.GetAlpha excludes the ancestor CanvasGroup fades used during solo and practice transitions.
         private CanvasGroup[]? _ancestorCanvasGroups;
@@ -165,8 +168,8 @@ namespace ChromaGLS.Settings
         internal static void ApplyConfiguration(Config config)
         {
             _configuration = config;
-            _instance?._simulation?.ApplyEnabledState(config);
-            _previewInstance?._simulation?.ApplyEnabledState(config);
+            _instance?.ApplyLiveConfiguration(config);
+            _previewInstance?.ApplyLiveConfiguration(config);
         }
 
         // Menu exit destroys the simulation-owning effects and releases their GPU resources.
@@ -282,6 +285,7 @@ namespace ChromaGLS.Settings
                 _previewInstance = null;
             }
 
+            Camera.onPreCull -= PrepareCameraPresentation;
             _simulation?.Dispose();
             _simulation = null;
             base.OnDestroy();
@@ -291,6 +295,9 @@ namespace ChromaGLS.Settings
         protected override void OnEnable()
         {
             base.OnEnable();
+            _normalsPending = true;
+            if (_presentationPlanes != null)
+                Camera.onPreCull += PrepareCameraPresentation;
             _lastUpdateAt = Time.unscaledTime;
             if (_isPreview || _sceneRenderer == null)
             {
@@ -301,6 +308,12 @@ namespace ChromaGLS.Settings
             float backgroundCanvasAlpha = (_buttonBackgroundGraphic != null ? _buttonBackgroundGraphic.canvasRenderer.GetAlpha() : 1f) * EvaluateAncestorAlpha();
             _fadeAlpha = EvaluateFadeTargetAlpha(buttonFlaggedVisible, backgroundCanvasAlpha, IsTuningMenuActive());
             _sceneRenderer.enabled = _fadeAlpha > 0.001f;
+        }
+
+        protected override void OnDisable()
+        {
+            Camera.onPreCull -= PrepareCameraPresentation;
+            base.OnDisable();
         }
 
         private void LateUpdate()
@@ -444,6 +457,81 @@ namespace ChromaGLS.Settings
                 handPointer,
                 _handStrength,
                 FerrofluidGrabPhysics.EvaluateMagnetHeightAmplification(_magnetController.GetActiveTriggerValue()));
+            _normalsPending = true;
+            _simulation.InvalidateResolvedSurfaceTaps();
+            _simulation.InvalidateMeshPositions();
+        }
+
+        private void EnableCameraPresentation()
+        {
+            _presentationPlanes = new Plane[6];
+            _simulation!.EnableCameraPresentation();
+            if (isActiveAndEnabled)
+                Camera.onPreCull += PrepareCameraPresentation;
+        }
+
+        private void ConfigureMeshLod(Config config)
+        {
+            FerrofluidGpuSimulation simulation = _simulation!;
+            _useMeshLod = _presentationPlanes != null && config.FerroAdaptiveMeshResolution;
+            simulation.SetPrimitiveMeshLodEnabled(_useMeshLod);
+        }
+
+        private void ApplyLiveConfiguration(Config config)
+        {
+            _simulation?.ApplyEnabledState(config);
+            if (_simulation != null)
+                ConfigureMeshLod(config);
+            _normalsPending = true;
+            _simulation?.InvalidateMeshPositions();
+        }
+
+        private void PrepareCameraPresentation(Camera camera)
+        {
+            if (_simulation == null || _sceneRenderer == null || !_sceneRenderer.enabled || !gameObject.activeInHierarchy)
+                return;
+            if ((camera.cullingMask & (1 << gameObject.layer)) == 0)
+                return;
+
+            FerrofluidGpuSimulation simulation = _simulation;
+            Bounds bodyBounds = simulation.PresentationBounds;
+            if (!IsPresentationVisible(camera, bodyBounds))
+                return;
+
+            simulation.EnsurePresentationHeightMap();
+            if (_useMeshLod)
+                simulation.UpdatePrimitiveMeshLod(simulation.CalculatePrimitiveScreenHeight(camera));
+            if (simulation.PrepareCameraSmoothing(camera, bodyBounds, _presentationPlanes!))
+            {
+                _normalsPending = true;
+                simulation.InvalidateMeshPositions();
+            }
+
+            if (_normalsPending)
+            {
+                simulation.RenderSurfaceNormals();
+                _normalsPending = false;
+            }
+
+            simulation.PrepareMeshPositions();
+        }
+
+        private bool IsPresentationVisible(Camera camera, Bounds bounds)
+        {
+            Plane[] planes = _presentationPlanes!;
+            GeometryUtility.CalculateFrustumPlanes(camera.cullingMatrix, planes);
+            if (GeometryUtility.TestPlanesAABB(planes, bounds))
+                return true;
+            if (!camera.stereoEnabled)
+                return false;
+
+            Matrix4x4 leftMatrix = camera.GetStereoProjectionMatrix(Camera.StereoscopicEye.Left) * camera.GetStereoViewMatrix(Camera.StereoscopicEye.Left);
+            GeometryUtility.CalculateFrustumPlanes(leftMatrix, planes);
+            if (GeometryUtility.TestPlanesAABB(planes, bounds))
+                return true;
+            Matrix4x4 rightMatrix = camera.GetStereoProjectionMatrix(Camera.StereoscopicEye.Right) * camera.GetStereoViewMatrix(Camera.StereoscopicEye.Right);
+            GeometryUtility.CalculateFrustumPlanes(rightMatrix, planes);
+            return GeometryUtility.TestPlanesAABB(planes, bounds);
         }
 
         private static bool ShouldCreateEffect(bool ferrofluidEnabled)
@@ -723,6 +811,8 @@ namespace ChromaGLS.Settings
                 return null;
             }
 
+            effect.EnableCameraPresentation();
+            effect.ConfigureMeshLod(config);
             effect._lastUpdateAt = Time.unscaledTime;
             if (isPreview)
             {

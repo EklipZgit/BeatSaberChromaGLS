@@ -89,7 +89,6 @@ namespace ChromaGLS.Settings
         {
             destination.FerrofluidWallLockAngle = source.FerrofluidWallLockAngle;
             destination.FerrofluidWallRestitutionScale = source.FerrofluidWallRestitutionScale;
-            destination.FerrofluidWallMinimumReboundSpeed = source.FerrofluidWallMinimumReboundSpeed;
             destination.FerrofluidWallFriction = source.FerrofluidWallFriction;
             destination.FerrofluidSphereRestitution = source.FerrofluidSphereRestitution;
             destination.FerrofluidCubeRestitution = source.FerrofluidCubeRestitution;
