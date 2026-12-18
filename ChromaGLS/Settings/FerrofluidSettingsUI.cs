@@ -69,14 +69,6 @@ namespace ChromaGLS.Settings
         }
 
         [UsedImplicitly]
-        [UIValue("ferrofluid-wall-min-rebound-speed")]
-        public float WallMinimumReboundSpeed
-        {
-            get => _config.FerrofluidWallMinimumReboundSpeed;
-            set => Preview(config => config.FerrofluidWallMinimumReboundSpeed = Mathf.Clamp(value, 0f, 0.5f));
-        }
-
-        [UsedImplicitly]
         [UIValue("ferrofluid-wall-friction")]
         public float WallFriction
         {
@@ -1044,10 +1036,6 @@ namespace ChromaGLS.Settings
         [UsedImplicitly]
         private string FormatDegrees(float value)
             => value.ToString("F2", CultureInfo.InvariantCulture) + "°";
-
-        [UsedImplicitly]
-        private string FormatSpeed(float value)
-            => value.ToString("F2", CultureInfo.InvariantCulture) + " m/s";
 
         [UsedImplicitly]
         private string FormatSmoothingDistance(float value)

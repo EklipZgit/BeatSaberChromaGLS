@@ -183,15 +183,14 @@ internal sealed class FerrofluidWallAndRibbonContactTests
             speed * Mathf.Sin(radians),
             speed * Mathf.Cos(radians),
             0.8f,
-            2f,
-            0.04f);
+            2f);
         Assert.That(locked, Is.EqualTo(expectedLock));
     }
 
     [Test]
     public void WallLockAngleZeroDisablesSmoothAngleLocking()
     {
-        bool locked = ShouldLockWallContact(0.2f, 10f, 0.8f, 0f, 0f);
+        bool locked = ShouldLockWallContact(0.2f, 10f, 0.8f, 0f);
         Assert.That(locked, Is.False);
     }
 
@@ -201,36 +200,36 @@ internal sealed class FerrofluidWallAndRibbonContactTests
         float radians = 10f * Mathf.Deg2Rad;
         float incoming = 10f * Mathf.Sin(radians);
         float tangent = 10f * Mathf.Cos(radians);
-        Assert.That(ShouldLockWallContact(incoming, tangent, 0.8f, 2f, 0.04f), Is.False);
-        Assert.That(ShouldLockWallContact(incoming, tangent, 0.8f, 12f, 0.04f), Is.True);
+        Assert.That(ShouldLockWallContact(incoming, tangent, 0.8f, 2f), Is.False);
+        Assert.That(ShouldLockWallContact(incoming, tangent, 0.8f, 12f), Is.True);
     }
 
     [Test]
-    public void MinimumWallReboundSpeedLocksStraightOnSlowImpacts()
+    public void SlowStraightOnImpactsDoNotLockWithoutTangentialMotion()
     {
-        Assert.That(ShouldLockWallContact(0.02f, 0f, 0.8f, 2f, 0.04f), Is.True);
-        Assert.That(ShouldLockWallContact(0.1f, 0f, 0.8f, 2f, 0.04f), Is.False);
-        Assert.That(ShouldLockWallContact(0.02f, 0f, 0.8f, 2f, 0f), Is.False, "a zero minimum keeps straight-on impacts native");
+        Assert.That(ShouldLockWallContact(0.02f, 0f, 0.8f, 2f), Is.False);
+        Assert.That(ShouldLockWallContact(0.1f, 0f, 0.8f, 2f), Is.False);
+        Assert.That(ShouldLockWallContact(0.02f, 1f, 0.8f, 2f), Is.True, "low-speed grazing impacts lock purely by angle");
+        Assert.That(ShouldLockWallContact(0.2f, 10f, 0.8f, 2f), Is.True, "high-speed grazing impacts lock purely by angle");
     }
 
     [Test]
     public void WallBounceRestitutionIsZeroOnlyWhenLocked()
     {
         MethodInfo method = GetPhysicsMethod("EvaluateWallBounceRestitution");
-        Assert.That((float)method.Invoke(null, [1f, 5f, 0.8f, 2f, 0.04f])!, Is.EqualTo(0.8f).Within(0.000001f));
-        Assert.That((float)method.Invoke(null, [0.2f, 10f, 0.8f, 2f, 0.04f])!, Is.EqualTo(0f));
-        Assert.That((float)method.Invoke(null, [1f, 5f, 0f, 2f, 0.04f])!, Is.EqualTo(0f));
+        Assert.That((float)method.Invoke(null, [1f, 5f, 0.8f, 2f])!, Is.EqualTo(0.8f).Within(0.000001f));
+        Assert.That((float)method.Invoke(null, [0.2f, 10f, 0.8f, 2f])!, Is.EqualTo(0f));
+        Assert.That((float)method.Invoke(null, [1f, 5f, 0f, 2f])!, Is.EqualTo(0f));
     }
 
     private static bool ShouldLockWallContact(
         float incomingNormalSpeed,
         float horizontalTangentialSpeed,
         float wallRestitution,
-        float lockAngleDegrees,
-        float minimumReboundSpeed)
+        float lockAngleDegrees)
         => (bool)GetPhysicsMethod("ShouldLockWallContact").Invoke(
             null,
-            [incomingNormalSpeed, horizontalTangentialSpeed, wallRestitution, lockAngleDegrees, minimumReboundSpeed])!;
+            [incomingNormalSpeed, horizontalTangentialSpeed, wallRestitution, lockAngleDegrees])!;
 
     private static int TranslationalSubsteps(MethodInfo method, float linearSpeed, float deltaTime)
         => (int)method.Invoke(null, [linearSpeed, deltaTime])!;

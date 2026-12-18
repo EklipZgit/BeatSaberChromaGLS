@@ -22,6 +22,12 @@ namespace ChromaGLS.FerrofluidBundle
             SimulationMode oldMode = Physics.simulationMode;
             int oldVsync = QualitySettings.vSyncCount;
             List<string> failures = new();
+            PhysicsMaterial freefallMaterial = new("Render cadence freefall")
+            {
+                dynamicFriction = 0.6f,
+                staticFriction = 0.6f,
+                bounciness = 0f,
+            };
             // Resolve the same compiled plugin and dependency assemblies as the other native checks.
             Assembly plugin = FerrofluidValidationRuntime.CreateConfig().GetType().Assembly;
             BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
@@ -54,7 +60,7 @@ namespace ChromaGLS.FerrofluidBundle
                                 Quaternion.Euler(0f, 0f, 30f));
                             bodyObject.transform.localScale = Vector3.one * 0.7f;
                             Component component = bodyObject.AddComponent(type);
-                            type.GetMethod("Initialize", flags)!.Invoke(component, new[] { bounds, sphere, null, null });
+                            type.GetMethod("Initialize", flags)!.Invoke(component, new object[] { bounds, sphere, freefallMaterial, null });
                             Rigidbody body = bodyObject.GetComponent<Rigidbody>();
                             MeshRenderer renderer = bodyObject.GetComponent<MeshRenderer>();
                             Vector3 localAnchor = new(0.5f, 0.5f, 0.2f);
@@ -150,6 +156,7 @@ namespace ChromaGLS.FerrofluidBundle
             }
             finally
             {
+                Object.Destroy(freefallMaterial);
                 Time.captureDeltaTime = oldCapture;
                 Time.fixedDeltaTime = oldFixed;
                 Physics.simulationMode = oldMode;

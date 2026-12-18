@@ -33,18 +33,17 @@ namespace ChromaGLS.Settings
             => quality switch
             {
                 ReflectionQuality.None => 0,
-                ReflectionQuality.Low => 1024,
-                ReflectionQuality.High or ReflectionQuality.Ultra => 4096,
+                ReflectionQuality.Low or ReflectionQuality.High or ReflectionQuality.Ultra => 512,
                 _ => throw new ArgumentOutOfRangeException(nameof(quality)),
             };
 
-        internal static int GetMenuLightResolution(ReflectionQuality quality)
+        internal static int GetMenuLightResolution(ReflectionQuality quality, bool closeToPlayer)
             => quality switch
             {
                 ReflectionQuality.None => 0,
-                ReflectionQuality.Low => 1024,
-                ReflectionQuality.High => 4096,
-                ReflectionQuality.Ultra => 8192,
+                ReflectionQuality.Low => closeToPlayer ? 2048 : 1024,
+                ReflectionQuality.High => closeToPlayer ? 4096 : 2048,
+                ReflectionQuality.Ultra => closeToPlayer ? 5020 : 4096,
                 _ => throw new ArgumentOutOfRangeException(nameof(quality)),
             };
 
@@ -52,8 +51,9 @@ namespace ChromaGLS.Settings
             => quality switch
             {
                 ReflectionQuality.None => 0,
-                ReflectionQuality.Low => 1024,
-                ReflectionQuality.High or ReflectionQuality.Ultra => 2048,
+                ReflectionQuality.Low => 512,
+                ReflectionQuality.High => 1024,
+                ReflectionQuality.Ultra => 2048,
                 _ => throw new ArgumentOutOfRangeException(nameof(quality)),
             };
     }

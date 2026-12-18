@@ -126,6 +126,101 @@ namespace ChromaGLS.FerrofluidBundle
                     material.SetTexture("_ThinFilmTex", Texture2D.blackTexture);
                 }
 
+                ValidateTorusDirectionalReflectionShadow();
+
+                void ValidateTorusDirectionalReflectionShadow()
+                {
+                    material.SetFloat("_SurfaceShapeMode", 0f);
+                    material.SetVector("_RectCenter", Vector2.zero);
+                    material.SetVector("_HalfExtents", new Vector2(20f, 8f));
+                    material.SetFloat("_CornerRadius", 3f);
+                    material.SetVector("_TorusReflectionShadow", new Vector4(0.30f, 0.20f, 0f, 0f));
+                    float horizontal = 2f * (20f - 3f);
+                    float vertical = 2f * (8f - 3f);
+                    float corner = 3f * Mathf.PI / 2f;
+                    float perimeter = 2f * (horizontal + vertical + (2f * corner));
+                    float uTop = horizontal / (2f * perimeter);
+                    float uRight = (horizontal + corner + (vertical / 2f)) / perimeter;
+                    float uBottom = (horizontal + corner + vertical + corner + (horizontal / 2f)) / perimeter;
+                    float uLeft = (horizontal + corner + vertical + corner + horizontal + corner + (vertical / 2f)) / perimeter;
+                    (string Name, float U, float V, float Factor)[] cases =
+                    {
+                        ("top-of-top", uTop, 0f, 1f),
+                        ("front-crest-of-top", uTop, 0.25f, 1f),
+                        ("bottom-of-top", uTop, 0.5f, 0.70f),
+                        ("top-of-bottom", uBottom, 0.5f, 1f),
+                        ("bottom-of-bottom", uBottom, 0f, 0.70f),
+                        ("left-of-right", uRight, 0.5f, 1f),
+                        ("right-of-right", uRight, 0f, 0.80f),
+                        ("left-of-left", uLeft, 0f, 1f),
+                        ("right-of-left", uLeft, 0.5f, 0.80f),
+                    };
+                    Vector2 shadowedUv = new(uBottom, 0f);
+                    for (int source = 0; source < 3; source++)
+                    {
+                        Vector3 normal = source == 0 ? Vector3.forward : FloorNormal;
+                        Color radiance = source == 0 ? new Color(4f, 2f, 1f) : new Color(0.1f, 1f, 4f);
+                        material.SetVector("_FerrofluidReflectionStrengths", Vector4.one);
+                        ConfigureSource(source, Color.black);
+                        Color[] black = CaptureUv(normal, shadowedUv);
+                        ConfigureSource(source, radiance);
+                        foreach ((string name, float u, float v, float factor) in cases)
+                        {
+                            Check(
+                                $"torus-shadow-source-{source}-{name}",
+                                black,
+                                CaptureUv(normal, new Vector2(u, v)),
+                                radiance * (Weight(normal) * factor));
+                        }
+
+                        foreach (float shape in new[] { 1f, 2f })
+                        {
+                            material.SetFloat("_SurfaceShapeMode", shape);
+                            ConfigureSource(source, Color.black);
+                            Color[] primitiveBlack = CaptureUv(normal, shadowedUv);
+                            ConfigureSource(source, radiance);
+                            Check(
+                                $"primitive-shadow-source-{source}-shape-{shape}",
+                                primitiveBlack,
+                                CaptureUv(normal, shadowedUv),
+                                radiance * Weight(normal));
+                        }
+
+                        material.SetFloat("_SurfaceShapeMode", 0f);
+                    }
+
+                    Color baseColor = new(0.2f, 0.1f, 0.05f, 0f);
+                    SetBase(material, baseColor);
+                    ConfigureSource(0, Color.black);
+                    Color[] shadowedBase = CaptureUv(Vector3.forward, shadowedUv);
+                    Check("torus-shadow-base-untouched", new Color[shadowedBase.Length], shadowedBase, baseColor);
+
+                    SetBase(material, Color.black);
+                    FillPlane(Color.green);
+                    material.SetTexture("_ThinFilmTex", plane);
+                    material.SetFloat("_FerrofluidThinFilmStrength", 1f);
+                    Color[] shadowedFilm = CaptureUv(Vector3.forward, shadowedUv);
+                    material.SetVector("_TorusReflectionShadow", Vector4.zero);
+                    Color[] unshadowedFilm = CaptureUv(Vector3.forward, shadowedUv);
+                    for (int pixel = 0; pixel < shadowedFilm.Length; pixel++)
+                    {
+                        float error = Mathf.Max(
+                            Mathf.Abs(shadowedFilm[pixel].r - unshadowedFilm[pixel].r),
+                            Mathf.Max(
+                                Mathf.Abs(shadowedFilm[pixel].g - unshadowedFilm[pixel].g),
+                                Mathf.Abs(shadowedFilm[pixel].b - unshadowedFilm[pixel].b)));
+                        if (error > 0.0001f)
+                            throw new Exception($"torus-shadow-film-untouched: thin film changed by {error:R} at pixel {pixel}.");
+                    }
+                }
+
+                Color[] CaptureUv(Vector3 normal, Vector2 uv)
+                {
+                    Vector3[] normals = { normal, normal, normal, normal };
+                    Vector2[] uvs = { uv, uv, uv, uv };
+                    return FerrofluidShadingValidation.CaptureQuad(material, normals, uvs, 4, 2);
+                }
+
                 void SetBase(Material target, Color value)
                     => target.SetVector("_FerrofluidBaseColor", new Vector4(value.r, value.g, value.b, 0f));
 
@@ -171,7 +266,7 @@ namespace ChromaGLS.FerrofluidBundle
                 Object.DestroyImmediate(plane);
             }
 
-            Debug.Log("[FerrofluidMaterialValidation] PASS: neutral independent base, linear HDR source gains, parabola saturation, and optional thin film.");
+            Debug.Log("[FerrofluidMaterialValidation] PASS: neutral independent base, linear HDR source gains, parabola saturation, optional thin film, and torus directional reflection shadow.");
         }
 
         private static float Weight(Vector3 normal)

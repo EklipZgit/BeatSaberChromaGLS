@@ -13,22 +13,25 @@ internal sealed class FerrofluidDepthTests
     public void GrabDepthDeltaMatchesRampIntegral()
     {
         MethodInfo delta = GetPhysicsMethod("EvaluateGrabDepthDelta");
-        Assert.That(delta, Is.Not.Null, "Depth movement needs an exact per-step integral of the ramped, depth-scaled speed.");
+        Assert.That(delta, Is.Not.Null, "Depth movement needs an exact per-step integral of the ramped arm's-length speed.");
 
         float first = (float)delta!.Invoke(null, [1f, 1f, 0f, 0.02f])!;
-        Assert.That(first, Is.EqualTo(0.00236f).Within(0.000001f), "The first 0.02s step at 1m must move 0.00236m.");
+        Assert.That(first, Is.EqualTo(0.00177f).Within(0.000001f), "The first 0.02s step must move 0.00177m.");
 
         float crossing = (float)delta.Invoke(null, [1f, 1f, 0.49f, 0.02f])!;
-        Assert.That(crossing, Is.EqualTo(0.01991f).Within(0.000001f), "A step crossing the 0.5s ramp end must integrate both pieces exactly.");
+        Assert.That(crossing, Is.EqualTo(0.0149325f).Within(0.000001f), "A step crossing the 0.5s ramp end must integrate both pieces exactly.");
 
         float partial = (float)delta.Invoke(null, [1f, 0.25f, 0.49f, 0.02f])!;
-        Assert.That(partial, Is.EqualTo(0.0049775f).Within(0.000001f), "Partial input must scale the ramped displacement.");
+        Assert.That(partial, Is.EqualTo(0.003733125f).Within(0.000001f), "Partial input must scale the ramped displacement.");
 
         float steady = (float)delta.Invoke(null, [1f, 1f, 0.6f, 0.02f])!;
-        Assert.That(steady, Is.EqualTo(0.02f).Within(0.000001f), "After 0.5s the speed is constant 1x depth per second.");
+        Assert.That(steady, Is.EqualTo(0.015f).Within(0.000001f), "After 0.5s the speed is constant 0.75m/s.");
 
-        float far = (float)delta.Invoke(null, [2f, 1f, 0f, 0.02f])!;
-        Assert.That(far, Is.EqualTo(first * 2f).Within(0.0000001f), "Speed scales linearly with current depth.");
+        foreach (float depth in new[] { 0f, 0.25f, 1f, 2f })
+        {
+            float displacement = (float)delta.Invoke(null, [depth, 1f, 0f, 0.02f])!;
+            Assert.That(displacement, Is.EqualTo(first), $"depth {depth} must not scale the constant-speed displacement");
+        }
 
         float closer = (float)delta.Invoke(null, [1f, -1f, 0f, 0.02f])!;
         Assert.That(closer, Is.EqualTo(-first).Within(0.0000001f), "The closer direction mirrors the away displacement.");
@@ -47,7 +50,7 @@ internal sealed class FerrofluidDepthTests
         Assert.That(clamped, Is.EqualTo(-0.01f).Within(0.000001f), "Inward movement must stop at the pointer instead of crossing behind the hand.");
 
         float exact = (float)delta.Invoke(null, [0.4f, -1f, 0.6f, 0.4f])!;
-        Assert.That(exact, Is.EqualTo(-0.16f).Within(0.000001f));
+        Assert.That(exact, Is.EqualTo(-0.3f).Within(0.000001f));
     }
 
     [Test]

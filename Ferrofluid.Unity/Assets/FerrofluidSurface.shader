@@ -14,6 +14,7 @@ Shader "ChromaGLS/FerrofluidSurface"
         [HideInInspector] _Reflectivity ("Surface Reflectivity", Range(0, 1)) = 0.75
         [HideInInspector] _FerrofluidBaseColor ("Base Color Linear", Vector) = (0.0007739938, 0.0007739938, 0.0007739938, 1)
         [HideInInspector] _FerrofluidReflectionStrengths ("Reflection Strengths", Vector) = (1, 1, 1, 1)
+        [HideInInspector] _TorusReflectionShadow ("Torus Reflection Shadow", Vector) = (0, 0, 0, 0)
         [HideInInspector] _FerrofluidThinFilmStrength ("Thin Film Strength", Float) = 1
         [HideInInspector] _ThinFilmAngleRate ("Thin Film LUT Angle Rate", Float) = 1
         [HideInInspector] _BackHeightFalloffExponent ("Back Height Falloff Exponent", Float) = 0.8
@@ -128,13 +129,13 @@ Shader "ChromaGLS/FerrofluidSurface"
         UNITY_DECLARE_TEX2DARRAY_NOSAMPLER(_FerrofluidMenuLightReflections5);
         UNITY_DECLARE_TEX2DARRAY_NOSAMPLER(_FerrofluidMenuLightReflections6);
         UNITY_DECLARE_TEX2DARRAY_NOSAMPLER(_FerrofluidMenuLightReflections7);
-        int _FerrofluidMenuLightSlicesPerArray;
 #endif
         // Per-instance deformed-mesh shadow mask reuses the menu-light sampler so the extra
         // coverage sample costs no additional sampler state.
         UNITY_DECLARE_TEX2D_NOSAMPLER(_FerrofluidReflectionShadowMask);
         float4 _FerrofluidReflectionShadowBounds;
         float4 _FerrofluidReflectionShadowParameters;
+        float4 _TorusReflectionShadow;
         int _FerrofluidMenuLightCount;
         float4x4 _FerrofluidMenuLightWorldToLocal[8];
         float4 _FerrofluidMenuLightBounds[8];
@@ -210,11 +211,12 @@ Shader "ChromaGLS/FerrofluidSurface"
 
 #if defined(FERROFLUID_SPLIT_MENU_LIGHT_REFLECTIONS)
         // SM5 cannot index texture resources dynamically, so pick the owning bank with
-        // explicit uniform branches; the slice index wraps within the bank's capacity.
+        // explicit uniform branches using the cache's packed bank/slice slot.
         float3 FerrofluidSampleMenuLightBank(int lightIndex, float2 lightUV, float2 lightUVx, float2 lightUVy)
         {
-            int bank = lightIndex / _FerrofluidMenuLightSlicesPerArray;
-            float3 uvw = float3(lightUV, lightIndex - bank * _FerrofluidMenuLightSlicesPerArray);
+            int slot = (int)(_FerrofluidMenuLightFlags[lightIndex].w + 0.5);
+            int bank = slot >> 3;
+            float3 uvw = float3(lightUV, slot & 7);
             if (bank == 0)
                 return _FerrofluidMenuLightReflections.SampleGrad(sampler_FerrofluidMenuLightReflections, uvw, lightUVx, lightUVy).rgb;
             if (bank == 1)
@@ -229,7 +231,9 @@ Shader "ChromaGLS/FerrofluidSurface"
                 return _FerrofluidMenuLightReflections5.SampleGrad(sampler_FerrofluidMenuLightReflections, uvw, lightUVx, lightUVy).rgb;
             if (bank == 6)
                 return _FerrofluidMenuLightReflections6.SampleGrad(sampler_FerrofluidMenuLightReflections, uvw, lightUVx, lightUVy).rgb;
-            return _FerrofluidMenuLightReflections7.SampleGrad(sampler_FerrofluidMenuLightReflections, uvw, lightUVx, lightUVy).rgb;
+            if (bank == 7)
+                return _FerrofluidMenuLightReflections7.SampleGrad(sampler_FerrofluidMenuLightReflections, uvw, lightUVx, lightUVy).rgb;
+            return float3(0.0, 0.0, 0.0);
         }
 #endif
 
@@ -1281,14 +1285,20 @@ Shader "ChromaGLS/FerrofluidSurface"
             field.densityDv = 0.0;
             field.film = 0.0;
 
-#if defined(FERROFLUID_RESOLVED_TAPS) && defined(FERROFLUID_PRIMITIVE_ATLAS) && !defined(FERROFLUID_DENSITY_ONLY)
-            int2 maxTexel = int2(_HeightMapTex_TexelSize.zw) - 1;
+#if defined(FERROFLUID_RESOLVED_TAPS) && !defined(FERROFLUID_DENSITY_ONLY)
+            int2 texSize = int2(_HeightMapTex_TexelSize.zw);
+            int2 maxTexel = texSize - 1;
             int2 baseTexel = int2(texelBase) + first;
             [loop]
             for (int row = 0; row < width; row++)
             {
                 float2 y = FerrofluidSurfaceWeight(axisY, width, row);
+#if defined(FERROFLUID_PRIMITIVE_ATLAS)
                 int ty = clamp(baseTexel.y + row, 0, maxTexel.y);
+#else
+                int ty = baseTexel.y + row;
+                ty = ty < 0 ? ty + texSize.y : (ty >= texSize.y ? ty - texSize.y : ty);
+#endif
                 float3 rowOffset = 0.0;
                 float3 rowOffsetDu = 0.0;
                 float rowDensity = 0.0;
@@ -1298,7 +1308,12 @@ Shader "ChromaGLS/FerrofluidSurface"
                 for (int column = 0; column < width; column++)
                 {
                     float2 x = FerrofluidSurfaceWeight(axisX, width, column);
+#if defined(FERROFLUID_PRIMITIVE_ATLAS)
                     int tx = clamp(baseTexel.x + column, 0, maxTexel.x);
+#else
+                    int tx = baseTexel.x + column;
+                    tx = tx < 0 ? tx + texSize.x : (tx >= texSize.x ? tx - texSize.x : tx);
+#endif
                     float4 resolved = _ResolvedOffsetTex.Load(int3(tx, ty, 0));
                     float tapFilm = _ResolvedFilmTex.Load(int3(tx, ty, 0));
                     rowOffset += resolved.xyz * x.x;
@@ -2027,6 +2042,24 @@ Shader "ChromaGLS/FerrofluidSurface"
             return radiance;
         }
 
+        float FerrofluidTorusReflectionShadowFactor(float2 uv)
+        {
+            [branch]
+            if (_SurfaceShapeMode > 0.5 || (_TorusReflectionShadow.x <= 0.0 && _TorusReflectionShadow.y <= 0.0))
+            {
+                return 1.0;
+            }
+
+            float2 wrappedUv = frac(uv);
+            float2 centerCurve = RoundedRectangleCenterline(wrappedUv.x);
+            float2 outward = RoundedRectangleOutward(centerCurve);
+            float2 tubeDirection = outward * cos(wrappedUv.y * 6.28318530718);
+            float bottomWeight = smoothstep(0.0, 1.0, saturate(-tubeDirection.y));
+            float rightWeight = smoothstep(0.0, 1.0, saturate(tubeDirection.x));
+            return (1.0 - (saturate(_TorusReflectionShadow.x) * bottomWeight))
+                * (1.0 - (saturate(_TorusReflectionShadow.y) * rightWeight));
+        }
+
         float4 FerrofluidShadeSurface(FerrofluidSurfaceVaryings input, float facing, float3 cameraPosition)
         {
         #if defined(FERROFLUID_ENVIRONMENT_CAPTURE)
@@ -2082,7 +2115,8 @@ Shader "ChromaGLS/FerrofluidSurface"
             float incidence = 1.0 - saturate(abs(dot(lightingNormal, viewDirection)));
             float incidence2 = incidence * incidence;
             float reflectionGain = 1.0 + (1.62 * incidence2 * incidence2 * incidence);
-            color += reflectedEnvironment * _Reflectivity * reflectionGain * _Exposure;
+            float torusReflectionShadow = FerrofluidTorusReflectionShadowFactor(input.surfaceUv);
+            color += reflectedEnvironment * torusReflectionShadow * _Reflectivity * reflectionGain * _Exposure;
             color += _EmissionStrength;
 
             // Beat Saber's bloom prefilter multiplies RGB by alpha. Zero alpha keeps the surface out of bloom.
@@ -2266,6 +2300,7 @@ Shader "ChromaGLS/FerrofluidSurface"
             output.worldPosition = _ValidationWorldOffset;
             output.worldNormal = input.normal;
             output.spikeHeight = input.uv.y;
+            output.surfaceUv = input.uv;
             return output;
         }
 
@@ -2297,6 +2332,7 @@ Shader "ChromaGLS/FerrofluidSurface"
             CGPROGRAM
             #pragma vertex FerrofluidMeshVertex
             #pragma multi_compile_local_vertex _ FERROFLUID_PRIMITIVE_ATLAS
+            #pragma multi_compile_local_vertex _ FERROFLUID_RESOLVED_TAPS
             #pragma fragment FerrofluidDepthFragment
             #pragma multi_compile_instancing
             #pragma multi_compile_local _ FERROFLUID_CACHED_DEFORMATION
@@ -2444,6 +2480,7 @@ Shader "ChromaGLS/FerrofluidSurface"
             CGPROGRAM
             #pragma vertex FerrofluidMeshVertex
             #pragma multi_compile_local_vertex _ FERROFLUID_PRIMITIVE_ATLAS
+            #pragma multi_compile_local_vertex _ FERROFLUID_RESOLVED_TAPS
             #pragma fragment FerrofluidSurfaceFragment
             #pragma multi_compile_instancing
             #pragma multi_compile_local _ FERROFLUID_CACHED_DEFORMATION

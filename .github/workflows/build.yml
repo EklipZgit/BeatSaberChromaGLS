@@ -12,7 +12,7 @@ on:
       - Ferrofluid.Unity/**
       - BuildAllVersions.ps1
       - BuildFerrofluidBundle.ps1
-      - AssertFerrofluidProjectDependencies.ps1
+      - Scripts/AssertFerrofluidProjectDependencies.ps1
       - ChromaGLS.sln
       - Directory.Build.props
       - Directory.Build.targets
@@ -46,7 +46,7 @@ jobs:
       - name: Check XR packages
         shell: pwsh
         run: |
-          . ./AssertFerrofluidProjectDependencies.ps1
+          . ./Scripts/AssertFerrofluidProjectDependencies.ps1
           Assert-FerrofluidXrPackages -ProjectPath ./Ferrofluid.Unity
       - name: Cache Unity imports
         uses: actions/cache@v4

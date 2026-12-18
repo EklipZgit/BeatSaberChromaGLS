@@ -14,7 +14,7 @@ namespace ChromaGLS.FerrofluidBundle
 
         public static void Run() => FerrofluidValidationRunner.Run(typeof(FerrofluidReflectionResourceValidation));
 
-        private static IEnumerator RunRuntime() => Validate(false);
+        private static IEnumerator RunRuntime() => Validate(true);
 
         internal static IEnumerator Validate(bool includeHigh)
         {
@@ -47,14 +47,14 @@ namespace ChromaGLS.FerrofluidBundle
                 Cubemap on = (Cubemap)Get("RoomEnvironmentOn");
                 Cubemap off = (Cubemap)Get("RoomEnvironmentOff");
                 Texture2D feet = (Texture2D)Get("FloorReflectionTexture");
-                Check(on != null && off != null && feet != null && on.width == 1024 && off.width == 1024 && feet.width == 1024, "Low must preserve all existing 1024 reflection resources.");
+                Check(on != null && off != null && feet != null && on.width == 512 && off.width == 512 && feet.width == 512, "Low must load the halved 512 room resources and shared cropped feet.");
                 Check(!on.isReadable && !off.isReadable && !feet.isReadable, "Runtime reflection textures must not retain CPU-readable copies.");
                 loadTask = Load("Low");
                 while (!loadTask.IsCompleted)
                     yield return null;
                 Check(loadTask.Result && ReferenceEquals(on, Get("RoomEnvironmentOn")) && ReferenceEquals(feet, Get("FloorReflectionTexture")), "Loading the same tier must reuse its assets.");
                 Vector4 bounds = (Vector4)type.GetProperty("FloorReflectionBounds", Instance).GetValue(resources);
-                Check(bounds == new Vector4(-2f, -2f, 0.25f, 0.25f), "The feet map must retain its position-correct four-metre footprint.");
+                Check(bounds == new Vector4(-0.5f, -0.5f, 1f, 1f), "The feet map must use the tightly cropped one-metre footprint.");
                 release.Invoke(null, null);
                 Check(Get("RoomEnvironmentOn") == null && Get("RoomEnvironmentOff") == null && Get("FloorReflectionTexture") == null, "Releasing reflections must clear owned references.");
                 Check(on == null && off == null && feet == null, "Releasing reflections must unload the native textures, not just clear shader globals.");
@@ -78,8 +78,8 @@ namespace ChromaGLS.FerrofluidBundle
                     Cubemap highOn = Get("RoomEnvironmentOn") as Cubemap;
                     Cubemap highOff = Get("RoomEnvironmentOff") as Cubemap;
                     Texture2D highFeet = Get("FloorReflectionTexture") as Texture2D;
-                    Check(highOn != null && highOn.width == 2048 && highOff != null && highOff.width == 2048
-                        && highFeet != null && highFeet.width == 4096 && highFeet.height == 4096, "High must select the 2048 room pair and native 4096 feet, not Low's maps.");
+                    Check(highOn != null && highOn.width == 1024 && highOff != null && highOff.width == 1024
+                        && highFeet != null && highFeet.width == 512 && highFeet.height == 512, "High must select the 1024 room pair and shared cropped 512 feet.");
                     loadTask = Load("High");
                     while (!loadTask.IsCompleted)
                         yield return null;
@@ -88,18 +88,33 @@ namespace ChromaGLS.FerrofluidBundle
                     while (!loadTask.IsCompleted)
                         yield return null;
                     Check(loadTask.Result, "Changing High to Low must reload the existing Low assets.");
-                    Check(highOn == null && highOff == null && highFeet == null && Get("RoomEnvironmentOn").width == 1024, "Low must unload High's native textures before selecting its own maps.");
+                    Check(highOn == null && highOff == null && highFeet == null && Get("RoomEnvironmentOn").width == 512, "Low must unload High's native textures before selecting its own maps.");
                     Cubemap lowOn = Get("RoomEnvironmentOn") as Cubemap;
                     loadTask = Load("High");
                     while (!loadTask.IsCompleted)
                         yield return null;
                     Check(loadTask.Result && lowOn == null, "Returning to High must unload the Low map rather than retaining both tiers.");
+                    Cubemap returningHigh = Get("RoomEnvironmentOn") as Cubemap;
+                    loadTask = Load("Ultra");
+                    while (!loadTask.IsCompleted)
+                        yield return null;
+                    Check(loadTask.Result, "Ultra must load genuine separately baked assets.");
+                    Cubemap ultraOn = Get("RoomEnvironmentOn") as Cubemap;
+                    Cubemap ultraOff = Get("RoomEnvironmentOff") as Cubemap;
+                    Texture2D ultraFeet = Get("FloorReflectionTexture") as Texture2D;
+                    Check(ultraOn != null && ultraOn.width == 2048 && ultraOff != null && ultraOff.width == 2048
+                        && ultraFeet != null && ultraFeet.width == 512 && ultraFeet.height == 512, "Ultra must select the 2048 room pair and shared cropped 512 feet.");
+                    Check(returningHigh == null, "Ultra must unload the High room rather than retaining both tiers.");
+                    loadTask = Load("Ultra");
+                    while (!loadTask.IsCompleted)
+                        yield return null;
+                    Check(loadTask.Result && ReferenceEquals(ultraOn, Get("RoomEnvironmentOn")) && ReferenceEquals(ultraFeet, Get("FloorReflectionTexture")), "Repeated Ultra selection must retain the existing assets.");
                     loadTask = Load("None");
                     while (!loadTask.IsCompleted)
                         yield return null;
-                    Check(loadTask.Result && Get("RoomEnvironmentOn") == null && Get("FloorReflectionTexture") == null && cameras == 0, "None must unload High completely without rendering a scene.");
+                    Check(loadTask.Result && Get("RoomEnvironmentOn") == null && Get("FloorReflectionTexture") == null && cameras == 0, "None must unload Ultra completely without rendering a scene.");
                     ValidateCoreSurvivesRelease();
-                    Debug.Log("[FerrofluidHighReflectionResourceValidation] PASS: High reuse, High/Low/High/None ownership transitions and core survival.");
+                    Debug.Log("[FerrofluidHighReflectionResourceValidation] PASS: High/Ultra reuse, tier ownership transitions and core survival.");
                 }
                 Debug.Log("[FerrofluidReflectionResourceValidation] PASS: lazy core loading, None residency, unchanged Low assets, same-tier reuse, explicit unload/reload and zero scene renders.");
             }

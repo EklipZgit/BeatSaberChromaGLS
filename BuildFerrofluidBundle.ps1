@@ -39,7 +39,7 @@ $SourceInputs = @(
     [pscustomobject]@{ Key = "environment-map"; Path = (Join-Path $ProjectPath "SourceTextures/env-map-01.jpg") }
 )
 
-. (Join-Path $PSScriptRoot "AssertFerrofluidProjectDependencies.ps1")
+. (Join-Path $PSScriptRoot "Scripts/AssertFerrofluidProjectDependencies.ps1")
 Assert-FerrofluidXrPackages -ProjectPath $ProjectPath
 
 $ExpectedHashes = @{}

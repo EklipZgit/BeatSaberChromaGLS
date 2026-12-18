@@ -26,9 +26,14 @@ namespace ChromaGLS.Settings
         private ComputeBuffer? _primitiveCandidateBuffer;
         private int _candidateQueryKernel;
         private int _candidateFindKernel;
+        private int _torusCandidateFindKernel;
         private bool _candidateQueriesDirty;
 
-        private void InvalidatePrimitiveCandidateQueries() => _candidateQueriesDirty = true;
+        private void InvalidatePrimitiveCandidateQueries()
+        {
+            if (_shape != FerrofluidSurfaceShape.Torus)
+                _candidateQueriesDirty = true;
+        }
 
         // Primitive candidates are searched on the compute shader when available, keeping the
         // tile search entirely in shared memory and registers. The torus and devices without
@@ -36,7 +41,37 @@ namespace ChromaGLS.Settings
         // targets keep the per-texel pass-5 fallback.
         private void InitializePrimitiveCandidates(ComputeShader? shader)
         {
-            if (_shape != FerrofluidSurfaceShape.Torus && shader != null && SystemInfo.supportsComputeShaders)
+            if (_shape == FerrofluidSurfaceShape.Torus)
+            {
+                _candidateQueryKernel = -1;
+                _candidateFindKernel = -1;
+                _candidateQueriesDirty = false;
+                if (shader != null && SystemInfo.supportsComputeShaders)
+                {
+                    _candidateComputeShader = shader;
+                    _torusCandidateFindKernel = shader.FindKernel("FindTorusCandidates");
+                    if (_torusCandidateFindKernel < 0)
+                        throw new System.InvalidOperationException("The ferrofluid neighbor slab compute shader lacks the FindTorusCandidates kernel; rebuild the shader bundle.");
+
+                    _primitiveCandidateQueries = new ComputeBuffer(1, 3 * sizeof(float))
+                    {
+                        name = "ChromaGLS Ferrofluid Candidate Queries",
+                    };
+                    _primitiveCandidateBuffer = new ComputeBuffer(PrimitiveCandidateMapSize * PrimitiveCandidateMapSize, 10 * sizeof(uint))
+                    {
+                        name = "ChromaGLS Ferrofluid Candidate Tiles",
+                    };
+                    _simulationMaterial!.SetBuffer("_PrimitiveCandidateQueries", _primitiveCandidateQueries);
+                    _simulationMaterial!.SetBuffer("_PrimitiveCandidateBuffer", _primitiveCandidateBuffer);
+                    _simulationMaterial!.SetFloat(CoarseCandidateSizeId, PrimitiveCandidateMapSize);
+                    RecordSnapshotFloat(_simulationMaterial!, CoarseCandidateSizeId, PrimitiveCandidateMapSize);
+                    _simulationMaterial!.EnableKeyword("FERROFLUID_PRIMITIVE_CANDIDATE_BUFFER");
+                }
+
+                return;
+            }
+
+            if (shader != null && SystemInfo.supportsComputeShaders)
             {
                 _candidateComputeShader = shader;
                 _candidateQueryKernel = shader.FindKernel("BuildPrimitiveCandidateQueries");
@@ -62,7 +97,7 @@ namespace ChromaGLS.Settings
                 return;
             }
 
-            if (_shape == FerrofluidSurfaceShape.Torus || SystemInfo.supportedRenderTargetCount < 5)
+            if (SystemInfo.supportedRenderTargetCount < 5)
             {
                 return;
             }
@@ -109,7 +144,7 @@ namespace ChromaGLS.Settings
             if (_candidateComputeShader != null && _primitiveCandidateBuffer != null)
             {
                 ComputeShader shader = _candidateComputeShader;
-                if (_candidateQueriesDirty)
+                if (_shape != FerrofluidSurfaceShape.Torus && _candidateQueriesDirty && _candidateQueryKernel >= 0)
                 {
                     shader.SetInt("_CoarseCandidateSize", PrimitiveCandidateMapSize);
                     shader.SetFloat("_SurfaceShapeMode", (float)_shape);
@@ -123,12 +158,25 @@ namespace ChromaGLS.Settings
                 shader.SetInt("_ParticleCount", _particleCount);
                 shader.SetInt("_ParticleTextureSize", _particleTextureSize);
                 shader.SetInt("_CoarseCandidateSize", PrimitiveCandidateMapSize);
-                shader.SetFloat("_PrimitiveCellMetric", _simulationMaterial!.GetFloat(PrimitiveCellMetricId));
                 shader.SetFloat("_HeightMapScale", HeightMapScaleFactor);
-                shader.SetTexture(_candidateFindKernel, "_SiteSurfaceTex", _siteSurface!);
-                shader.SetBuffer(_candidateFindKernel, "_PrimitiveCandidateQueries", _primitiveCandidateQueries);
-                shader.SetBuffer(_candidateFindKernel, "_PrimitiveCandidateBuffer", _primitiveCandidateBuffer);
-                shader.Dispatch(_candidateFindKernel, 8, 8, 1);
+                int kernel = _candidateFindKernel;
+                if (_shape == FerrofluidSurfaceShape.Torus)
+                {
+                    kernel = _torusCandidateFindKernel;
+                    shader.SetVector("_PerimeterSegments", _simulationMaterial!.GetVector(PerimeterSegmentsId));
+                    shader.SetFloat("_CornerRadius", _simulationMaterial!.GetFloat(CornerRadiusId));
+                    shader.SetFloat("_RadialRadius", _simulationMaterial!.GetFloat(RadialRadiusId));
+                    shader.SetTexture(kernel, "_StateTex", _currentState!);
+                }
+                else
+                {
+                    shader.SetFloat("_PrimitiveCellMetric", _simulationMaterial!.GetFloat(PrimitiveCellMetricId));
+                    shader.SetTexture(kernel, "_SiteSurfaceTex", _siteSurface!);
+                    shader.SetBuffer(kernel, "_PrimitiveCandidateQueries", _primitiveCandidateQueries);
+                }
+
+                shader.SetBuffer(kernel, "_PrimitiveCandidateBuffer", _primitiveCandidateBuffer);
+                shader.Dispatch(kernel, 8, 8, 1);
                 return;
             }
 
@@ -169,6 +217,7 @@ namespace ChromaGLS.Settings
             _candidateComputeShader = null;
             _candidateQueryKernel = -1;
             _candidateFindKernel = -1;
+            _torusCandidateFindKernel = -1;
             if (_candidateCommands != null)
             {
                 _candidateCommands.Release();

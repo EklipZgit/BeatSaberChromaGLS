@@ -37,6 +37,7 @@ namespace ChromaGLS.Settings
         internal readonly MenuLightReflectionBounds Bounds;
         internal readonly bool IsFloorLight;
         internal readonly MenuLightRibbonProfile RibbonProfile;
+        internal readonly bool IsCloseToPlayer;
 
         internal MenuLightMeshes(
             ParabolicFloorLightMeshData core,
@@ -70,6 +71,20 @@ namespace ChromaGLS.Settings
             MenuLightReflectionBounds bounds,
             bool isFloorLight,
             MenuLightRibbonProfile ribbonProfile)
+            : this(core, glow, reflectionCore, position, rotation, bounds, isFloorLight, ribbonProfile, false)
+        {
+        }
+
+        internal MenuLightMeshes(
+            ParabolicFloorLightMeshData core,
+            ParabolicFloorLightGlowMeshData glow,
+            ParabolicFloorLightMeshData reflectionCore,
+            Vector3 position,
+            Quaternion rotation,
+            MenuLightReflectionBounds bounds,
+            bool isFloorLight,
+            MenuLightRibbonProfile ribbonProfile,
+            bool isCloseToPlayer)
         {
             Core = core;
             Glow = glow;
@@ -79,6 +94,7 @@ namespace ChromaGLS.Settings
             Bounds = bounds;
             IsFloorLight = isFloorLight;
             RibbonProfile = ribbonProfile;
+            IsCloseToPlayer = isCloseToPlayer;
         }
 
         internal Matrix4x4 GetLocalToWorld()
@@ -88,6 +104,8 @@ namespace ChromaGLS.Settings
     internal static class MenuLightGeometry
     {
         private const int CurveSegments = ParabolicFloorLightGeometry.SegmentCount;
+        internal const float ClosePlayerCubeSize = 3f;
+        internal const float ClosePlayerHalfExtent = ClosePlayerCubeSize * 0.5f;
 
         // Floor core vertices carry per-face radiance factors and bloom alpha; the
         // directional reflection metadata derives from the same shared scales.
@@ -138,6 +156,7 @@ namespace ChromaGLS.Settings
                 CreateClosedShape(definition, out core, out reflection, out glow);
             }
 
+            bool isCloseToPlayer = IntersectsPlayerProximityCube(enclosure, playerPosition, forward, definition, core, position, rotation);
             meshes = new MenuLightMeshes(
                 core,
                 glow,
@@ -146,8 +165,102 @@ namespace ChromaGLS.Settings
                 rotation,
                 CalculateBounds(reflection, glow),
                 definition.Type == MenuLightType.Floor,
-                ribbonProfile);
+                ribbonProfile,
+                isCloseToPlayer);
             return true;
+        }
+
+        internal static bool IntersectsPlayerProximityCube(
+            FerrofluidGrabEnclosure enclosure,
+            Vector3 playerPosition,
+            Vector3 forward,
+            MenuLightDefinition definition,
+            ParabolicFloorLightMeshData core,
+            Vector3 position,
+            Quaternion rotation)
+        {
+            Vector3 flat = new(forward.x, 0f, forward.z);
+            flat = flat.sqrMagnitude > 0.000001f ? flat.normalized : Vector3.forward;
+            Vector3 right = Vector3.Cross(Vector3.up, flat);
+            Vector3 cubeCenter = new(playerPosition.x, enclosure.FloorY + ClosePlayerHalfExtent, playerPosition.z);
+            Vector3[] localVertices = new Vector3[core.Vertices.Length];
+            for (int index = 0; index < core.Vertices.Length; index++)
+            {
+                Vector3 world = position + (rotation * core.Vertices[index]);
+                Vector3 delta = world - cubeCenter;
+                Vector3 local = new(Vector3.Dot(delta, right), delta.y, Vector3.Dot(delta, flat));
+                localVertices[index] = local;
+                if (Mathf.Abs(local.x) <= ClosePlayerHalfExtent
+                    && Mathf.Abs(local.y) <= ClosePlayerHalfExtent
+                    && Mathf.Abs(local.z) <= ClosePlayerHalfExtent)
+                    return true;
+            }
+
+            for (int triangle = 0; triangle + 2 < core.Triangles.Length; triangle += 3)
+            {
+                if (TriangleIntersectsCube(
+                    localVertices[core.Triangles[triangle]],
+                    localVertices[core.Triangles[triangle + 1]],
+                    localVertices[core.Triangles[triangle + 2]]))
+                    return true;
+            }
+
+            if (definition.Type != MenuLightType.Cube && definition.Type != MenuLightType.Sphere)
+                return false;
+
+            Vector3 localCenter = Quaternion.Inverse(rotation) * (cubeCenter - position);
+            float half = definition.Size * 0.5f;
+            if (definition.Type == MenuLightType.Cube)
+            {
+                return Mathf.Abs(localCenter.x) <= half
+                    && localCenter.y >= -definition.Depth
+                    && localCenter.y <= definition.Size
+                    && Mathf.Abs(localCenter.z) <= half;
+            }
+
+            return (localCenter - new Vector3(0f, half, 0f)).sqrMagnitude <= half * half;
+        }
+
+        private static bool TriangleIntersectsCube(Vector3 a, Vector3 b, Vector3 c)
+        {
+            if (SeparatedByAxis(Vector3.right, a, b, c)
+                || SeparatedByAxis(Vector3.up, a, b, c)
+                || SeparatedByAxis(Vector3.forward, a, b, c))
+                return false;
+
+            Vector3 edge0 = b - a;
+            Vector3 edge1 = c - b;
+            Vector3 edge2 = a - c;
+            Vector3 normal = Vector3.Cross(edge0, c - a);
+            if (SeparatedByAxis(normal, a, b, c))
+                return false;
+
+            Vector3[] edges = { edge0, edge1, edge2 };
+            Vector3[] axes = { Vector3.right, Vector3.up, Vector3.forward };
+            foreach (Vector3 edge in edges)
+            {
+                foreach (Vector3 axis in axes)
+                {
+                    if (SeparatedByAxis(Vector3.Cross(edge, axis), a, b, c))
+                        return false;
+                }
+            }
+
+            return true;
+        }
+
+        private static bool SeparatedByAxis(Vector3 axis, Vector3 a, Vector3 b, Vector3 c)
+        {
+            if (axis.sqrMagnitude < 0.000000000001f)
+                return false;
+
+            float first = Vector3.Dot(axis, a);
+            float second = Vector3.Dot(axis, b);
+            float third = Vector3.Dot(axis, c);
+            float minimum = Mathf.Min(first, Mathf.Min(second, third));
+            float maximum = Mathf.Max(first, Mathf.Max(second, third));
+            float radius = ClosePlayerHalfExtent * (Mathf.Abs(axis.x) + Mathf.Abs(axis.y) + Mathf.Abs(axis.z));
+            return minimum > radius || maximum < -radius;
         }
 
         private static bool TryCreateParabola(

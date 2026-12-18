@@ -5,11 +5,13 @@ $ErrorActionPreference = 'Stop'
 # Run the real build dispatcher with inert build/deploy boundaries.
 $fixtureDirectory = Join-Path $PSScriptRoot "../../Scratch/debug-build-testing/build-dispatch-$([Guid]::NewGuid().ToString('N'))"
 $null = New-Item -ItemType Directory -Path $fixtureDirectory -Force
+$fixtureScriptsDirectory = Join-Path $fixtureDirectory 'Scripts'
+$null = New-Item -ItemType Directory -Path $fixtureScriptsDirectory -Force
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../BuildAllVersions.ps1') -Destination $fixtureDirectory
-Set-Content -LiteralPath (Join-Path $fixtureDirectory 'ScriptCommon.ps1') -Value ''
+Set-Content -LiteralPath (Join-Path $fixtureScriptsDirectory 'ScriptCommon.ps1') -Value ''
 Set-Content -LiteralPath (Join-Path $fixtureDirectory 'BuildFerrofluidBundle.ps1') -Value ''
-Set-Content -LiteralPath (Join-Path $fixtureDirectory 'ChromaGLS.sln') -Value ''
-Set-Content -LiteralPath (Join-Path $fixtureDirectory 'BeatSaberDevelopmentPlayer.ps1') -Value @'
+Set-Content -LiteralPath (Join-Path $fixtureDirectory 'ChromaGLS.Managed.slnf') -Value ''
+Set-Content -LiteralPath (Join-Path $fixtureScriptsDirectory 'BeatSaberDevelopmentPlayer.ps1') -Value @'
 #Requires -Version 7.0
 function Set-BeatSaberDevelopmentPlayer
 {

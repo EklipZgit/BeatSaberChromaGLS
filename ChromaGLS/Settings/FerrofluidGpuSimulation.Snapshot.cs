@@ -39,7 +39,7 @@ namespace ChromaGLS.Settings
 
         private static readonly string[] SurfaceDeclaredVectorSnapshotProperties =
         {
-            "_FerrofluidBaseColor", "_FerrofluidReflectionStrengths", "_FluidSpinDeformation",
+            "_FerrofluidBaseColor", "_FerrofluidReflectionStrengths", "_FluidSpinDeformation", "_TorusReflectionShadow",
         };
 
         private static readonly string[] SurfaceDeclaredTextureSnapshotProperties =
@@ -71,6 +71,7 @@ namespace ChromaGLS.Settings
             [Shader.PropertyToID("_Reflectivity")] = "_Reflectivity",
             [Shader.PropertyToID("_FerrofluidBaseColor")] = "_FerrofluidBaseColor",
             [Shader.PropertyToID("_FerrofluidReflectionStrengths")] = "_FerrofluidReflectionStrengths",
+            [Shader.PropertyToID("_TorusReflectionShadow")] = "_TorusReflectionShadow",
             [Shader.PropertyToID("_FerrofluidThinFilmStrength")] = "_FerrofluidThinFilmStrength",
             [Shader.PropertyToID("_ThinFilmAngleRate")] = "_ThinFilmAngleRate",
             [Shader.PropertyToID("_FadeAlpha")] = "_FadeAlpha",

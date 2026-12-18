@@ -86,6 +86,7 @@ namespace ChromaGLS.Settings
                 },
             };
 
+            _simulation.EnsurePresentationHeightMap();
             subject["gpuSimulation"] = _simulation.ExportSnapshot(
                 torusChart,
                 localPoint => TransformRenderedPoint(

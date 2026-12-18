@@ -69,8 +69,8 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
 # Repository-local cleanup keeps queued BSIPA deployments from outranking a later direct multi-version build.
-. (Join-Path $PSScriptRoot "ScriptCommon.ps1")
-. (Join-Path $PSScriptRoot "BeatSaberDevelopmentPlayer.ps1")
+. (Join-Path $PSScriptRoot "Scripts/ScriptCommon.ps1")
+. (Join-Path $PSScriptRoot "Scripts/BeatSaberDevelopmentPlayer.ps1")
 
 if ($Debug -and $Release)
 {

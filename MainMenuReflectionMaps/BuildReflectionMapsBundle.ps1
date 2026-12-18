@@ -81,7 +81,6 @@ $SourceInputs = @(
     [pscustomobject]@{ Key = "unity-version"; Path = (Join-Path $ProjectPath "ProjectSettings/ProjectVersion.txt") },
     [pscustomobject]@{ Key = "player-settings"; Path = (Join-Path $ProjectPath "ProjectSettings/ProjectSettings.asset") },
     [pscustomobject]@{ Key = "room-reflections-metadata"; Path = (Join-Path $ProjectPath "SourceTextures/RoomReflections/capture-metadata.json") },
-    [pscustomobject]@{ Key = "floor-feet-capture"; Path = (Join-Path $ProjectPath "SourceTextures/RoomReflections/floor-feet.exr") },
     [pscustomobject]@{ Key = "room-reflection-on-0"; Path = (Join-Path $ProjectPath "SourceTextures/RoomReflections/on-0-positiveX.exr") },
     [pscustomobject]@{ Key = "room-reflection-on-1"; Path = (Join-Path $ProjectPath "SourceTextures/RoomReflections/on-1-negativeX.exr") },
     [pscustomobject]@{ Key = "room-reflection-on-2"; Path = (Join-Path $ProjectPath "SourceTextures/RoomReflections/on-2-positiveY.exr") },

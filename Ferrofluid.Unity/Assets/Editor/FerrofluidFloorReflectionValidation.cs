@@ -262,8 +262,24 @@ namespace ChromaGLS.FerrofluidBundle
 
         private static Color ReadAt(Material material, Vector3 worldPosition, Vector3 direction)
         {
-            Shader.SetGlobalVector(WorldPosition, worldPosition);
-            return FerrofluidValidationRuntime.Sample(material, Vector3.forward, direction);
+            material.SetVector(WorldPosition, worldPosition);
+            Vector3 eye = Vector3.forward;
+            Vector3 normal = eye + direction;
+            if (normal.sqrMagnitude < 0.000001f)
+                normal = Vector3.Cross(eye, Vector3.up);
+            normal.Normalize();
+            material.SetVector("_ValidationCameraPosition", worldPosition + eye);
+            material.SetFloat("_ValidationOutput", 4f);
+            Color[] pixels = FerrofluidShadingValidation.Capture(
+                material,
+                normal,
+                normal,
+                0f,
+                0f,
+                "floor-reflection",
+                16,
+                false);
+            return pixels[pixels.Length / 2];
         }
 
         private static bool Finite(Color color)

@@ -28,8 +28,10 @@ namespace ChromaGLS.Settings
         private const string RoomManifestAsset = "assets/generated/room-reflections.json";
         private const string RoomOnHighAsset = "assets/generated/room-reflections-high-on.cubemap";
         private const string RoomOffHighAsset = "assets/generated/room-reflections-high-off.cubemap";
-        private const string FloorFeetHighAsset = "assets/generated/floor-feet-high.asset";
         private const string RoomManifestHighAsset = "assets/generated/room-reflections-high.json";
+        private const string RoomOnUltraAsset = "assets/generated/room-reflections-ultra-on.cubemap";
+        private const string RoomOffUltraAsset = "assets/generated/room-reflections-ultra-off.cubemap";
+        private const string RoomManifestUltraAsset = "assets/generated/room-reflections-ultra.json";
 #if FERROFLUID_TWEAKS
         private const string SnapshotReadbackAsset = "assets/ferrofluidsnapshotreadback.shader";
 #endif
@@ -168,11 +170,17 @@ namespace ChromaGLS.Settings
 
                 int roomResolution = ReflectionQualitySettings.GetRoomResolution(quality);
                 int floorResolution = ReflectionQualitySettings.GetResolution(quality);
-                bool high = quality is ReflectionQuality.High or ReflectionQuality.Ultra;
-                Cubemap? on = pack.LoadAsset<Cubemap>(high ? RoomOnHighAsset : RoomOnAsset);
-                Cubemap? off = pack.LoadAsset<Cubemap>(high ? RoomOffHighAsset : RoomOffAsset);
-                Texture2D? feet = pack.LoadAsset<Texture2D>(high ? FloorFeetHighAsset : FloorFeetAsset);
-                TextAsset? manifest = pack.LoadAsset<TextAsset>(high ? RoomManifestHighAsset : RoomManifestAsset);
+                (string onAsset, string offAsset, string manifestAsset) = quality switch
+                {
+                    ReflectionQuality.Low => (RoomOnAsset, RoomOffAsset, RoomManifestAsset),
+                    ReflectionQuality.High => (RoomOnHighAsset, RoomOffHighAsset, RoomManifestHighAsset),
+                    ReflectionQuality.Ultra => (RoomOnUltraAsset, RoomOffUltraAsset, RoomManifestUltraAsset),
+                    _ => throw new ArgumentOutOfRangeException(nameof(quality)),
+                };
+                Cubemap? on = pack.LoadAsset<Cubemap>(onAsset);
+                Cubemap? off = pack.LoadAsset<Cubemap>(offAsset);
+                Texture2D? feet = pack.LoadAsset<Texture2D>(FloorFeetAsset);
+                TextAsset? manifest = pack.LoadAsset<TextAsset>(manifestAsset);
                 Vector4 bounds = Vector4.zero;
                 float planeY = 0f;
                 Vector4 capturePosition = Vector4.zero;

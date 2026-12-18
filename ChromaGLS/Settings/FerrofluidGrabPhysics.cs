@@ -136,14 +136,14 @@ namespace ChromaGLS.Settings
         private const float BaselineCubeRestitution = 0.468f;
         private const float ControllerStickDeadzone = 0.1f;
         private const float GrabDepthStickDeadzone = 0.05f;
+        internal const float GrabDepthReferenceDistance = 0.75f;
         private const int EnclosureProjectionPasses = 4;
         private const float FluidSpringMaximumStep = 0.008f;
         private const float RearPlaneDistance = 5f;
         internal const float MenuEnclosureRadiusScale = 1.01648736f;
-        internal const float WallFriction = .05f;
-        internal const float DefaultWallLockAngleDegrees = 2f;
+        internal const float WallFriction = 0.25f;
+        internal const float DefaultWallLockAngleDegrees = 0.25f;
         internal const float DefaultWallRestitutionScale = 1f;
-        internal const float DefaultWallMinimumReboundSpeed = 0.04f;
         internal const float MinimumWallBounceThreshold = 0.005f;
         private const float MinimumEnclosureRadius = 0.5f;
         private const float MaximumTranslationalStepDisplacement = 0.04f;
@@ -202,18 +202,14 @@ namespace ChromaGLS.Settings
             float incomingNormalSpeed,
             float horizontalTangentialSpeed,
             float wallRestitution,
-            float lockAngleDegrees,
-            float minimumReboundSpeed)
+            float lockAngleDegrees)
         {
             if (incomingNormalSpeed <= 0f || wallRestitution <= 0f)
-                return true;
-
-            float reboundNormalSpeed = incomingNormalSpeed * wallRestitution;
-            if (reboundNormalSpeed < Mathf.Max(0f, minimumReboundSpeed))
                 return true;
             if (lockAngleDegrees <= 0f || horizontalTangentialSpeed <= 0.0001f)
                 return false;
 
+            float reboundNormalSpeed = incomingNormalSpeed * wallRestitution;
             float lockTan = Mathf.Tan(Mathf.Clamp(lockAngleDegrees, 0f, 89f) * Mathf.Deg2Rad);
             return reboundNormalSpeed < horizontalTangentialSpeed * lockTan;
         }
@@ -222,9 +218,8 @@ namespace ChromaGLS.Settings
             float incomingNormalSpeed,
             float horizontalTangentialSpeed,
             float wallRestitution,
-            float lockAngleDegrees,
-            float minimumReboundSpeed)
-            => ShouldLockWallContact(incomingNormalSpeed, horizontalTangentialSpeed, wallRestitution, lockAngleDegrees, minimumReboundSpeed)
+            float lockAngleDegrees)
+            => ShouldLockWallContact(incomingNormalSpeed, horizontalTangentialSpeed, wallRestitution, lockAngleDegrees)
                 ? 0f
                 : wallRestitution;
 
@@ -517,6 +512,17 @@ namespace ChromaGLS.Settings
             return gap <= 0.002f + stepTravel;
         }
 
+        internal static bool ShouldSnapResolvedFloorContact(
+            bool restoredSphereRebound,
+            float gap,
+            float incomingVerticalVelocity,
+            float resolvedVerticalVelocity,
+            float deltaTime,
+            bool isStay)
+            => restoredSphereRebound
+                || ((gap <= 0f || resolvedVerticalVelocity <= 0f)
+                    && ShouldSnapFloorContact(gap, incomingVerticalVelocity, resolvedVerticalVelocity, deltaTime, isStay));
+
         // The owned floor knows the exact remaining gap, so the impact speed comes from the
         // real potential energy of the fall rather than one pending-gravity step.
         internal static float EvaluateSphereFloorImpactSpeedSquared(float incomingVerticalVelocity, float floorGap)
@@ -547,6 +553,55 @@ namespace ChromaGLS.Settings
 
             float impactSpeed = Mathf.Sqrt(EvaluateSphereFloorImpactSpeedSquared(incomingVerticalVelocity, floorGap));
             return EvaluateSphereReboundVelocity(impactSpeed, resolvedVerticalVelocity, bounceThreshold, restitution);
+        }
+
+        // Computes the exact post-bounce height above the floor and vertical velocity at the end
+        // of a physics substep when a falling sphere contacts the owned floor during that step.
+        // Using the true impact time inside the step prevents speculative contacts from bouncing
+        // in midair above the floor and prevents sub-threshold rebounds from stalling on the floor
+        // until the end of the step.
+        internal static bool TryEvaluateSphereFloorStepRebound(
+            float incomingGap,
+            float incomingVerticalVelocity,
+            float deltaTime,
+            float restitution,
+            out float endGap,
+            out float endVerticalVelocity,
+            out float reboundSpeed)
+        {
+            endGap = 0f;
+            endVerticalVelocity = 0f;
+            reboundSpeed = 0f;
+            if (incomingVerticalVelocity > 0f || deltaTime <= 0f)
+                return false;
+
+            float clampedRestitution = Mathf.Clamp01(restitution);
+            if (clampedRestitution <= 0f)
+                return false;
+
+            float gap = Mathf.Max(0f, incomingGap);
+            float impactSpeed = Mathf.Sqrt(EvaluateSphereFloorImpactSpeedSquared(incomingVerticalVelocity, gap));
+            reboundSpeed = impactSpeed * clampedRestitution;
+            if (reboundSpeed < SphereMinimumReboundSpeed)
+                return false;
+
+            float downwardSpeed = -incomingVerticalVelocity;
+            float denominator = downwardSpeed + impactSpeed;
+            float timeToImpact = denominator > 0f
+                ? (2f * gap) / denominator
+                : 0f;
+            float remainingTime = Mathf.Max(0f, deltaTime - timeToImpact);
+            float height = (reboundSpeed * remainingTime) - (0.5f * GravityMagnitude * remainingTime * remainingTime);
+            if (height <= 0f)
+            {
+                endGap = 0f;
+                endVerticalVelocity = reboundSpeed;
+                return true;
+            }
+
+            endGap = height;
+            endVerticalVelocity = reboundSpeed - (GravityMagnitude * remainingTime);
+            return true;
         }
 
         private static float EvaluateSphereReboundVelocity(
@@ -785,7 +840,7 @@ namespace ChromaGLS.Settings
         internal static float EvaluateGrabDepthDelta(float depth, float input, float heldTime, float deltaTime)
         {
             float speedIntegral = GrabDepthSpeedIntegral(heldTime + deltaTime) - GrabDepthSpeedIntegral(heldTime);
-            return Mathf.Max(depth * input * speedIntegral, -depth);
+            return Mathf.Max(GrabDepthReferenceDistance * input * speedIntegral, -depth);
         }
 
         private static float GrabDepthSpeedIntegral(float time)
@@ -1111,7 +1166,6 @@ namespace ChromaGLS.Settings
                 deltaTime,
                 restitution,
                 DefaultWallLockAngleDegrees,
-                DefaultWallMinimumReboundSpeed,
                 out constrainedPosition,
                 out constrainedVelocity);
 
@@ -1127,14 +1181,13 @@ namespace ChromaGLS.Settings
             float deltaTime,
             float restitution,
             float wallLockAngleDegrees,
-            float wallMinimumReboundSpeed,
             out Vector3 constrainedPosition,
             out Vector3 constrainedVelocity)
         {
             // Only the side wall capsule and rear plane are analytic for free bodies: the floor stays a
             // real physics collider so impacts keep their CCD rebound instead of being cancelled.
             for (int pass = 0; pass < EnclosureProjectionPasses; pass++)
-                ConstrainWalls(enclosure, shape, ref position, ref velocity, rotation, restitution, false, wallLockAngleDegrees, wallMinimumReboundSpeed);
+                ConstrainWalls(enclosure, shape, ref position, ref velocity, rotation, restitution, false, wallLockAngleDegrees);
 
             // The solver applies pending forces (gravity) after this callback, so the predicted
             // landing velocity includes them or a fast body slips a little outside every tick.
@@ -1158,8 +1211,8 @@ namespace ChromaGLS.Settings
             // Predicted penetration resolves the wall contact on this timestep's frame: the
             // outward component reflects at the shared restitution instead of the position clamp
             // silently stopping the body, while tangential and upward motion stay untouched.
-            ConstrainWalls(enclosure, shape, ref predicted, ref predictedVelocity, predictedRotation, restitution, false, wallLockAngleDegrees, wallMinimumReboundSpeed);
-            ConstrainWalls(enclosure, shape, ref predicted, ref predictedVelocity, rotation, restitution, false, wallLockAngleDegrees, wallMinimumReboundSpeed);
+            ConstrainWalls(enclosure, shape, ref predicted, ref predictedVelocity, predictedRotation, restitution, false, wallLockAngleDegrees);
+            ConstrainWalls(enclosure, shape, ref predicted, ref predictedVelocity, rotation, restitution, false, wallLockAngleDegrees);
             if (predictedVelocity != incomingStepVelocity)
             {
                 velocity = predictedVelocity - rotationalCorrection - pendingVelocityDelta;
@@ -1344,8 +1397,7 @@ namespace ChromaGLS.Settings
             Vector3 velocity,
             Vector3 outwardNormal,
             float restitution,
-            float wallLockAngleDegrees,
-            float wallMinimumReboundSpeed)
+            float wallLockAngleDegrees)
         {
             float incomingNormalSpeed = Mathf.Max(0f, Vector3.Dot(velocity, outwardNormal));
             float tangentialSpeed = EvaluateHorizontalTangentialSpeed(velocity, -outwardNormal);
@@ -1353,8 +1405,7 @@ namespace ChromaGLS.Settings
                 incomingNormalSpeed,
                 tangentialSpeed,
                 restitution,
-                wallLockAngleDegrees,
-                wallMinimumReboundSpeed);
+                wallLockAngleDegrees);
         }
 
         private static void ConstrainWalls(
@@ -1365,8 +1416,7 @@ namespace ChromaGLS.Settings
             Quaternion rotation,
             float restitution,
             bool constrainFloor,
-            float wallLockAngleDegrees = DefaultWallLockAngleDegrees,
-            float wallMinimumReboundSpeed = DefaultWallMinimumReboundSpeed)
+            float wallLockAngleDegrees = DefaultWallLockAngleDegrees)
         {
             if (constrainFloor)
             {
@@ -1385,7 +1435,7 @@ namespace ChromaGLS.Settings
                 EvaluateSupportExtent(shape, rotation, enclosure.RearNormal),
                 ref position,
                 ref velocity,
-                EvaluateConstrainedWallRestitution(velocity, -enclosure.RearNormal, restitution, wallLockAngleDegrees, wallMinimumReboundSpeed));
+                EvaluateConstrainedWallRestitution(velocity, -enclosure.RearNormal, restitution, wallLockAngleDegrees));
             if (shape.IsSphere)
             {
                 Vector3 radial = EvaluateEnclosureRadial(enclosure, position);
@@ -1398,7 +1448,7 @@ namespace ChromaGLS.Settings
                     float outward = Vector3.Dot(velocity, radialDirection);
                     if (outward > 0f)
                     {
-                        float wallRestitution = EvaluateConstrainedWallRestitution(velocity, radialDirection, restitution, wallLockAngleDegrees, wallMinimumReboundSpeed);
+                        float wallRestitution = EvaluateConstrainedWallRestitution(velocity, radialDirection, restitution, wallLockAngleDegrees);
                         velocity -= radialDirection * (outward * (1f + wallRestitution));
                     }
                 }
@@ -1431,7 +1481,7 @@ namespace ChromaGLS.Settings
                 float outward = Vector3.Dot(velocity, radialDirection);
                 if (outward > 0f)
                 {
-                    float wallRestitution = EvaluateConstrainedWallRestitution(velocity, radialDirection, restitution, wallLockAngleDegrees, wallMinimumReboundSpeed);
+                    float wallRestitution = EvaluateConstrainedWallRestitution(velocity, radialDirection, restitution, wallLockAngleDegrees);
                     velocity -= radialDirection * (outward * (1f + wallRestitution));
                 }
             }

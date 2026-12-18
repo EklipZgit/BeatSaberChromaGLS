@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Reflection;
 using UnityEditor;
 using UnityEngine;
@@ -12,6 +13,9 @@ namespace ChromaGLS.FerrofluidBundle
     {
         private const string OnAsset = "assets/generated/room-reflections-on.cubemap";
         private const string OffAsset = "assets/generated/room-reflections-off.cubemap";
+        private const int BakedRoomSize = 512;
+        private const int SourceRoomSize = 1024;
+        private const int BakedFloorSize = 512;
         private static readonly Vector3[] FaceForward = { Vector3.right, Vector3.left, Vector3.up, Vector3.down, Vector3.forward, Vector3.back };
         private static readonly string[] FaceNames = { "positiveX", "negativeX", "positiveY", "negativeY", "positiveZ", "negativeZ" };
 
@@ -29,8 +33,8 @@ namespace ChromaGLS.FerrofluidBundle
                 if (on == null || off == null)
                     throw new Exception($"Baked room reflection cubemaps missing from bundle: on={on != null} off={off != null}.");
 
-                Check(on.width == 1024 && off.width == 1024, $"Baked maps must be 1024 per face, got on={on.width} off={off.width}.");
-                Check(on.mipmapCount == 11 && off.mipmapCount == 11, $"Baked maps need the full 11-level mip chain, got on={on.mipmapCount} off={off.mipmapCount}.");
+                Check(on.width == BakedRoomSize && off.width == BakedRoomSize, $"Baked maps must be 512 per face, got on={on.width} off={off.width}.");
+                Check(on.mipmapCount == 10 && off.mipmapCount == 10, $"Baked maps need the full 10-level mip chain, got on={on.mipmapCount} off={off.mipmapCount}.");
                 Check(on.graphicsFormat == GraphicsFormat.E5B9G9R9_UFloatPack32 && off.graphicsFormat == GraphicsFormat.E5B9G9R9_UFloatPack32,
                     $"Baked maps must be RGB9e5 packed, got on={on.graphicsFormat} off={off.graphicsFormat}.");
                 Check(!on.isReadable && !off.isReadable, "Baked maps must be GPU-only after save/reload; isReadable doubles memory.");
@@ -49,6 +53,7 @@ namespace ChromaGLS.FerrofluidBundle
                         for (int face = 0; face < 6; face++)
                         {
                             Texture2D source = LoadExr(pair.state, face);
+                            Color[] sourcePixels = source.GetPixels();
                             Color expected = (
                                 source.GetPixel(511, 511)
                                 + source.GetPixel(512, 511)
@@ -63,11 +68,11 @@ namespace ChromaGLS.FerrofluidBundle
 
                             // Off-center rays anchor every face orientation against the
                             // raw camera texels, not only the face centers.
-                            foreach ((int x, int y) texel in new[] { (256, 256), (768, 256), (256, 768), (768, 768) })
+                            foreach ((int x, int y) texel in new[] { (128, 128), (384, 128), (128, 384), (384, 384) })
                             {
-                                Color expectedOffCenter = source.GetPixel(texel.x, texel.y);
-                                float offU = (2f * (texel.x + 0.5f) / 1024f) - 1f;
-                                float offV = (2f * (texel.y + 0.5f) / 1024f) - 1f;
+                                Color expectedOffCenter = BoxPixel(sourcePixels, SourceRoomSize, texel.x, texel.y);
+                                float offU = (2f * (texel.x + 0.5f) / BakedRoomSize) - 1f;
+                                float offV = (2f * (texel.y + 0.5f) / BakedRoomSize) - 1f;
                                 Vector3 offCenterRay = FaceDirection(face, offU, offV).normalized;
                                 float texelTolerance = Mathf.Max(expectedOffCenter.r, expectedOffCenter.g, expectedOffCenter.b) / 256f + 0.002f;
                                 Color offSampled = ReadCube(material, rt, read, pair.map, offCenterRay, 0f);
@@ -81,8 +86,8 @@ namespace ChromaGLS.FerrofluidBundle
                     // neon letters are also saturated 1.0 in the on capture.
                     Texture2D onZ = LoadExr("on", 4);
                     Texture2D offZ = LoadExr("off", 4);
-                    Color[] onZPixels = onZ.GetPixels();
-                    Color[] offZPixels = offZ.GetPixels();
+                    Color[] onZPixels = BoxDownsample2x2(onZ.GetPixels(), SourceRoomSize);
+                    Color[] offZPixels = BoxDownsample2x2(offZ.GetPixels(), SourceRoomSize);
                     int logoIndex = 0;
                     float logoDelta = 0f;
                     for (int index = 0; index < onZPixels.Length; index++)
@@ -98,8 +103,8 @@ namespace ChromaGLS.FerrofluidBundle
                     Check(logoDelta > 0.2f, $"The flickering E should change the most between captures, got max delta {logoDelta:F3}.");
                     Color logoOn = onZPixels[logoIndex];
                     Color logoOff = offZPixels[logoIndex];
-                    float logoU = ((logoIndex % 1024) + 0.5f) / 512f - 1f;
-                    float logoV = ((logoIndex / 1024) + 0.5f) / 512f - 1f;
+                    float logoU = ((logoIndex % BakedRoomSize) + 0.5f) / (BakedRoomSize * 0.5f) - 1f;
+                    float logoV = ((logoIndex / BakedRoomSize) + 0.5f) / (BakedRoomSize * 0.5f) - 1f;
                     Vector3 logoDirection = new Vector3(logoU, logoV, 1f).normalized;
                     float onTolerance = Mathf.Max(logoOn.r, logoOn.g, logoOn.b) / 256f + 0.002f;
                     float offTolerance = Mathf.Max(logoOff.r, logoOff.g, logoOff.b) / 256f + 0.002f;
@@ -120,7 +125,7 @@ namespace ChromaGLS.FerrofluidBundle
                     {
                         foreach (string state in new[] { "on", "off" })
                         {
-                            Color[] pixels = LoadExr(state, face).GetPixels();
+                            Color[] pixels = BoxDownsample2x2(LoadExr(state, face).GetPixels(), SourceRoomSize);
                             for (int index = 0; index < pixels.Length; index++)
                                 if (pixels[index].maxColorComponent > peakValue)
                                 {
@@ -135,8 +140,8 @@ namespace ChromaGLS.FerrofluidBundle
 
                     if (peakValue <= 1f)
                         throw new Exception($"No source HDR above one exists: global source peak={peakValue:F3} at face={peakFace} index={peakIndex}.");
-                    float peakU = ((peakIndex % 1024) + 0.5f) / 512f - 1f;
-                    float peakV = ((peakIndex / 1024) + 0.5f) / 512f - 1f;
+                    float peakU = ((peakIndex % BakedRoomSize) + 0.5f) / (BakedRoomSize * 0.5f) - 1f;
+                    float peakV = ((peakIndex / BakedRoomSize) + 0.5f) / (BakedRoomSize * 0.5f) - 1f;
                     Vector3 peakDirection = FaceDirection(peakFace, peakU, peakV).normalized;
                     Color peakSampled = ReadCube(material, rt, read, peakState == "on" ? on : off, peakDirection, 0f);
                     float peakTolerance = peakColor.maxColorComponent / 256f + 0.002f;
@@ -155,7 +160,7 @@ namespace ChromaGLS.FerrofluidBundle
 
                 ValidateBakedFloor(bundle);
                 Debug.Log($"[FerrofluidBakedRoomReflectionValidation] baked on bytes={Profiler.GetRuntimeMemorySizeLong(on)} off bytes={Profiler.GetRuntimeMemorySizeLong(off)} maxSampledSource={maxSource:F3} HDR above one={(maxSource > 1f ? "confirmed" : "not present")}");
-                Debug.Log("[FerrofluidBakedRoomReflectionValidation] PASS: bundle pair, 1024x11mips, RGB9e5, GPU-only after reload, all six faces + mips, logo direction and on/off difference.");
+                Debug.Log("[FerrofluidBakedRoomReflectionValidation] PASS: bundle pair, 512x10mips, RGB9e5, GPU-only after reload, all six faces + mips, logo direction and on/off difference.");
             }
             finally
             {
@@ -164,13 +169,79 @@ namespace ChromaGLS.FerrofluidBundle
         }
 
         private static Texture2D LoadExr(string state, int face)
+            => EnsureSourceImport("RoomReflections", $"{state}-{face}-{FaceNames[face]}.exr");
+
+        internal static Texture2D EnsureSourceImport(string sourceDirectoryName, string fileName)
         {
-            string path = $"Assets/Generated/RoomReflections/{state}-{face}-{FaceNames[face]}.exr";
-            Texture2D source = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+            string assetPath = $"Assets/Generated/{sourceDirectoryName}/{fileName}";
+            string projectRoot = Directory.GetParent(Application.dataPath).FullName;
+            string repositoryRoot = Directory.GetParent(projectRoot).FullName;
+            string sourcePath = Path.Combine(repositoryRoot, "MainMenuReflectionMaps", "SourceTextures", sourceDirectoryName, fileName);
+            if (!File.Exists(sourcePath))
+                throw new Exception($"Repository reflection source missing at {sourcePath}.");
+
+            string destination = Path.GetFullPath(Path.Combine(Application.dataPath, "..", assetPath));
+            if (!File.Exists(destination) || !SameFileBytes(sourcePath, destination))
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(destination));
+                File.Copy(sourcePath, destination, true);
+                AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate);
+            }
+
+            TextureImporter importer = (TextureImporter)AssetImporter.GetAtPath(assetPath);
+            if (importer != null && (!importer.isReadable || importer.mipmapEnabled || importer.maxTextureSize != 8192))
+            {
+                importer.textureType = TextureImporterType.Default;
+                importer.sRGBTexture = false;
+                importer.isReadable = true;
+                importer.npotScale = TextureImporterNPOTScale.None;
+                importer.mipmapEnabled = false;
+                importer.maxTextureSize = 8192;
+                importer.textureCompression = TextureImporterCompression.Uncompressed;
+                TextureImporterPlatformSettings standalone = importer.GetPlatformTextureSettings("Standalone");
+                standalone.format = TextureImporterFormat.RGBAHalf;
+                standalone.overridden = true;
+                standalone.maxTextureSize = 8192;
+                importer.SetPlatformTextureSettings(standalone);
+                importer.SaveAndReimport();
+            }
+
+            Texture2D source = AssetDatabase.LoadAssetAtPath<Texture2D>(assetPath);
             if (source == null)
-                throw new Exception($"Baked source EXR import missing at {path}.");
+                throw new Exception($"Baked source EXR import missing at {assetPath}.");
 
             return source;
+        }
+
+        private static bool SameFileBytes(string first, string second)
+        {
+            var firstInfo = new FileInfo(first);
+            var secondInfo = new FileInfo(second);
+            return firstInfo.Length == secondInfo.Length && File.ReadAllBytes(first).AsSpan().SequenceEqual(File.ReadAllBytes(second));
+        }
+
+        internal static Color[] BoxDownsample2x2(Color[] source, int sourceSize)
+        {
+            int outputSize = sourceSize / 2;
+            var output = new Color[outputSize * outputSize];
+            for (int y = 0; y < outputSize; y++)
+            {
+                for (int x = 0; x < outputSize; x++)
+                    output[(y * outputSize) + x] = BoxPixel(source, sourceSize, x, y);
+            }
+
+            return output;
+        }
+
+        internal static Color BoxPixel(Color[] source, int sourceSize, int outputX, int outputY)
+        {
+            int x = outputX * 2;
+            int y = outputY * 2;
+            return (
+                source[(y * sourceSize) + x]
+                + source[(y * sourceSize) + x + 1]
+                + source[((y + 1) * sourceSize) + x]
+                + source[((y + 1) * sourceSize) + x + 1]) * 0.25f;
         }
 
         internal static Color ReadCube(Material material, RenderTexture rt, Texture2D read, Cubemap cube, Vector3 direction, float mip)
@@ -207,58 +278,125 @@ namespace ChromaGLS.FerrofluidBundle
             public float inverseWidth;
             public float inverseDepth;
             public float planeY;
+            public int width;
+            public int height;
         }
 
         private static void ValidateBakedFloor(AssetBundle bundle)
         {
             Texture2D floor = bundle.LoadAsset<Texture2D>("assets/generated/floor-feet.asset");
             Check(floor != null, "Baked floor-feet texture missing from bundle.");
-            Check(floor.width == 1024 && floor.height == 1024, $"Baked floor must be 1024x1024, got {floor.width}x{floor.height}.");
-            Check(floor.mipmapCount == 11, $"Baked floor needs the full 11-level mip chain, got {floor.mipmapCount}.");
+            Check(floor.width == BakedFloorSize && floor.height == BakedFloorSize, $"Baked floor must be 512x512, got {floor.width}x{floor.height}.");
+            Check(floor.mipmapCount == 10, $"Baked floor needs the full 10-level mip chain, got {floor.mipmapCount}.");
             Check(floor.graphicsFormat == GraphicsFormat.E5B9G9R9_UFloatPack32, $"Baked floor must be RGB9e5 packed, got {floor.graphicsFormat}.");
             Check(!floor.isReadable, "Baked floor must be GPU-only after save/reload; isReadable doubles memory.");
 
-            Texture2D source = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Generated/RoomReflections/floor-feet.exr");
-            Check(source != null, "Native floor-feet EXR import missing for bake comparison.");
-            RenderTexture rt = new(1024, 1024, 0, RenderTextureFormat.ARGBFloat, RenderTextureReadWrite.Linear);
+            TextAsset manifest = bundle.LoadAsset<TextAsset>("assets/generated/room-reflections.json");
+            Check(manifest != null, "Baked room-reflections.json manifest missing from bundle.");
+            FloorReflectionManifest parsed = JsonUtility.FromJson<FloorReflectionManifest>(manifest.text);
+            Check(parsed != null && parsed.floorReflection != null, "Bundled manifest is missing the floorReflection object.");
+            Check(parsed.floorReflection.width == BakedFloorSize && parsed.floorReflection.height == BakedFloorSize,
+                $"Bundled floor metadata must describe 512x512, got {parsed.floorReflection.width}x{parsed.floorReflection.height}.");
+            Check(Mathf.Approximately(parsed.floorReflection.inverseWidth, parsed.floorReflection.inverseDepth)
+                && Mathf.Approximately(parsed.floorReflection.minimumX, parsed.floorReflection.minimumZ)
+                && parsed.floorReflection.inverseWidth > 0f
+                && Mathf.Approximately(parsed.floorReflection.planeY, 0.005f),
+                $"Bundled floor reflection metadata must describe a square centered crop: min=({parsed.floorReflection.minimumX},{parsed.floorReflection.minimumZ}) inv=({parsed.floorReflection.inverseWidth},{parsed.floorReflection.inverseDepth}) y={parsed.floorReflection.planeY}.");
+
+            Texture2D source = EnsureSourceImport("RoomReflectionsHigh", "floor-feet.exr");
+            Check(source.width == source.height, $"Native floor-feet EXR must be square, got {source.width}x{source.height}.");
+            Color[] sourcePixels = source.GetPixels();
+            int sourceSize = source.width;
+            float sourceMetersPerTexel = 4f / sourceSize;
+            float cropWidthMeters = 1f / parsed.floorReflection.inverseWidth;
+            int cropWidthTexels = Mathf.RoundToInt(cropWidthMeters / sourceMetersPerTexel);
+            int cropStartX = Mathf.RoundToInt((parsed.floorReflection.minimumX + 2f) / sourceMetersPerTexel);
+            int cropStartZ = Mathf.RoundToInt((parsed.floorReflection.minimumZ + 2f) / sourceMetersPerTexel);
+            Check(cropStartX == cropStartZ && cropWidthTexels > 0 && cropWidthTexels % BakedFloorSize == 0,
+                $"Floor metadata crop must align to an integer box downsample: start=({cropStartX},{cropStartZ}) width={cropWidthTexels}.");
+            Check(cropStartX >= 0 && cropStartX + cropWidthTexels <= sourceSize,
+                $"Floor metadata crop escapes the source capture: start={cropStartX} width={cropWidthTexels} source={sourceSize}.");
+            int factor = cropWidthTexels / BakedFloorSize;
+
+            int minX = sourceSize;
+            int minZ = sourceSize;
+            int maxX = -1;
+            int maxZ = -1;
+            for (int y = 0; y < sourceSize; y++)
+            {
+                for (int x = 0; x < sourceSize; x++)
+                {
+                    if (sourcePixels[(y * sourceSize) + x].maxColorComponent <= 0.0001f)
+                        continue;
+                    minX = Mathf.Min(minX, x);
+                    maxX = Mathf.Max(maxX, x);
+                    minZ = Mathf.Min(minZ, y);
+                    maxZ = Mathf.Max(maxZ, y);
+                }
+            }
+
+            Check(maxX >= 0, "Native floor source has no nonzero texels above the bake threshold.");
+            int sourceMargin = factor * 4;
+            Check(minX >= cropStartX + sourceMargin
+                && minZ >= cropStartZ + sourceMargin
+                && maxX < cropStartX + cropWidthTexels - sourceMargin
+                && maxZ < cropStartZ + cropWidthTexels - sourceMargin,
+                $"Floor crop must contain all nonzero texels with four output texels of black margin: source x=[{minX},{maxX}] z=[{minZ},{maxZ}] crop start={cropStartX} width={cropWidthTexels} margin={sourceMargin}.");
+
+            var expected = new Color[BakedFloorSize * BakedFloorSize];
+            float brightest = 0f;
+            int brightestIndex = 0;
+            for (int y = 0; y < BakedFloorSize; y++)
+            {
+                for (int x = 0; x < BakedFloorSize; x++)
+                {
+                    Color sum = new(0f, 0f, 0f, 0f);
+                    for (int dy = 0; dy < factor; dy++)
+                    {
+                        for (int dx = 0; dx < factor; dx++)
+                            sum += sourcePixels[((cropStartZ + (y * factor) + dy) * sourceSize) + cropStartX + (x * factor) + dx];
+                    }
+
+                    int index = (y * BakedFloorSize) + x;
+                    expected[index] = sum / (factor * factor);
+                    if (expected[index].maxColorComponent > brightest)
+                    {
+                        brightest = expected[index].maxColorComponent;
+                        brightestIndex = index;
+                    }
+                }
+            }
+
+            RenderTexture rt = new(BakedFloorSize, BakedFloorSize, 0, RenderTextureFormat.ARGBFloat, RenderTextureReadWrite.Linear);
             RenderTexture mip = new(4, 4, 0, RenderTextureFormat.ARGBFloat, RenderTextureReadWrite.Linear);
             RenderTexture previous = RenderTexture.active;
             try
             {
                 Graphics.Blit(floor, rt);
                 RenderTexture.active = rt;
-                Texture2D copy = new(1024, 1024, TextureFormat.RGBAFloat, false, true);
-                copy.ReadPixels(new Rect(0f, 0f, 1024f, 1024f), 0, 0);
+                Texture2D copy = new(BakedFloorSize, BakedFloorSize, TextureFormat.RGBAFloat, false, true);
+                copy.ReadPixels(new Rect(0f, 0f, BakedFloorSize, BakedFloorSize), 0, 0);
                 copy.Apply();
                 Color[] copied = copy.GetPixels();
                 Object.DestroyImmediate(copy);
-                Color[] expected = source.GetPixels();
-                int nonzero = 0;
-                float brightest = 0f;
-                int brightestIndex = 0;
-                for (int index = 0; index < expected.Length; index++)
-                {
-                    float peak = expected[index].maxColorComponent;
-                    if (peak > 0f)
-                        nonzero++;
-                    if (peak > brightest)
-                    {
-                        brightest = peak;
-                        brightestIndex = index;
-                    }
-                }
-
-                int compared = 0;
                 for (int index = 0; index < expected.Length; index += 97)
                 {
                     float tolerance = Mathf.Max(expected[index].r, expected[index].g, expected[index].b) / 256f + 0.002f;
                     Check(Close(copied[index], expected[index], tolerance), $"Baked floor texel {index} sampled {copied[index]:F4} expected {expected[index]:F4} tolerance {tolerance:F4}.");
-                    compared++;
                 }
 
-                Check(nonzero > 0, "Native floor source has no nonzero texels.");
+                Check(brightest > 0f, "Cropped floor expectation has no nonzero texels.");
                 float brightestTolerance = brightest / 256f + 0.002f;
                 Check(Close(copied[brightestIndex], expected[brightestIndex], brightestTolerance), $"Baked floor brightest texel {expected[brightestIndex]:F4} sampled {copied[brightestIndex]:F4}.");
+                for (int y = 0; y < BakedFloorSize; y++)
+                {
+                    for (int x = 0; x < BakedFloorSize; x++)
+                    {
+                        if (x >= 4 && x < BakedFloorSize - 4 && y >= 4 && y < BakedFloorSize - 4)
+                            continue;
+                        Check(expected[(y * BakedFloorSize) + x].maxColorComponent <= 0.0001f, $"Baked floor crop margin must stay black at output texel {x}/{y}.");
+                    }
+                }
 
                 Graphics.Blit(floor, mip);
                 RenderTexture.active = mip;
@@ -280,17 +418,7 @@ namespace ChromaGLS.FerrofluidBundle
                 Object.DestroyImmediate(mip);
             }
 
-            TextAsset manifest = bundle.LoadAsset<TextAsset>("assets/generated/room-reflections.json");
-            Check(manifest != null, "Baked room-reflections.json manifest missing from bundle.");
-            FloorReflectionManifest parsed = JsonUtility.FromJson<FloorReflectionManifest>(manifest.text);
-            Check(parsed != null && parsed.floorReflection != null, "Bundled manifest is missing the floorReflection object.");
-            Check(Mathf.Approximately(parsed.floorReflection.minimumX, -2f)
-                && Mathf.Approximately(parsed.floorReflection.minimumZ, -2f)
-                && Mathf.Approximately(parsed.floorReflection.inverseWidth, 0.25f)
-                && Mathf.Approximately(parsed.floorReflection.inverseDepth, 0.25f)
-                && Mathf.Approximately(parsed.floorReflection.planeY, 0.005f),
-                $"Bundled floor reflection metadata diverged from the capture: min=({parsed.floorReflection.minimumX},{parsed.floorReflection.minimumZ}) inv=({parsed.floorReflection.inverseWidth},{parsed.floorReflection.inverseDepth}) y={parsed.floorReflection.planeY}.");
-            Debug.Log("[FerrofluidBakedRoomReflectionValidation] floor: 1024x11mips RGB9e5 GPU-only, source content + brightest match, minified nonblack, manifest bounds (-2,-2,0.25,0.25) y=0.005 verified.");
+            Debug.Log($"[FerrofluidBakedRoomReflectionValidation] floor: 512x10mips RGB9e5 GPU-only, cropped source content + brightest match, black margin, minified nonblack, manifest bounds ({parsed.floorReflection.minimumX},{parsed.floorReflection.minimumZ},{parsed.floorReflection.inverseWidth},{parsed.floorReflection.inverseDepth}) y=0.005 verified.");
         }
 
         // Maps a source texel to its camera ray: capture cameras face each FaceForward

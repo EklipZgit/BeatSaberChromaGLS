@@ -95,6 +95,56 @@ internal sealed class FerrofluidViscousMaterialTests
         Assert.That(impact.y, Is.EqualTo(1000f + rest.y).Within(0.0002f));
     }
 
+    [Test]
+    public void FluidImpulseDecompositionSeparatesSteadySupportGravityFromDynamicImpulses()
+    {
+        Type simulation = DeformationType.Assembly.GetType("ChromaGLS.Settings.FerrofluidGpuSimulation", true)!;
+        MethodInfo accelerationMethod = simulation.GetMethod("EvaluatePrimitiveFluidAcceleration", BindingFlags.Static | BindingFlags.NonPublic)!;
+        MethodInfo impulseMethod = simulation.GetMethod("EvaluatePrimitiveFluidImpulseAcceleration", BindingFlags.Static | BindingFlags.NonPublic)!;
+        Type physics = Assembly.Load("ChromaGLS").GetType("ChromaGLS.Settings.FerrofluidGrabPhysics", true)!;
+        float gravityMagnitude = (float)physics.GetField("GravityMagnitude", BindingFlags.Static | BindingFlags.NonPublic)!.GetRawConstantValue()!;
+
+        Vector3 EvaluateAcceleration(Vector3 acceleration) => (Vector3)accelerationMethod.Invoke(null, [acceleration])!;
+        (Vector3 impulse, float steadyGravity) EvaluateImpulse(Vector3 acceleration)
+        {
+            object?[] arguments = [acceleration, 0f];
+            Vector3 impulse = (Vector3)impulseMethod.Invoke(null, arguments)!;
+            return (impulse, (float)arguments[1]!);
+        }
+
+        Vector3[] cases =
+        [
+            Vector3.zero,
+            Vector3.down * gravityMagnitude,
+            new Vector3(12f, 1000f, -7f),
+            Vector3.down * (2f * gravityMagnitude),
+            Vector3.down * (0.5f * gravityMagnitude),
+        ];
+        (Vector3 impulse, float steadyGravity)[] expected =
+        [
+            (Vector3.zero, 0.025f * gravityMagnitude),
+            (Vector3.zero, 0f),
+            (new Vector3(12f, 1000f, -7f), 0.025f * gravityMagnitude),
+            (Vector3.down * gravityMagnitude, 0f),
+            (Vector3.zero, 0.025f * 0.5f * gravityMagnitude),
+        ];
+
+        for (int index = 0; index < cases.Length; index++)
+        {
+            (Vector3 impulse, float steadyGravity) = EvaluateImpulse(cases[index]);
+            Assert.That(impulse.x, Is.EqualTo(expected[index].impulse.x).Within(0.00001f), $"case {index} impulse x");
+            Assert.That(impulse.y, Is.EqualTo(expected[index].impulse.y).Within(0.00001f), $"case {index} impulse y");
+            Assert.That(impulse.z, Is.EqualTo(expected[index].impulse.z).Within(0.00001f), $"case {index} impulse z");
+            Assert.That(steadyGravity, Is.EqualTo(expected[index].steadyGravity).Within(0.00001f), $"case {index} steady gravity");
+
+            Vector3 recombined = impulse + (Vector3.up * steadyGravity);
+            Vector3 acceleration = EvaluateAcceleration(cases[index]);
+            Assert.That(recombined.x, Is.EqualTo(acceleration.x).Within(0.00001f), $"case {index} recombined x");
+            Assert.That(recombined.y, Is.EqualTo(acceleration.y).Within(0.00001f), $"case {index} recombined y");
+            Assert.That(recombined.z, Is.EqualTo(acceleration.z).Within(0.00001f), $"case {index} recombined z");
+        }
+    }
+
     private static object CreateSettings()
     {
         Type type = DeformationType.GetNestedType("DeformationSettings", BindingFlags.NonPublic)!;

@@ -69,6 +69,8 @@ namespace ChromaGLS.Settings
         // The support bulge follows the spike spring's response curve at twice the speed.
         private const float BulgeSpringTimeScale = 2f;
 
+        internal static readonly Vector4 DefaultTorusReflectionShadow = new(0.30f, 0.20f, 0f, 0f);
+
         internal const float FluidSpinDeformationAmplitude = 0.015f;
         private const float FluidSpinSpringFrequency = 16f;
         private const float FluidSpinAxisFollowRate = 18f;
@@ -89,6 +91,7 @@ namespace ChromaGLS.Settings
         private static readonly int ReflectivityId = Shader.PropertyToID("_Reflectivity");
         private static readonly int BaseColorId = Shader.PropertyToID("_FerrofluidBaseColor");
         private static readonly int ReflectionStrengthsId = Shader.PropertyToID("_FerrofluidReflectionStrengths");
+        private static readonly int TorusReflectionShadowId = Shader.PropertyToID("_TorusReflectionShadow");
         private static readonly int ThinFilmStrengthId = Shader.PropertyToID("_FerrofluidThinFilmStrength");
         private static readonly int ThinFilmAngleRateId = Shader.PropertyToID("_ThinFilmAngleRate");
 
@@ -251,6 +254,7 @@ namespace ChromaGLS.Settings
         private Vector3 _pendingPrimitiveLinearVelocity;
         private Vector3 _pendingPrimitiveAngularVelocity;
         private Vector3 _pendingLinearKick;
+        private float _steadyPrimitiveFluidGravity;
         private Vector3 _pendingAngularKick;
         private bool _usesPhysicsImpulse;
         private bool _primitiveManualHold;
@@ -265,6 +269,8 @@ namespace ChromaGLS.Settings
         private bool _sphereCompressionEnabled;
         private float _absSourceWorldScale = 1f;
         private float _shadowDeformationPerScale = 1f;
+        private Bounds _torusLocalBounds;
+        private bool _hasTorusLocalBounds;
 
         internal Mesh SurfaceMesh => _surfaceMesh;
 
@@ -374,6 +380,9 @@ namespace ChromaGLS.Settings
 
             _surfaceMaterial.SetFloat(SurfaceShapeModeId, (float)shape);
             RecordSnapshotFloat(_surfaceMaterial, SurfaceShapeModeId, (float)shape);
+            Vector4 torusReflectionShadow = EvaluateTorusReflectionShadow(shape);
+            _surfaceMaterial.SetVector(TorusReflectionShadowId, torusReflectionShadow);
+            RecordSnapshotVector(_surfaceMaterial, TorusReflectionShadowId, torusReflectionShadow);
             if (_simulationMaterial != null)
             {
                 _stateA = CreateRenderTexture("ChromaGLS Ferrofluid State A", _particleTextureSize, FilterMode.Point, TextureWrapMode.Repeat, randomWrite: true);
@@ -408,7 +417,12 @@ namespace ChromaGLS.Settings
                 _heightMap = CreateHeightMap(EvaluateHeightMapSize(initialConfig));
 
                 // Point filtering preserves candidate IDs. The shader handles torus wrapping explicitly.
-                int candidateMapSize = shape == FerrofluidSurfaceShape.Torus ? CoarseCandidateMapSize : PrimitiveCandidateMapSize;
+                bool useTorusComputeCandidates = shape == FerrofluidSurfaceShape.Torus
+                    && SystemInfo.supportsComputeShaders
+                    && resources.NeighborSlabShader != null;
+                int candidateMapSize = shape == FerrofluidSurfaceShape.Torus && !useTorusComputeCandidates
+                    ? CoarseCandidateMapSize
+                    : PrimitiveCandidateMapSize;
                 int candidateWidth = shape == FerrofluidSurfaceShape.Torus ? candidateMapSize : candidateMapSize * 3;
                 int candidateHeight = shape == FerrofluidSurfaceShape.Torus ? candidateMapSize : candidateMapSize * 2;
                 _coarseCandidates = CreateRenderTexture("ChromaGLS Ferrofluid Coarse Height Candidates", candidateWidth, FilterMode.Point, TextureWrapMode.Clamp, candidateHeight);
@@ -417,7 +431,7 @@ namespace ChromaGLS.Settings
                 _simulationMaterial.SetTexture(CoarseCandidateTextureId, _coarseCandidates);
                 RecordSnapshotTexture(_simulationMaterial, CoarseCandidateTextureId, _coarseCandidates);
                 ComputeShader? computeShader = null;
-                if (shape != FerrofluidSurfaceShape.Torus && SystemInfo.supportsComputeShaders && resources.NeighborSlabShader != null)
+                if (SystemInfo.supportsComputeShaders && resources.NeighborSlabShader != null)
                 {
                     _ownedComputeShader = UnityEngine.Object.Instantiate(resources.NeighborSlabShader);
                     _ownedComputeShader.name = $"ChromaGLS Ferrofluid Compute ({shape})";
@@ -442,11 +456,15 @@ namespace ChromaGLS.Settings
 
             _surfaceMaterial.SetInt(ParticleTextureSizeId, _particleTextureSize);
             RecordSnapshotInt(_surfaceMaterial, ParticleTextureSizeId, _particleTextureSize);
-            if (shape != FerrofluidSurfaceShape.Torus && _spikesAllowed)
+            if (_spikesAllowed)
             {
-                _siteSurface = CreateRenderTexture("ChromaGLS Ferrofluid Site Surface", _particleTextureSize, FilterMode.Point, TextureWrapMode.Clamp, randomWrite: true);
-                _restSurface = CreateRenderTexture("ChromaGLS Ferrofluid Rest Surface", _particleTextureSize, FilterMode.Point, TextureWrapMode.Clamp);
-                InitializeSiteKinematics();
+                if (shape != FerrofluidSurfaceShape.Torus)
+                {
+                    _siteSurface = CreateRenderTexture("ChromaGLS Ferrofluid Site Surface", _particleTextureSize, FilterMode.Point, TextureWrapMode.Clamp, randomWrite: true);
+                    _restSurface = CreateRenderTexture("ChromaGLS Ferrofluid Rest Surface", _particleTextureSize, FilterMode.Point, TextureWrapMode.Clamp);
+                    InitializeSiteKinematics();
+                }
+
                 CreatePrimitiveDeformationTextures();
                 _surfaceMaterial.EnableKeyword("FERROFLUID_CACHED_DEFORMATION");
             }
@@ -604,6 +622,9 @@ namespace ChromaGLS.Settings
                 Mathf.Max(1, Mathf.RoundToInt(FieldRows * axisScale)));
         }
 
+        internal static Vector4 EvaluateTorusReflectionShadow(FerrofluidSurfaceShape shape)
+            => shape == FerrofluidSurfaceShape.Torus ? DefaultTorusReflectionShadow : Vector4.zero;
+
         internal static float EvaluateShapeDensityScale(FerrofluidSurfaceShape shape, Config config)
         {
             if (shape == FerrofluidSurfaceShape.RoundedCube)
@@ -702,6 +723,18 @@ namespace ChromaGLS.Settings
                 FerrofluidSpikesEnabled = live.FerrofluidSpikesEnabled,
                 FerrofluidSpikeSpringStrength = live.FerrofluidSpikeSpringStrength,
                 FerrofluidSpikeSpringDamping = live.FerrofluidSpikeSpringDamping,
+                FerroAdaptiveMeshResolution = live.FerroAdaptiveMeshResolution,
+                FerroAdaptiveSmoothing = live.FerroAdaptiveSmoothing,
+                FerroSmoothingCloseWidth = live.FerroSmoothingCloseWidth,
+                FerroSmoothingCloseDistance = live.FerroSmoothingCloseDistance,
+                FerroSmoothingMediumDistance = live.FerroSmoothingMediumDistance,
+                FerroSmoothingFarDistance = live.FerroSmoothingFarDistance,
+                FerroCacheCloseDistance = live.FerroCacheCloseDistance,
+                FerroCacheMediumDistance = live.FerroCacheMediumDistance,
+                FerroCacheFarDistance = live.FerroCacheFarDistance,
+                FerroCacheCloseSize = live.FerroCacheCloseSize,
+                FerroCacheMediumSize = live.FerroCacheMediumSize,
+                FerroCacheFarSize = live.FerroCacheFarSize,
 
                 FerrofluidReflectivity = live.FerrofluidReflectivity,
                 FerrofluidBaseRed = live.FerrofluidBaseRed,
@@ -727,7 +760,7 @@ namespace ChromaGLS.Settings
                 GasConstant = 438f,
                 Viscosity = 9.8f,
 
-                SimulationSteps = 2,
+                SimulationSteps = 1,
                 MagnetRadius = 5.1f,
                 MagnetMaximumSlide = 4.1f,
                 MagnetSlideFraction = 0.5f,
@@ -1043,6 +1076,22 @@ namespace ChromaGLS.Settings
         internal void ApplyEnabledState(Config config)
         {
             InvalidateResolvedSurfaceTaps();
+            if (_shape == FerrofluidSurfaceShape.Torus)
+            {
+                _config.FerroAdaptiveMeshResolution = config.FerroAdaptiveMeshResolution;
+                _config.FerroAdaptiveSmoothing = config.FerroAdaptiveSmoothing;
+                _config.FerroSmoothingCloseWidth = config.FerroSmoothingCloseWidth;
+                _config.FerroSmoothingCloseDistance = config.FerroSmoothingCloseDistance;
+                _config.FerroSmoothingMediumDistance = config.FerroSmoothingMediumDistance;
+                _config.FerroSmoothingFarDistance = config.FerroSmoothingFarDistance;
+                _config.FerroCacheCloseDistance = config.FerroCacheCloseDistance;
+                _config.FerroCacheMediumDistance = config.FerroCacheMediumDistance;
+                _config.FerroCacheFarDistance = config.FerroCacheFarDistance;
+                _config.FerroCacheCloseSize = config.FerroCacheCloseSize;
+                _config.FerroCacheMediumSize = config.FerroCacheMediumSize;
+                _config.FerroCacheFarSize = config.FerroCacheFarSize;
+            }
+
             _renderEnabled = _shape != FerrofluidSurfaceShape.Torus || ShouldRun(config.FerrofluidBodyEnabled);
             float spikesEnabled = _spikesAllowed && config.FerrofluidSpikesEnabled ? 1f : 0f;
             _surfaceMaterial.SetFloat("_SpikesEnabled", spikesEnabled);
@@ -1084,7 +1133,7 @@ namespace ChromaGLS.Settings
             _renderer.enabled = _renderEnabled;
 
             // Point sampling skips the cache's separate bicubic filtering, so width 1 needs no bake targets.
-            ConfigureSurfaceNormals(_shape != FerrofluidSurfaceShape.Torus && spikesEnabled > 0f
+            ConfigureSurfaceNormals(spikesEnabled > 0f
                 && (_adaptiveSurfaceSmoothing || _manualSurfaceSmoothingWidth > 1));
             if (_deferPrimitiveNormals)
             {
@@ -1179,7 +1228,14 @@ namespace ChromaGLS.Settings
             RecordSnapshotFloat(_surfaceMaterial, MagnetHeightAmplificationId, heightAmplification);
             _bulgeAmplificationTarget = heightAmplification;
             ApplySecondaryMagnet(handPosition, handPointer, handStrength);
+            if (_spikesAllowed)
+                _deformationPending = true;
             AdvanceSimulation();
+            if (_spikesAllowed && !_deferPrimitiveNormals && _deformationPending)
+            {
+                RenderPrimitiveDeformation();
+                _deformationPending = false;
+            }
         }
 
         internal void UpdatePrimitiveFrame(
@@ -1232,13 +1288,13 @@ namespace ChromaGLS.Settings
             RecordSnapshotVector(_surfaceMaterial, MagnetOpeningDirectionId, Vector3.zero);
             _surfaceMaterial.SetFloat(MagnetOpeningStrengthId, 0f);
             RecordSnapshotFloat(_surfaceMaterial, MagnetOpeningStrengthId, 0f);
-            AdvanceSimulation();
             if (_spikesAllowed)
+                _deformationPending = true;
+            AdvanceSimulation();
+            if (_spikesAllowed && !_deferPrimitiveNormals && _deformationPending)
             {
-                if (_deferPrimitiveNormals)
-                    _deformationPending = true;
-                else
-                    RenderPrimitiveDeformation();
+                RenderPrimitiveDeformation();
+                _deformationPending = false;
             }
 
             if (!_deferPrimitiveNormals)
@@ -1268,6 +1324,8 @@ namespace ChromaGLS.Settings
             _lastSimulationAt = now;
             AdvancePrimitiveSimulation(elapsed);
         }
+
+        internal void SetPrimitiveFluidGravity(float gravity) => _steadyPrimitiveFluidGravity = gravity;
 
         internal void RecordPrimitivePhysicsImpulse(Vector3 linear, Vector3 angular)
         {
@@ -1353,6 +1411,8 @@ namespace ChromaGLS.Settings
                 _simulationMaterial!.SetFloat(SphereTransportStepScaleId, transportScale);
             }
 
+            Vector3 steadyStepKick = Vector3.down * (_steadyPrimitiveFluidGravity * primitiveStepSeconds);
+            Vector3 steadyTickKick = Vector3.down * (_steadyPrimitiveFluidGravity * (primitiveStepSeconds * stepCount));
             Vector3 sampledLinearKick = Vector3.zero;
             Vector3 linearAcceleration = Vector3.zero;
             Vector3 angularAcceleration = Vector3.zero;
@@ -1397,7 +1457,8 @@ namespace ChromaGLS.Settings
                             // The velocity jump comes from the resolved physics steps. Use a common angular
                             // speed for the frame transport so it only accounts for the continuing spin.
                             previousAngular = nextAngular;
-                            linearKick = globalStep == 0 ? inverseNext * (_pendingLinearKick * inverseScale) : Vector3.zero;
+                            Vector3 stepLinearKick = globalStep == 0 ? steadyStepKick + _pendingLinearKick : steadyStepKick;
+                            linearKick = inverseNext * (stepLinearKick * inverseScale);
                             Vector3 angularKick = globalStep == 0 ? inverseNext * _pendingAngularKick : Vector3.zero;
                             _simulationMaterial!.SetVector(PrimitiveAngularVelocityDeltaId, angularKick);
                             RecordSnapshotVector(_simulationMaterial!, PrimitiveAngularVelocityDeltaId, angularKick);
@@ -1417,7 +1478,8 @@ namespace ChromaGLS.Settings
                             RecordSnapshotVector(_surfaceMaterial, PrimitiveAngularVelocityId, localAngular);
                             if (_usesPhysicsImpulse)
                             {
-                                Vector3 heightLinearKick = tick == 0 ? inverseNext * (_pendingLinearKick * inverseScale) : Vector3.zero;
+                                Vector3 tickLinearKick = tick == 0 ? steadyTickKick + _pendingLinearKick : steadyTickKick;
+                                Vector3 heightLinearKick = inverseNext * (tickLinearKick * inverseScale);
                                 Vector3 heightAngularKick = tick == 0 ? inverseNext * _pendingAngularKick : Vector3.zero;
                                 _surfaceMaterial.SetVector(PrimitiveLinearVelocityDeltaId, heightLinearKick);
                                 RecordSnapshotVector(_surfaceMaterial, PrimitiveLinearVelocityDeltaId, heightLinearKick);
@@ -1453,14 +1515,15 @@ namespace ChromaGLS.Settings
                 }
 
                 float tickMilliseconds = primitive ? 1000f * primitiveStepSeconds * stepCount : SimulationDeltaTimeMilliseconds;
-                if (primitive && _deferPrimitiveNormals)
+                if (_deferPrimitiveNormals)
                 {
                     // Camera pre-cull renders the height map once for the visible frame; springs still advance every tick.
                     PrepareSurfaceState();
                     AdvanceSurfaceSprings(tickMilliseconds);
                     _heightMapPending = true;
+                    _deformationPending = true;
                 }
-                else if (!primitive || tick == tickCount - 1)
+                else if (tick == tickCount - 1)
                 {
                     RenderHeightMap(tickMilliseconds);
                 }
@@ -1550,10 +1613,19 @@ namespace ChromaGLS.Settings
         // impulses pass through unchanged. Hard upward impacts lose only the support term.
         internal static Vector3 EvaluatePrimitiveFluidAcceleration(Vector3 bodyAcceleration)
         {
+            Vector3 impulse = EvaluatePrimitiveFluidImpulseAcceleration(bodyAcceleration, out float steadyGravity);
+            return impulse + (Vector3.up * steadyGravity);
+        }
+
+        internal static Vector3 EvaluatePrimitiveFluidImpulseAcceleration(
+            Vector3 bodyAcceleration,
+            out float steadyGravityAcceleration)
+        {
             const float response = 0.025f;
             Vector3 specific = bodyAcceleration + (Vector3.up * FerrofluidGrabPhysics.GravityMagnitude);
             float support = Mathf.Clamp(specific.y, 0f, FerrofluidGrabPhysics.GravityMagnitude);
-            return specific - (Vector3.up * (support * (1f - response)));
+            steadyGravityAcceleration = support * response;
+            return specific - (Vector3.up * support);
         }
 
         // Keep arc-length order identical to the shader so saber interaction stays continuous around corners.
@@ -1683,8 +1755,9 @@ namespace ChromaGLS.Settings
             {
                 _siteSurface.Release();
                 UnityEngine.Object.Destroy(_siteSurface);
-                ReleasePrimitiveDeformationTextures();
             }
+
+            ReleasePrimitiveDeformationTextures();
 
             if (_restSurface != null)
             {
@@ -1783,6 +1856,50 @@ namespace ChromaGLS.Settings
             RecordSnapshotFloat(_surfaceMaterial, CurvedCanvasRadiusId, curvedCanvasRadius);
             _surfaceMaterial.SetFloat(HasCurvedCanvasId, hasCurvedCanvas ? 1f : 0f);
             RecordSnapshotFloat(_surfaceMaterial, HasCurvedCanvasId, hasCurvedCanvas ? 1f : 0f);
+            if (_shape == FerrofluidSurfaceShape.Torus)
+            {
+                float horizontalExtent = geometry.HalfExtents.x + RadialCenter + RadialRadius;
+                float verticalExtent = geometry.HalfExtents.y + RadialCenter + RadialRadius;
+                float depthExtent = rect.width / 6f;
+                Vector3 minimum = new(float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity);
+                Vector3 maximum = new(float.NegativeInfinity, float.NegativeInfinity, float.NegativeInfinity);
+                for (int corner = 0; corner < 8; corner++)
+                {
+                    Vector3 uncurved = new(
+                        rect.center.x + ((corner & 1) == 0 ? -horizontalExtent : horizontalExtent),
+                        rect.center.y + ((corner & 2) == 0 ? -verticalExtent : verticalExtent),
+                        (corner & 4) == 0 ? -depthExtent : depthExtent);
+                    Vector3 rendered = ChromaGlsRequirementEffect.TransformRenderedPoint(
+                        uncurved,
+                        rect,
+                        pivot,
+                        skew,
+                        hasCurvedCanvas,
+                        localToCurvedCanvas,
+                        curvedCanvasToLocal,
+                        curvedCanvasRadius);
+                    minimum = Vector3.Min(minimum, rendered);
+                    maximum = Vector3.Max(maximum, rendered);
+                }
+
+                float worldEnvelope = 2f * _shadowDeformationPerScale * Mathf.Abs(sourceWorldScale);
+                Vector3 worldScale = _renderer.transform.lossyScale;
+                Vector3 localEnvelope = new(
+                    worldEnvelope / Mathf.Max(Mathf.Abs(worldScale.x), 0.0001f),
+                    worldEnvelope / Mathf.Max(Mathf.Abs(worldScale.y), 0.0001f),
+                    worldEnvelope / Mathf.Max(Mathf.Abs(worldScale.z), 0.0001f));
+                minimum -= localEnvelope;
+                maximum += localEnvelope;
+                _torusLocalBounds = new Bounds((minimum + maximum) * 0.5f, maximum - minimum);
+                _hasTorusLocalBounds = true;
+                _configuredSurfaceMesh.bounds = _torusLocalBounds;
+                if (_primitiveLodMeshes != null)
+                {
+                    foreach (Mesh mesh in _primitiveLodMeshes)
+                        mesh.bounds = _torusLocalBounds;
+                }
+            }
+
             ApplyWorldScaleParameters(sourceWorldScale);
         }
 
@@ -1833,7 +1950,10 @@ namespace ChromaGLS.Settings
 
         private void AdvanceParticles(float deltaTimeMilliseconds, int integrationPass)
         {
-            if (integrationPass == 2 && _shape != FerrofluidSurfaceShape.Torus && TrySolvePrimitiveStepCompute(deltaTimeMilliseconds))
+            if (integrationPass == 2
+                && (_shape == FerrofluidSurfaceShape.Torus
+                    ? TrySolveTorusStepCompute(deltaTimeMilliseconds)
+                    : TrySolvePrimitiveStepCompute(deltaTimeMilliseconds)))
             {
                 return;
             }
@@ -1874,23 +1994,31 @@ namespace ChromaGLS.Settings
             if (!_spikesAllowed)
                 return;
 
-            if (_heightMapPending)
+            RenderTexture? previousActive = RenderTexture.active;
+            try
             {
-                if (_shape != FerrofluidSurfaceShape.Torus)
-                    Graphics.Blit(Texture2D.blackTexture, _siteBulge, _surfaceMaterial, 3);
+                if (_heightMapPending)
+                {
+                    if (_shape != FerrofluidSurfaceShape.Torus && _siteBulge != null)
+                        Graphics.Blit(Texture2D.blackTexture, _siteBulge, _surfaceMaterial, 3);
 
-                RenderCoarseCandidates();
-                if (_pendingHeightMapSize != 0)
-                    ResizePrimitiveHeightMap();
+                    RenderCoarseCandidates();
+                    if (_pendingHeightMapSize != 0)
+                        ResizePrimitiveHeightMap();
 
-                Graphics.Blit(Texture2D.blackTexture, _heightMap!, _simulationMaterial!, 3);
-                _heightMapPending = false;
+                    Graphics.Blit(Texture2D.blackTexture, _heightMap!, _simulationMaterial!, 3);
+                    _heightMapPending = false;
+                }
+
+                if (_deformationPending)
+                {
+                    RenderPrimitiveDeformation();
+                    _deformationPending = false;
+                }
             }
-
-            if (_deformationPending)
+            finally
             {
-                RenderPrimitiveDeformation();
-                _deformationPending = false;
+                RenderTexture.active = previousActive;
             }
         }
 
@@ -1898,7 +2026,7 @@ namespace ChromaGLS.Settings
         {
             InvalidateResolvedSurfaceTaps();
             PrepareSurfaceState();
-            if (_shape != FerrofluidSurfaceShape.Torus)
+            if (_shape != FerrofluidSurfaceShape.Torus && _siteBulge != null)
                 Graphics.Blit(Texture2D.blackTexture, _siteBulge, _surfaceMaterial, 3);
 
             RenderCoarseCandidates();
@@ -1906,6 +2034,11 @@ namespace ChromaGLS.Settings
                 ResizePrimitiveHeightMap();
             Graphics.Blit(Texture2D.blackTexture, _heightMap!, _simulationMaterial!, 3);
             AdvanceSurfaceSprings(deltaTimeMilliseconds);
+            if (!_deferPrimitiveNormals && _deformationPending && _siteDeformation != null)
+            {
+                RenderPrimitiveDeformation();
+                _deformationPending = false;
+            }
         }
 
         private void PrepareSurfaceState()
@@ -2018,16 +2151,21 @@ namespace ChromaGLS.Settings
                 RecordSnapshotTexture(_surfaceMaterial, SiteDeformationTextureId, _siteDeformation);
             }
 
-            _siteBulge = CreateRenderTexture("ChromaGLS Ferrofluid Site Bulge", _particleTextureSize, FilterMode.Point, TextureWrapMode.Clamp);
-            _surfaceMaterial.SetTexture(SiteBulgeTextureId, _siteBulge);
-            RecordSnapshotTexture(_surfaceMaterial, SiteBulgeTextureId, _siteBulge);
-            _simulationMaterial!.SetTexture(SiteBulgeTextureId, _siteBulge);
-            RecordSnapshotTexture(_simulationMaterial!, SiteBulgeTextureId, _siteBulge);
+            if (_siteSurface != null)
+            {
+                _siteBulge = CreateRenderTexture("ChromaGLS Ferrofluid Site Bulge", _particleTextureSize, FilterMode.Point, TextureWrapMode.Clamp);
+                _surfaceMaterial.SetTexture(SiteBulgeTextureId, _siteBulge);
+                RecordSnapshotTexture(_surfaceMaterial, SiteBulgeTextureId, _siteBulge);
+                _simulationMaterial!.SetTexture(SiteBulgeTextureId, _siteBulge);
+                RecordSnapshotTexture(_simulationMaterial!, SiteBulgeTextureId, _siteBulge);
+            }
         }
 
         private void RenderPrimitiveDeformation()
         {
             InvalidateResolvedSurfaceTaps();
+            _surfaceMaterial.SetMatrix(EffectObjectToWorldId, _renderer.transform.localToWorldMatrix);
+            RecordSnapshotMatrix(_surfaceMaterial, EffectObjectToWorldId, _renderer.transform.localToWorldMatrix);
 
             // Magnet positions change between simulation ticks, so refresh the shared site responses every presentation frame.
             Graphics.Blit(Texture2D.blackTexture, _siteDeformation, _surfaceMaterial, 2);
@@ -2039,10 +2177,15 @@ namespace ChromaGLS.Settings
             {
                 _siteDeformation.Release();
                 UnityEngine.Object.Destroy(_siteDeformation);
+                _siteDeformation = null;
             }
 
-            _siteBulge!.Release();
-            UnityEngine.Object.Destroy(_siteBulge);
+            if (_siteBulge != null)
+            {
+                _siteBulge.Release();
+                UnityEngine.Object.Destroy(_siteBulge);
+                _siteBulge = null;
+            }
         }
 
         // Keep this CPU spring calculation in sync with the height-spring shader.
@@ -2342,10 +2485,14 @@ namespace ChromaGLS.Settings
                 _restSurface!.Release();
                 UnityEngine.Object.Destroy(_restSurface);
                 _restSurface = CreateRenderTexture("ChromaGLS Ferrofluid Rest Surface", _particleTextureSize, FilterMode.Point, TextureWrapMode.Clamp);
-                ReleasePrimitiveDeformationTextures();
-                CreatePrimitiveDeformationTextures();
                 _surfaceMaterial.SetTexture(DensityPressureTextureId, _densityPressure!);
                 RecordSnapshotTexture(_surfaceMaterial, DensityPressureTextureId, _densityPressure!);
+            }
+
+            if (_siteDeformation != null || _siteBulge != null)
+            {
+                ReleasePrimitiveDeformationTextures();
+                CreatePrimitiveDeformationTextures();
             }
 
             _simulationMaterial!.SetInt(ParticleTextureSizeId, _particleTextureSize);

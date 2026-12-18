@@ -1260,12 +1260,26 @@ Shader "Hidden/ChromaGLS/FerrofluidSimulation"
         FERRO_ACCUM_PACKED(tile.packedIds1.w)
 #undef FERRO_ACCUM_PACKED
 
-        float3 center = _PrimitiveCandidateQueries[tileIndex];
-        float omittedLowerBound = tile.bounds.x - ((length(texelSurfacePosition - center) / tile.bounds.y) * _PrimitiveCellMetric * _HeightMapScale);
-        // The pairwise smooth minimum stays within one smoothing width of its nearest input.
-        // Two widths ensure that omitted sites cannot alter an earlier accumulation before the nearest site replaces it.
-        float supportRadius = 1.5 * _PrimitiveCellMetric * _HeightMapScale;
-        if (omittedLowerBound <= max(secondNearestDistance + (2.0 * _SmoothFactor), supportRadius))
+        bool exactFallbackNeeded;
+        if (_SurfaceShapeMode > 0.5)
+        {
+            float3 center = _PrimitiveCandidateQueries[tileIndex];
+            float omittedLowerBound = tile.bounds.x - ((length(texelSurfacePosition - center) / tile.bounds.y) * _PrimitiveCellMetric * _HeightMapScale);
+            // The pairwise smooth minimum stays within one smoothing width of its nearest input.
+            // Two widths ensure that omitted sites cannot alter an earlier accumulation before the nearest site replaces it.
+            float supportRadius = 1.5 * _PrimitiveCellMetric * _HeightMapScale;
+            exactFallbackNeeded = omittedLowerBound <= max(secondNearestDistance + (2.0 * _SmoothFactor), supportRadius);
+        }
+        else
+        {
+            float2 tileCenterPos = ((cell + 0.5) / _CoarseCandidateSize) * 2.0 - 1.0;
+            float metricRatio = min(1.0, surfaceMetric.x / max(tile.bounds.y, 0.0001));
+            float omittedLowerBound = (tile.bounds.x * metricRatio)
+                - (length(WrapFerrofluidDelta(position - tileCenterPos) * surfaceMetric) * _HeightMapScale);
+            exactFallbackNeeded = omittedLowerBound <= secondNearestDistance + (2.0 * _SmoothFactor);
+        }
+
+        if (exactFallbackNeeded)
         {
             resultDistance = 1.0;
             nearestDistance = 10000000000.0;

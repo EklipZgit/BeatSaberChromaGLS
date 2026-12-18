@@ -120,6 +120,10 @@ function Set-BeatSaberDevelopmentPlayer
             Restore-BeatSaberPlayerFiles -GameDirectory $GameDirectory -BackupDirectory $backupDirectory -Manifest $manifest
             Write-Host "Original Unity player restored: $GameDirectory"
         }
+        else
+        {
+            Write-Host "No saved original player backup found; leaving current player unchanged: $GameDirectory"
+        }
 
         return
     }
@@ -215,4 +219,51 @@ function Set-BeatSaberDevelopmentPlayer
 
     Write-Host "Unity $unityVersion Development Player installed: $GameDirectory"
     Write-Host "Original player backup: $backupDirectory"
+}
+
+function Invoke-BeatSaberUnityPlayerChange
+{
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [ValidateSet('Production', 'Development')]
+        [string]$Player,
+
+        [ValidateSet('1.29.1', '1.34.2', '1.37.1', '1.40.8', '1.42.1', '1.44.1', '1.44.2')]
+        [string]$Version = '1.44.1',
+
+        [string]$GameDirectory,
+
+        [string]$UnityEditorPath,
+
+        [switch]$CheckOnly
+    )
+
+    if ([string]::IsNullOrWhiteSpace($GameDirectory))
+    {
+        $envVarName = 'BEATSABER_' + $Version.Replace('.', '_')
+        $targetDirectory = [Environment]::GetEnvironmentVariable($envVarName, 'Process')
+        if ([string]::IsNullOrWhiteSpace($targetDirectory))
+        {
+            throw "Environment variable '$envVarName' is not set. Set it to your Beat Saber $Version installation root or pass -GameDirectory."
+        }
+    }
+    else
+    {
+        $targetDirectory = $GameDirectory
+    }
+
+    if ($Player -eq 'Production')
+    {
+        if ($CheckOnly)
+        {
+            throw '-CheckOnly is supported only with -Player Development.'
+        }
+
+        Set-BeatSaberDevelopmentPlayer -GameDirectory $targetDirectory -Restore
+    }
+    else
+    {
+        Set-BeatSaberDevelopmentPlayer -GameDirectory $targetDirectory -UnityEditorPath $UnityEditorPath -CheckOnly:$CheckOnly
+    }
 }

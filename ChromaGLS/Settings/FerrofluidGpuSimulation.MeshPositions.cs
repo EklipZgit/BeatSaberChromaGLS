@@ -10,6 +10,7 @@ namespace ChromaGLS.Settings
         private const string MeshPositionKeyword = "FERROFLUID_MESH_POSITIONS";
 
         private const int MeshPositionMinimumVertexCount = 257 * 257;
+        private const int TorusMeshPositionMinimumVertexCount = 65 * 65;
 
         private RenderTexture? _meshPositionTexture;
         private RenderTexture? _meshNormalTexture;
@@ -45,7 +46,10 @@ namespace ChromaGLS.Settings
                 EnsureResolvedSurfaceTaps();
 
             // Keep the full-size cache on the high-detail meshes.
-            if (_meshPositionCommands == null || (_spikesAllowed && !_useSurfaceNormals) || _surfaceMesh.vertexCount < MeshPositionMinimumVertexCount)
+            int minimumVertexCount = _shape == FerrofluidSurfaceShape.Torus
+                ? TorusMeshPositionMinimumVertexCount
+                : MeshPositionMinimumVertexCount;
+            if (_meshPositionCommands == null || (_spikesAllowed && !_useSurfaceNormals) || _surfaceMesh.vertexCount < minimumVertexCount)
             {
                 DisableMeshPositions();
                 return;
