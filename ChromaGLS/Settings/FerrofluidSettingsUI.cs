@@ -264,7 +264,7 @@ namespace ChromaGLS.Settings
         [UIValue("ferrofluid-thin-film-angle-rate")]
         public float FerrofluidThinFilmAngleRate
         {
-            get => _config.FerrofluidThinFilmAngleRate;
+            get => FerrofluidThinFilmSettings.EvaluateAngleRate(_config);
             set => Preview(config => config.FerrofluidThinFilmAngleRate = value);
         }
 
@@ -360,7 +360,7 @@ namespace ChromaGLS.Settings
         [UIValue("ferrofluid-lut-offset")]
         public float FerrofluidLutOffset
         {
-            get => _config.FerrofluidLutOffset;
+            get => FerrofluidThinFilmSettings.EvaluateLutOffset(_config, FerrofluidSurfaceShape.RoundedCube);
             set => Preview(config => config.FerrofluidLutOffset = value);
         }
 

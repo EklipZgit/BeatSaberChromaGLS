@@ -1069,7 +1069,7 @@ internal sealed class ParabolicFloorLightSettingsTests
                 element.Name.LocalName == "bool-setting" && (string?)element.Attribute("value") == "parabola-light-enabled");
             Assert.That(row, Is.Not.Null, $"{resource} needs the menu floor light toggle");
             Assert.That((string?)row!.Attribute("id"), Is.EqualTo("menu-floor-light-setting"));
-            Assert.That((string?)row.Attribute("text"), Is.EqualTo("Menu lights"));
+            Assert.That((string?)row.Attribute("text"), Is.EqualTo("Menu Lights"));
             Assert.That((string?)row.Attribute("apply-on-change"), Is.EqualTo("true"));
             Assert.That(row.Parent?.Name.LocalName, Is.EqualTo("settings-container"), "the row must sit directly in the settings container so its switch aligns with the other toggles");
 

@@ -54,16 +54,11 @@ namespace ChromaGLS.Settings
         private GameObject? _frameWidthHint;
 
         internal ParabolicFloorLightSettingsUI(Config config, ParabolicFloorLight light)
-            : this(config, light, null)
-        {
-        }
-
-        internal ParabolicFloorLightSettingsUI(Config config, ParabolicFloorLight light, FerrofluidReflectionDownloadUI? packUI)
         {
             _config = config;
             _light = light;
             _session = new MenuLightEditSession(light.Store, light.Preview, light.Restore, light.Synchronize);
-            _list = new MenuLightListView(_config, light, light.Store, OpenEditor, packUI);
+            _list = new MenuLightListView(_config, light, light.Store, OpenEditor);
             _fallback = light.Store.CreateDefault(MenuLightType.Parabola);
         }
 

@@ -21,6 +21,7 @@ namespace ChromaGLS.Settings
             destination.FerrofluidExposure = source.FerrofluidExposure;
             destination.FerrofluidLutScale = source.FerrofluidLutScale;
             destination.FerrofluidLutOffset = source.FerrofluidLutOffset;
+            destination.FerrofluidLutOffsetOverridden = source.FerrofluidLutOffsetOverridden;
             destination.FerrofluidReflectivity = source.FerrofluidReflectivity;
             destination.FerrofluidBaseRed = source.FerrofluidBaseRed;
             destination.FerrofluidBaseGreen = source.FerrofluidBaseGreen;
@@ -32,6 +33,7 @@ namespace ChromaGLS.Settings
             destination.FerrofluidParabolaReflectionSaturation = source.FerrofluidParabolaReflectionSaturation;
             destination.FerrofluidThinFilmStrength = source.FerrofluidThinFilmStrength;
             destination.FerrofluidThinFilmAngleRate = source.FerrofluidThinFilmAngleRate;
+            destination.FerrofluidThinFilmAngleRateOverridden = source.FerrofluidThinFilmAngleRateOverridden;
             destination.FerrofluidSpikeBaseSize = source.FerrofluidSpikeBaseSize;
             destination.FerrofluidSpikeHeightScale = source.FerrofluidSpikeHeightScale;
             destination.FerrofluidSpikeMoundCurvature = source.FerrofluidSpikeMoundCurvature;

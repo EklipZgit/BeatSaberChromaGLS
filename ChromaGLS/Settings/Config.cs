@@ -11,6 +11,9 @@ namespace ChromaGLS.Settings
     [UsedImplicitly(ImplicitUseTargetFlags.Members)]
     internal class Config
     {
+        private float _ferrofluidLutOffset = FerrofluidThinFilmSettings.LowPrimitiveLutOffset;
+        private float _ferrofluidThinFilmAngleRate = FerrofluidThinFilmSettings.LowAngleRate;
+
         public virtual bool Enabled { get; set; } = true;
 
         public virtual bool FerrofluidBorderEnabled { get; set; } = true;
@@ -28,6 +31,8 @@ namespace ChromaGLS.Settings
         public virtual ReflectionQuality ReflectionsQuality { get; set; } = ReflectionQuality.High;
 
         public virtual bool ReflectionsQualityInitialized { get; set; }
+
+        public virtual FerrofluidThinFilmBehavior FerrofluidThinFilmBehavior { get; set; } = FerrofluidThinFilmBehavior.Medium;
 
         public virtual bool FerrofluidReflectionMapsDeclined { get; set; }
 
@@ -51,7 +56,15 @@ namespace ChromaGLS.Settings
         public virtual float FerrofluidLutScale { get; set; } = 3f;
 
         [Ignore]
-        public virtual float FerrofluidLutOffset { get; set; } = 0.07f;
+        public virtual float FerrofluidLutOffset
+        {
+            get => _ferrofluidLutOffset;
+            set
+            {
+                _ferrofluidLutOffset = value;
+                FerrofluidLutOffsetOverridden = true;
+            }
+        }
 
         [Ignore]
         public virtual float FerrofluidReflectivity { get; set; } = 0.16f;
@@ -86,7 +99,15 @@ namespace ChromaGLS.Settings
         public virtual float FerrofluidThinFilmStrength { get; set; } = 1f;
 
         [Ignore]
-        public virtual float FerrofluidThinFilmAngleRate { get; set; } = 1f;
+        public virtual float FerrofluidThinFilmAngleRate
+        {
+            get => _ferrofluidThinFilmAngleRate;
+            set
+            {
+                _ferrofluidThinFilmAngleRate = value;
+                FerrofluidThinFilmAngleRateOverridden = true;
+            }
+        }
 
         [Ignore]
         public virtual float FerrofluidSpikeBaseSize { get; set; } = 5.3f;
@@ -126,7 +147,7 @@ namespace ChromaGLS.Settings
         public virtual float MagnetMaximumSlide { get; set; } = 4f;
 
         [Ignore]
-        public virtual float MagnetSlideFraction { get; set; } = 0.23f;
+        public virtual float MagnetSlideFraction { get; set; } = 0.18f;
 
         [Ignore]
         public virtual float MagnetSlideFalloffExponent { get; set; } = 0.85f;
@@ -385,5 +406,9 @@ namespace ChromaGLS.Settings
         public virtual int MenuLightDefaultsVersion { get; set; }
 
         public virtual float ParabolicFloorLightHdrGlowBrightness { get; set; } = ParabolicFloorLightSettings.FloorDefault.HdrGlowBrightness;
+
+        internal bool FerrofluidLutOffsetOverridden { get; set; }
+
+        internal bool FerrofluidThinFilmAngleRateOverridden { get; set; }
     }
 }

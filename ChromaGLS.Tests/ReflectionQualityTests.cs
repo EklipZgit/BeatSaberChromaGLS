@@ -1,8 +1,10 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.Serialization;
 using System.Xml.Linq;
 using IPA.Config;
 using IPA.Config.Stores;
@@ -196,32 +198,47 @@ public class ReflectionQualityTests
     }
 
     [Test]
-    public void QualityDropdownIsAtTheTopAndBindsThePersistentChoice()
+    public void QualityDropdownLivesInFidgetToysSectionAndBindsThePersistentChoice()
     {
-        using Stream markup = Plugin.GetManifestResourceStream("ChromaGLS.Settings.menu-lights.bsml")!;
-        XElement document = XElement.Load(markup);
-        XElement? dropdown = document.Descendants("dropdown-list-setting").FirstOrDefault();
-        Assert.That(dropdown, Is.Not.Null, "Menu Lights must expose Reflections Quality.");
-        Assert.That((string?)dropdown!.Attribute("text"), Is.EqualTo("Reflections Quality"));
-        Assert.That((string?)dropdown.Attribute("value"), Is.EqualTo("reflection-quality"));
-        Assert.That((string?)dropdown.Attribute("choices"), Is.EqualTo("reflection-quality-options"));
-        Assert.That((string?)dropdown.Attribute("apply-on-change"), Is.EqualTo("true"));
-        Assert.That(dropdown.ElementsBeforeSelf().Any(element => (string?)element.Attribute("id") == "add-light"), Is.False, "The quality control must precede Add Light.");
-        Assert.That(dropdown.Ancestors("scroll-view").Any(), Is.False, "Quality must stay outside the scrolling list.");
+        using Stream menuMarkup = Plugin.GetManifestResourceStream("ChromaGLS.Settings.menu-lights.bsml")!;
+        XElement menuDocument = XElement.Load(menuMarkup);
+        Assert.That(menuDocument.Descendants("dropdown-list-setting").Any(), Is.False, "Menu Lights must not own quality or thin-film dropdowns.");
+        XElement scroll = menuDocument.Descendants("scroll-view").Single();
+        Assert.That((string?)scroll.Attribute("preferred-height"), Is.EqualTo("54"));
+        Assert.That((string?)scroll.Attribute("min-height"), Is.EqualTo("54"));
+
+        foreach (string resource in new[] { "ChromaGLS.Settings.modifiers.bsml", "ChromaGLS.Settings.modifiers-minimal.bsml" })
+        {
+            using Stream markup = Plugin.GetManifestResourceStream(resource)!;
+            XElement document = XElement.Load(markup);
+            XElement container = document.Descendants("settings-container").Single();
+            List<XElement> children = container.Elements().ToList();
+            int qualityIndex = children.FindIndex(element => (string?)element.Attribute("id") == "reflection-quality-dropdown");
+            Assert.That(qualityIndex, Is.GreaterThan(0), resource + " must expose Reflection Quality.");
+            XElement quality = children[qualityIndex];
+            Assert.That((string?)quality.Attribute("text"), Is.EqualTo("Reflection Quality"));
+            Assert.That((string?)quality.Attribute("value"), Is.EqualTo("reflection-quality"));
+            Assert.That((string?)quality.Attribute("choices"), Is.EqualTo("reflection-quality-options"));
+            Assert.That((string?)quality.Attribute("apply-on-change"), Is.EqualTo("true"));
+            int sphereRow = children.FindIndex(element => element.DescendantsAndSelf().Any(child => (string?)child.Attribute("value") == "fluid-sphere-enabled"));
+            Assert.That(qualityIndex, Is.GreaterThan(sphereRow), "Reflection Quality must sit below the fidget switches.");
+            Assert.That((string?)children[qualityIndex + 1].Attribute("id"), Is.EqualTo("thin-film-behavior-dropdown"), "Thin Film must directly follow Reflection Quality.");
+        }
 
         object config = NewConfig();
         Type ownerType = RequiredType("ParabolicFloorLight");
         object owner = Activator.CreateInstance(ownerType, Instance, null, new[] { config }, null)!;
-        object store = ownerType.GetProperty("Store", Instance)!.GetValue(owner)!;
-        Type listType = RequiredType("MenuLightListView");
-        object list = Activator.CreateInstance(listType, Instance, null, new object[] { config, owner, store, (Action<string?>)(_ => { }) }, null)!;
-        PropertyInfo choices = FindBinding(listType, "reflection-quality-options");
-        string[] names = ((IEnumerable)choices.GetValue(list)!).Cast<object>().Select(value => value.ToString()!).ToArray();
+        Type settingsType = RequiredType("ChromaGLSSettingsUI");
+        object settings = FormatterServices.GetUninitializedObject(settingsType);
+        settingsType.GetField("_config", Instance)!.SetValue(settings, config);
+        settingsType.GetField("_parabolicFloorLight", Instance)!.SetValue(settings, owner);
+        PropertyInfo choices = FindBinding(settingsType, "reflection-quality-options");
+        string[] names = ((IEnumerable)choices.GetValue(settings)!).Cast<object>().Select(value => value.ToString()!).ToArray();
         Assert.That(names, Is.EqualTo(new[] { "None", "Low", "High", "Ultra" }));
-        PropertyInfo selection = FindBinding(listType, "reflection-quality");
-        Assert.That(selection.GetValue(list)!.ToString(), Is.EqualTo("High"));
+        PropertyInfo selection = FindBinding(settingsType, "reflection-quality");
+        Assert.That(selection.GetValue(settings)!.ToString(), Is.EqualTo("High"));
         SetQuality(config, "Low");
-        Assert.That(selection.GetValue(list)!.ToString(), Is.EqualTo("Low"), "The visible selection must read the persisted config, not a separate UI copy.");
+        Assert.That(selection.GetValue(settings)!.ToString(), Is.EqualTo("Low"), "The visible selection must read the persisted config, not a separate UI copy.");
     }
 
     [TestCase("None")]

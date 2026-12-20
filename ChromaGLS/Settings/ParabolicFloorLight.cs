@@ -410,6 +410,7 @@ namespace ChromaGLS.Settings
                 _reflectionCache.SetQuality(quality);
 
             FerrofluidRoomReflections.SetReflectionQuality(quality);
+            Plugin.ApplyFerrofluidSettings(_config);
             if (_reflectionCache != null)
                 _reflectionCache.Synchronize(Store.Lights, _savedMeshes, _enabled);
         }

@@ -1401,6 +1401,7 @@ internal sealed class FerrofluidToggleTests
                 || property.Name == "IgnoredPluginUpdateVersion"
                 || property.Name == "ReflectionsQuality"
                 || property.Name == "ReflectionsQualityInitialized"
+                || property.Name == "FerrofluidThinFilmBehavior"
                 || property.Name == "MenuLightsJson"
                 || property.Name == "MenuLightDefaultsVersion"
                 || property.Name.StartsWith("ParabolicFloorLight"))
@@ -1700,7 +1701,7 @@ internal sealed class FerrofluidToggleTests
             ("Viscosity", 8.7f),
             ("MagnetRadius", 5.6f),
             ("MagnetMaximumSlide", 4f),
-            ("MagnetSlideFraction", 0.23f),
+            ("MagnetSlideFraction", 0.18f),
             ("MagnetSlideFalloffExponent", 0.85f),
             ("MagnetElasticity", 82f),
             ("MagnetDamping", 6.8f),

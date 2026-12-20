@@ -10,18 +10,26 @@
       <horizontal horizontal-fit='Unconstrained' vertical-fit='Unconstrained' min-width='0' preferred-width='0' flexible-width='1' preferred-height='1' min-height='1' flexible-height='0'/>
       <primary-button id='reflection-maps-button' text='Reflection Maps' on-click='reflection-maps-open' preferred-width='30' min-width='30' preferred-height='6' min-height='6' flexible-width='0' flexible-height='0' horizontal-fit='Unconstrained' vertical-fit='Unconstrained' font-size='3'/>
     </horizontal>
-    <bool-setting id='menu-floor-light-setting' text='Menu lights' value='parabola-light-enabled' apply-on-change='true'
+    <bool-setting id='menu-floor-light-setting' text='Menu Lights' value='parabola-light-enabled' apply-on-change='true'
                       hover-hint='Enable the glowing floor light behind you in the main menu.'>
           <primary-button id='menu-floor-light-tweak' text='Tweak' on-click='parabola-open' preferred-width='18' preferred-height='6' horizontal-fit='Unconstrained' vertical-fit='Unconstrained' font-size='3'/>
         </bool-setting>
-    <bool-setting text='Enable Ferrofluid Fidget Cube' value='ferrofluid-cube-enabled' apply-on-change='true'
-                      hover-hint='Enable a cube of ferrofluid on the floor as a fidget toy in the main menu.'/>
-    <bool-setting text='Enable Ferrofluid Fidget Sphere' value='ferrofluid-sphere-enabled' apply-on-change='true'
-                      hover-hint='Enable a sphere of ferrofluid on the floor as a fidget toy in the main menu.'/>
-    <bool-setting text='Enable Fluid Fidget Cube' value='fluid-cube-enabled' apply-on-change='true'
-                      hover-hint='Add an extra spike-free fluid cube with the same physics on the left side behind the originals.'/>
-    <bool-setting text='Enable Fluid Fidget Sphere' value='fluid-sphere-enabled' apply-on-change='true'
-                      hover-hint='Add an extra spike-free fluid sphere with the same physics on the right side behind the originals.'/>
+    <horizontal min-height='2' preferred-height='2' flexible-height='0'/>
+    <text id='fidget-toys-header' text='Fidget Toys' bold='true' align='Left' font-size='4' preferred-height='6' min-height='6' flexible-height='0'/>
+    <horizontal spacing='4' horizontal-fit='Unconstrained' vertical-fit='Unconstrained' preferred-height='7' min-height='7' flexible-height='0' child-align='MiddleLeft' child-control-width='true' child-expand-width='true' child-control-height='true' child-expand-height='false'>
+      <bool-setting text='Ferro Cube' value='ferrofluid-cube-enabled' apply-on-change='true' min-width='0' preferred-width='0' flexible-width='1' preferred-height='7' min-height='7' font-size='3.5' font-size-min='2.5' font-size-max='3.5' word-wrapping='false' overflow-mode='Ellipsis' enable-auto-sizing='true'
+                    hover-hint='Enable a cube of ferrofluid on the floor as a fidget toy in the main menu.'/>
+      <bool-setting text='Fluid Cube' value='fluid-cube-enabled' apply-on-change='true' min-width='0' preferred-width='0' flexible-width='1' preferred-height='7' min-height='7' font-size='3.5' font-size-min='2.5' font-size-max='3.5' word-wrapping='false' overflow-mode='Ellipsis' enable-auto-sizing='true'
+                    hover-hint='Add an extra spike-free fluid cube with the same physics on the left side behind the originals.'/>
+    </horizontal>
+    <horizontal spacing='4' horizontal-fit='Unconstrained' vertical-fit='Unconstrained' preferred-height='7' min-height='7' flexible-height='0' child-align='MiddleLeft' child-control-width='true' child-expand-width='true' child-control-height='true' child-expand-height='false'>
+      <bool-setting text='Ferro Sphere' value='ferrofluid-sphere-enabled' apply-on-change='true' min-width='0' preferred-width='0' flexible-width='1' preferred-height='7' min-height='7' font-size='3.5' font-size-min='2.5' font-size-max='3.5' word-wrapping='false' overflow-mode='Ellipsis' enable-auto-sizing='true'
+                    hover-hint='Enable a sphere of ferrofluid on the floor as a fidget toy in the main menu.'/>
+      <bool-setting text='Fluid Sphere' value='fluid-sphere-enabled' apply-on-change='true' min-width='0' preferred-width='0' flexible-width='1' preferred-height='7' min-height='7' font-size='3.5' font-size-min='2.5' font-size-max='3.5' word-wrapping='false' overflow-mode='Ellipsis' enable-auto-sizing='true'
+                    hover-hint='Add an extra spike-free fluid sphere with the same physics on the right side behind the originals.'/>
+    </horizontal>
+    <dropdown-list-setting id='reflection-quality-dropdown' text='Reflection Quality' value='reflection-quality' choices='reflection-quality-options' apply-on-change='true' preferred-height='8' min-height='8' flexible-height='0'/>
+    <dropdown-list-setting id='thin-film-behavior-dropdown' text='Thin Film Interference Effect' hover-hint="How prominent the thin film interference effect (think 'soap bubble' or 'oily road in the rain') will be on the fidget toys." value='thin-film-behavior' choices='thin-film-behavior-options' apply-on-change='true' preferred-height='8' min-height='8' flexible-height='0' font-size='3.5' font-size-min='2.5' font-size-max='3.5' word-wrapping='false' overflow-mode='Ellipsis' enable-auto-sizing='true'/>
     <horizontal spacing='2' child-align='MiddleCenter' child-expand-width='false' preferred-height='8'>
       <primary-button id='ferro-tweak-button' text='TWEAK FERRO' on-click='ferro-open' preferred-width='26' preferred-height='8' font-size='3.5'/>
       <primary-button id='physics-tweak-button' text='TWEAK PHYSICS' on-click='physics-open' preferred-width='28' preferred-height='8' font-size='3.5'/>

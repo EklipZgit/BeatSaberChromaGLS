@@ -8,19 +8,21 @@ using NUnit.Framework;
 namespace ChromaGLS.Tests;
 
 // Pins the shipped menu-section markup on both tab variants: global toggles first,
-// then the Main Menu Tweaks section with Menu lights directly under its header,
-// the renamed fidget switches, and the action buttons last.
+// then the Main Menu Tweaks section with Menu Lights directly under its header,
+// the two-column fidget grid and effect dropdowns, and the action buttons last.
 [TestFixture]
 public class MenuSectionLayoutTests
 {
     private static readonly Assembly Plugin = Assembly.Load("ChromaGLS");
 
-    private static List<XElement> MenuChildren(string resource)
+    private static XElement MenuContainer(string resource)
     {
         using System.IO.Stream stream = Plugin.GetManifestResourceStream(resource)!;
         XElement root = XElement.Load(stream);
-        return root.Descendants("settings-container").Single().Elements().ToList();
+        return root.Descendants("settings-container").Single();
     }
+
+    private static List<XElement> MenuChildren(string resource) => MenuContainer(resource).Elements().ToList();
 
     [TestCase("ChromaGLS.Settings.modifiers.bsml", "Main Menu Tweaks")]
     [TestCase("ChromaGLS.Settings.modifiers-minimal.bsml", "Main Menu Toys")]
@@ -58,26 +60,41 @@ public class MenuSectionLayoutTests
         List<XElement> children = MenuChildren(resource);
         XElement menuLights = children.Single(e => e.Attribute("id")?.Value == "menu-floor-light-setting");
         int index = children.IndexOf(menuLights);
-        Assert.That(index, Is.EqualTo(4), "Menu lights must sit immediately under the Main Menu Tweaks header");
+        Assert.That(index, Is.EqualTo(4), "Menu Lights must sit immediately under the Main Menu Tweaks header");
+        Assert.That(menuLights.Attribute("text")!.Value, Is.EqualTo("Menu Lights"));
         Assert.That(menuLights.Attribute("value")!.Value, Is.EqualTo("parabola-light-enabled"));
         XElement tweak = menuLights.Descendants("primary-button").Single();
         Assert.That(tweak.Attribute("id")!.Value, Is.EqualTo("menu-floor-light-tweak"));
         Assert.That(tweak.Attribute("on-click")!.Value, Is.EqualTo("parabola-open"));
 
-        var expected = new (string Text, string Value)[]
-        {
-            ("Enable Ferrofluid Fidget Cube", "ferrofluid-cube-enabled"),
-            ("Enable Ferrofluid Fidget Sphere", "ferrofluid-sphere-enabled"),
-            ("Enable Fluid Fidget Cube", "fluid-cube-enabled"),
-            ("Enable Fluid Fidget Sphere", "fluid-sphere-enabled"),
-        };
-        for (int i = 0; i < expected.Length; i++)
-        {
-            XElement toggle = children[index + 1 + i];
-            Assert.That(toggle.Name.LocalName, Is.EqualTo("bool-setting"));
-            Assert.That(toggle.Attribute("text")!.Value, Is.EqualTo(expected[i].Text));
-            Assert.That(toggle.Attribute("value")!.Value, Is.EqualTo(expected[i].Value));
-        }
+        XElement spacer = children[index + 1];
+        Assert.That(spacer.Name.LocalName, Is.EqualTo("horizontal"));
+        Assert.That(spacer.Attribute("preferred-height")?.Value, Is.EqualTo("2"));
+        Assert.That(spacer.Attribute("min-height")?.Value, Is.EqualTo("2"));
+        Assert.That(spacer.Attribute("flexible-height")?.Value, Is.EqualTo("0"));
+
+        XElement header = children[index + 2];
+        Assert.That(header.Name.LocalName, Is.EqualTo("text"));
+        Assert.That(header.Attribute("id")?.Value, Is.EqualTo("fidget-toys-header"));
+        Assert.That(header.Attribute("text")?.Value, Is.EqualTo("Fidget Toys"));
+
+        AssertToggleRow(
+            children[index + 3],
+            ("Ferro Cube", "ferrofluid-cube-enabled"),
+            ("Fluid Cube", "fluid-cube-enabled"));
+        AssertToggleRow(
+            children[index + 4],
+            ("Ferro Sphere", "ferrofluid-sphere-enabled"),
+            ("Fluid Sphere", "fluid-sphere-enabled"));
+
+        XElement quality = children[index + 5];
+        Assert.That(quality.Name.LocalName, Is.EqualTo("dropdown-list-setting"));
+        Assert.That(quality.Attribute("id")?.Value, Is.EqualTo("reflection-quality-dropdown"));
+        Assert.That(quality.Attribute("text")?.Value, Is.EqualTo("Reflection Quality"));
+        XElement thinFilm = children[index + 6];
+        Assert.That(thinFilm.Name.LocalName, Is.EqualTo("dropdown-list-setting"));
+        Assert.That(thinFilm.Attribute("id")?.Value, Is.EqualTo("thin-film-behavior-dropdown"));
+        Assert.That(thinFilm.Attribute("text")?.Value, Is.EqualTo("Thin Film Interference Effect"));
     }
 
     [TestCase("ChromaGLS.Settings.modifiers.bsml", true)]
@@ -85,29 +102,30 @@ public class MenuSectionLayoutTests
     public void ActionButtonsSitBelowTheSwitches(string resource, bool tweakBuild)
     {
         List<XElement> children = MenuChildren(resource);
-        int lastSwitch = children.FindIndex(e => e.Attribute("value")?.Value == "fluid-sphere-enabled");
+        int lastFidgetControl = children.FindIndex(e => e.Attribute("id")?.Value == "thin-film-behavior-dropdown");
+        Assert.That(lastFidgetControl, Is.GreaterThan(0), "the thin-film dropdown is the last fidget control before the action rows");
         XElement header = children[3];
         XElement maps = header.Elements().Single(e => e.Attribute("id")?.Value == "reflection-maps-button");
         Assert.That(maps.Attribute("on-click")?.Value, Is.EqualTo("reflection-maps-open"), "the reflection-maps entry point stays in the header row");
-        bool mapsAfterSwitches = children.Skip(lastSwitch + 1)
+        bool mapsAfterFidgetControls = children.Skip(lastFidgetControl + 1)
             .SelectMany(row => row.DescendantsAndSelf())
             .Any(e => e.Attribute("id")?.Value == "reflection-maps-button");
-        Assert.That(mapsAfterSwitches, Is.False, "the reflection-maps button must not remain below the fidget switches");
+        Assert.That(mapsAfterFidgetControls, Is.False, "the reflection-maps button must not remain below the fidget controls");
         XElement updateButton = children[children.Count - 1];
         Assert.That(updateButton.Name.LocalName, Is.EqualTo("primary-button"));
         Assert.That(updateButton.Attribute("id")?.Value, Is.EqualTo("plugin-update-button"));
         Assert.That(updateButton.Attribute("on-click")?.Value, Is.EqualTo("plugin-update-open"));
-        Assert.That(children.Count - 1, Is.GreaterThan(lastSwitch), "the plugin update button stays below the fidget switches");
+        Assert.That(children.Count - 1, Is.GreaterThan(lastFidgetControl), "the plugin update button stays below the fidget controls");
         int tweakRow = children.FindIndex(row => row.DescendantsAndSelf().Any(e => e.Attribute("id")?.Value == "ferro-tweak-button"));
         if (tweakBuild)
         {
-            Assert.That(tweakRow, Is.EqualTo(children.Count - 2), "the ferro tweak action row stays below the switches and above the update button");
-            Assert.That(tweakRow, Is.GreaterThan(lastSwitch));
+            Assert.That(tweakRow, Is.EqualTo(children.Count - 2), "the ferro tweak action row stays below the fidget controls and above the update button");
+            Assert.That(tweakRow, Is.GreaterThan(lastFidgetControl));
         }
         else
         {
             Assert.That(tweakRow, Is.EqualTo(-1), "only the session-tuning variant has a ferro tweak button");
-            Assert.That(lastSwitch, Is.EqualTo(children.Count - 2), "the fluid sphere switch is the last row before the update button when no tweak row exists");
+            Assert.That(lastFidgetControl, Is.EqualTo(children.Count - 2), "the thin-film dropdown is the last row before the update button when no tweak row exists");
         }
     }
 
@@ -115,9 +133,32 @@ public class MenuSectionLayoutTests
     [TestCase("ChromaGLS.Settings.modifiers-minimal.bsml")]
     public void EverySettingBindingStaysUnique(string resource)
     {
-        List<XElement> children = MenuChildren(resource);
-        List<string> bindings = children.Select(e => e.Attribute("value")?.Value).Where(v => v != null).Cast<string>().ToList();
+        List<string> bindings = MenuContainer(resource).Descendants()
+            .Select(e => e.Attribute("value")?.Value)
+            .Where(v => v != null)
+            .Cast<string>()
+            .ToList();
         Assert.That(bindings.Distinct().Count(), Is.EqualTo(bindings.Count), "each menu setting must keep a unique config binding");
         CollectionAssert.Contains(bindings, "parabola-light-enabled");
+        CollectionAssert.Contains(bindings, "reflection-quality");
+        CollectionAssert.Contains(bindings, "thin-film-behavior");
+    }
+
+    private static void AssertToggleRow(XElement row, (string Text, string Value) left, (string Text, string Value) right)
+    {
+        Assert.That(row.Name.LocalName, Is.EqualTo("horizontal"));
+        List<XElement> toggles = row.Elements("bool-setting").ToList();
+        Assert.That(toggles.Count, Is.EqualTo(2));
+        AssertToggle(toggles[0], left);
+        AssertToggle(toggles[1], right);
+    }
+
+    private static void AssertToggle(XElement toggle, (string Text, string Value) expected)
+    {
+        Assert.That(toggle.Attribute("text")?.Value, Is.EqualTo(expected.Text));
+        Assert.That(toggle.Attribute("value")?.Value, Is.EqualTo(expected.Value));
+        Assert.That(toggle.Attribute("min-width")?.Value, Is.EqualTo("0"), "the toggle grid must override ToggleSettingTag's fixed preferred width");
+        Assert.That(toggle.Attribute("preferred-width")?.Value, Is.EqualTo("0"));
+        Assert.That(toggle.Attribute("flexible-width")?.Value, Is.EqualTo("1"));
     }
 }

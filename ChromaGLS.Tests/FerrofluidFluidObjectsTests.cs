@@ -29,8 +29,8 @@ internal sealed class FerrofluidFluidObjectsTests
             XElement bsml = LoadBsml(view);
             foreach ((string binding, string label) in new[]
             {
-                ("fluid-cube-enabled", "Enable Fluid Fidget Cube"),
-                ("fluid-sphere-enabled", "Enable Fluid Fidget Sphere"),
+                ("fluid-cube-enabled", "Fluid Cube"),
+                ("fluid-sphere-enabled", "Fluid Sphere"),
             })
             {
                 XElement? row = bsml.Descendants("bool-setting")

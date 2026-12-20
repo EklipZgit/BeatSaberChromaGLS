@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using BeatSaberMarkupLanguage.Attributes;
 using BeatSaberMarkupLanguage.Components;
 using BeatSaberMarkupLanguage.GameplaySetup;
@@ -19,7 +20,11 @@ namespace ChromaGLS.Settings
             false;
 #endif
 
+        private static readonly IList<object> ReflectionQualityOptions = new List<object> { ReflectionQuality.None, ReflectionQuality.Low, ReflectionQuality.High, ReflectionQuality.Ultra };
+        private static readonly IList<object> ThinFilmBehaviorOptions = new List<object> { FerrofluidThinFilmBehavior.Low, FerrofluidThinFilmBehavior.Medium, FerrofluidThinFilmBehavior.High };
+
         private readonly Config _config;
+        private readonly ParabolicFloorLight _parabolicFloorLight;
         private readonly ParabolicFloorLightSettingsUI _parabolaUI;
 #if FERROFLUID_TWEAKS
         private readonly FerrofluidSettingsUI _ferroUI;
@@ -35,6 +40,12 @@ namespace ChromaGLS.Settings
 
         [UIObject("plugin-update-button")]
         private GameObject? _pluginUpdateButton;
+
+        [UIComponent("reflection-quality-dropdown")]
+        private BeatSaberMarkupLanguage.Components.Settings.DropDownListSetting? _qualityDropdown;
+
+        [UIComponent("thin-film-behavior-dropdown")]
+        private BeatSaberMarkupLanguage.Components.Settings.DropDownListSetting? _thinFilmBehaviorDropdown;
 
         [UIComponent("menu-floor-light-setting")]
         private BeatSaberMarkupLanguage.Components.Settings.ToggleSetting _menuFloorLightSetting = null!;
@@ -68,10 +79,10 @@ namespace ChromaGLS.Settings
 #endif
         {
             _config = config;
-            _updateCheck = updateCheck;
+            _parabolicFloorLight = parabolicFloorLight;
             _packUI = packUI;
             _updateCheck = updateCheck;
-            _parabolaUI = new ParabolicFloorLightSettingsUI(config, parabolicFloorLight, packUI);
+            _parabolaUI = new ParabolicFloorLightSettingsUI(config, parabolicFloorLight);
 #if FERROFLUID_TWEAKS
             _ferroUI = new FerrofluidSettingsUI(config);
 #endif
@@ -89,6 +100,7 @@ namespace ChromaGLS.Settings
 #endif
             _ = InitializePluginUpdateButtonAsync();
             _packUI.StatusChanged += RefreshReflectionMapsButton;
+            _packUI.QualityChanged += HandleQualityChanged;
             SceneManager.sceneLoaded += HandleSceneLoaded;
             SceneManager.activeSceneChanged += HandleActiveSceneChanged;
             _ = InitializePluginUpdateButtonAsync();
@@ -175,6 +187,46 @@ namespace ChromaGLS.Settings
             set => _parabolaUI.SetEnabled(value);
         }
 
+        [UsedImplicitly]
+        [UIValue("reflection-quality-options")]
+        private IList<object> ReflectionQualityOptionValues => ReflectionQualityOptions;
+
+        [UsedImplicitly]
+        [UIValue("reflection-quality")]
+        private ReflectionQuality ReflectionQualityValue
+        {
+            get => _config.ReflectionsQuality;
+            set
+            {
+                if (_packUI != null && _ferrofluidPreviewAnchor != null)
+                    _packUI.RequestQuality(value, _ferrofluidPreviewAnchor);
+                else
+                    _parabolicFloorLight.SetReflectionQuality(value);
+
+                RefreshQuality();
+            }
+        }
+
+        [UsedImplicitly]
+        [UIValue("thin-film-behavior-options")]
+        private IList<object> ThinFilmBehaviorOptionValues => ThinFilmBehaviorOptions;
+
+        [UsedImplicitly]
+        [UIValue("thin-film-behavior")]
+        private FerrofluidThinFilmBehavior ThinFilmBehaviorValue
+        {
+            get => _config.FerrofluidThinFilmBehavior;
+            set
+            {
+                if (_config.FerrofluidThinFilmBehavior == value)
+                    return;
+
+                _config.FerrofluidThinFilmBehavior = value;
+                Plugin.ApplyFerrofluidSettings(_config);
+                RefreshThinFilmBehavior();
+            }
+        }
+
         internal bool PluginUpdateButtonVisible => _availableUpdate != null;
 
         internal string PluginUpdateButtonText => _availableUpdate == null ? "Update" : $"Update ({_availableUpdate.Version})";
@@ -221,6 +273,7 @@ namespace ChromaGLS.Settings
         {
             _disposed = true;
             _packUI.StatusChanged -= RefreshReflectionMapsButton;
+            _packUI.QualityChanged -= HandleQualityChanged;
             SceneManager.sceneLoaded -= HandleSceneLoaded;
             SceneManager.activeSceneChanged -= HandleActiveSceneChanged;
 #if FERROFLUID_TWEAKS
@@ -247,6 +300,8 @@ namespace ChromaGLS.Settings
             _menuSettingsScrollView.ScrollTo(0f, false);
             RefreshReflectionMapsButton();
             RefreshPluginUpdateButton();
+            RefreshQuality();
+            RefreshThinFilmBehavior();
 
             ParabolicFloorLightAnchorLifecycle parabolaLifecycle = _ferrofluidPreviewAnchor.gameObject.AddComponent<ParabolicFloorLightAnchorLifecycle>();
             parabolaLifecycle.Initialize(_parabolaUI);
@@ -296,6 +351,20 @@ namespace ChromaGLS.Settings
         {
             if (_reflectionMapsButton != null)
                 _reflectionMapsButton.SetActive(_packUI.NeedsDownload);
+        }
+
+        private void HandleQualityChanged(ReflectionQuality quality) => RefreshQuality();
+
+        private void RefreshQuality()
+        {
+            if (_qualityDropdown != null)
+                _qualityDropdown.ReceiveValue();
+        }
+
+        private void RefreshThinFilmBehavior()
+        {
+            if (_thinFilmBehaviorDropdown != null)
+                _thinFilmBehaviorDropdown.ReceiveValue();
         }
 
         internal static void ConfigureMenuViewport(RectTransform viewport)

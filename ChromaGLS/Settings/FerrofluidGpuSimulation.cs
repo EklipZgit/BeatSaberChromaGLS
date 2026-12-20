@@ -717,8 +717,10 @@ namespace ChromaGLS.Settings
         // Visibility, spike springs, and lighting controls still update live.
         internal static Config EvaluateTorusBaseline(Config live)
         {
-            return new Config
+            Config baseline = new()
             {
+                ReflectionsQuality = live.ReflectionsQuality,
+                FerrofluidThinFilmBehavior = live.FerrofluidThinFilmBehavior,
                 FerrofluidBodyEnabled = live.FerrofluidBodyEnabled,
                 FerrofluidSpikesEnabled = live.FerrofluidSpikesEnabled,
                 FerrofluidSpikeSpringStrength = live.FerrofluidSpikeSpringStrength,
@@ -750,7 +752,9 @@ namespace ChromaGLS.Settings
                 FerrofluidEmissionStrength = 0f,
                 FerrofluidExposure = 1f,
                 FerrofluidLutScale = 3f,
-                FerrofluidLutOffset = 0.13f,
+                FerrofluidLutOffset = live.FerrofluidLutOffsetOverridden
+                    ? live.FerrofluidLutOffset
+                    : FerrofluidThinFilmSettings.LowTorusLutOffset,
                 FerrofluidSpikeBaseSize = 2f,
                 FerrofluidSpikeHeightScale = 2.7f,
                 FerrofluidSpikeDensity = 0.45f,
@@ -785,6 +789,9 @@ namespace ChromaGLS.Settings
                 TiltReturnExponent = 0.92f,
                 InnerCornerFan = 0f,
             };
+            baseline.FerrofluidLutOffsetOverridden = live.FerrofluidLutOffsetOverridden;
+            baseline.FerrofluidThinFilmAngleRateOverridden = live.FerrofluidThinFilmAngleRateOverridden;
+            return baseline;
         }
 
         internal static Vector2 EvaluateSpikeShape(float baseSize, float heightScale)
@@ -1060,9 +1067,6 @@ namespace ChromaGLS.Settings
             RecordSnapshotFloat(_surfaceMaterial, "_Exposure", Mathf.Clamp(config.FerrofluidExposure, 0f, 2f));
             _surfaceMaterial.SetFloat(ThinFilmScaleId, Mathf.Clamp(config.FerrofluidLutScale, 0f, 4f));
             RecordSnapshotFloat(_surfaceMaterial, ThinFilmScaleId, Mathf.Clamp(config.FerrofluidLutScale, 0f, 4f));
-            _surfaceMaterial.SetFloat(ThinFilmOffsetId, Mathf.Clamp(config.FerrofluidLutOffset, -1f, 1f));
-            RecordSnapshotFloat(_surfaceMaterial, ThinFilmOffsetId, Mathf.Clamp(config.FerrofluidLutOffset, -1f, 1f));
-
             if (_shape != FerrofluidSurfaceShape.Torus)
                 BakePrimitiveHomes(densityLattice, surfaceRoundness, chartYawDegrees);
 
@@ -1120,10 +1124,14 @@ namespace ChromaGLS.Settings
                 Mathf.Clamp01(config.FerrofluidParabolaReflectionSaturation));
             _surfaceMaterial.SetVector(ReflectionStrengthsId, strengths);
             RecordSnapshotVector(_surfaceMaterial, ReflectionStrengthsId, strengths);
+            float thinFilmOffset = Mathf.Clamp(FerrofluidThinFilmSettings.EvaluateLutOffset(config, _shape), -1f, 1f);
+            _surfaceMaterial.SetFloat(ThinFilmOffsetId, thinFilmOffset);
+            RecordSnapshotFloat(_surfaceMaterial, ThinFilmOffsetId, thinFilmOffset);
             _surfaceMaterial.SetFloat(ThinFilmStrengthId, Mathf.Clamp01(config.FerrofluidThinFilmStrength));
             RecordSnapshotFloat(_surfaceMaterial, ThinFilmStrengthId, Mathf.Clamp01(config.FerrofluidThinFilmStrength));
-            _surfaceMaterial.SetFloat(ThinFilmAngleRateId, Mathf.Clamp(config.FerrofluidThinFilmAngleRate, 0f, 4f));
-            RecordSnapshotFloat(_surfaceMaterial, ThinFilmAngleRateId, Mathf.Clamp(config.FerrofluidThinFilmAngleRate, 0f, 4f));
+            float thinFilmAngleRate = Mathf.Clamp(FerrofluidThinFilmSettings.EvaluateAngleRate(config), 0f, 4f);
+            _surfaceMaterial.SetFloat(ThinFilmAngleRateId, thinFilmAngleRate);
+            RecordSnapshotFloat(_surfaceMaterial, ThinFilmAngleRateId, thinFilmAngleRate);
 
             _manualSurfaceSmoothingWidth = _shape == FerrofluidSurfaceShape.Torus
                 ? 4

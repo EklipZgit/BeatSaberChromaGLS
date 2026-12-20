@@ -19,6 +19,14 @@ internal static class Program
 
     private delegate int ObjectInstanceOffsetDelegate();
 
+    private delegate void ShaderKeywordDelegate(IntPtr keyword);
+
+    private delegate void ShaderGlobalFloatDelegate(int nameId, float value);
+
+    private delegate void ShaderGlobalVectorDelegate(int nameId, IntPtr value);
+
+    private delegate void ShaderGlobalTextureDelegate(int nameId, IntPtr texture);
+
     // Quaternion factories and axis-angle queries are engine icalls; the grab physics math exercises
     // them, so the host provides managed equivalents rather than declaring the tests GPU-only.
     private delegate void AngleAxisDelegate(float angle, ref Vector3 axis, out Quaternion ret);
@@ -39,6 +47,10 @@ internal static class Program
 
     private static readonly PropertyToIDDelegate PropertyToIDStub = _ => System.Threading.Interlocked.Increment(ref _nextPropertyId);
     private static readonly ObjectInstanceOffsetDelegate ObjectInstanceOffsetStub = () => 0;
+    private static readonly ShaderKeywordDelegate ShaderKeywordStub = _ => { };
+    private static readonly ShaderGlobalFloatDelegate ShaderGlobalFloatStub = (_, _) => { };
+    private static readonly ShaderGlobalVectorDelegate ShaderGlobalVectorStub = (_, _) => { };
+    private static readonly ShaderGlobalTextureDelegate ShaderGlobalTextureStub = (_, _) => { };
     private static readonly AngleAxisDelegate AngleAxisStub = QuaternionShim.AngleAxis;
     private static readonly FromEulerRadDelegate FromEulerRadStub = QuaternionShim.FromEulerRad;
     private static readonly ToEulerRadDelegate ToEulerRadStub = QuaternionShim.ToEulerRad;
@@ -93,6 +105,14 @@ internal static class Program
             RegisterInternalCall("UnityEngine.Shader::PropertyToID", PropertyToIDStub);
             RegisterInternalCall("UnityEngine.Shader::PropertyToID_Injected", PropertyToIDStub);
             RegisterInternalCall("UnityEngine.Object::GetOffsetOfInstanceIDInCPlusPlusObject", ObjectInstanceOffsetStub);
+            RegisterInternalCall("UnityEngine.Shader::EnableKeyword", ShaderKeywordStub);
+            RegisterInternalCall("UnityEngine.Shader::DisableKeyword", ShaderKeywordStub);
+            RegisterInternalCall("UnityEngine.Shader::EnableKeyword_Injected", ShaderKeywordStub);
+            RegisterInternalCall("UnityEngine.Shader::DisableKeyword_Injected", ShaderKeywordStub);
+            RegisterInternalCall("UnityEngine.Shader::SetGlobalFloatImpl", ShaderGlobalFloatStub);
+            RegisterInternalCall("UnityEngine.Shader::SetGlobalVectorImpl_Injected", ShaderGlobalVectorStub);
+            RegisterInternalCall("UnityEngine.Shader::SetGlobalTextureImpl", ShaderGlobalTextureStub);
+            RegisterInternalCall("UnityEngine.Shader::SetGlobalTextureImpl_Injected", ShaderGlobalTextureStub);
             RegisterInternalCall("UnityEngine.Quaternion::AngleAxis_Injected", AngleAxisStub);
             RegisterInternalCall("UnityEngine.Quaternion::Internal_FromEulerRad_Injected", FromEulerRadStub);
             RegisterInternalCall("UnityEngine.Quaternion::Internal_ToEulerRad_Injected", ToEulerRadStub);

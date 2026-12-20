@@ -3,13 +3,12 @@
         <horizontal spacing='2' pad-right='24' preferred-height='8' min-height='8' flexible-height='0' child-control-width='true' child-expand-width='false' child-control-height='true' child-expand-height='false'>
             <text text='Menu lights' font-size='5' font-style='Bold' preferred-width='0' flexible-width='1'/>
         </horizontal>
-        <dropdown-list-setting id='reflection-quality-dropdown' text='Reflections Quality' value='reflection-quality' choices='reflection-quality-options' apply-on-change='true' preferred-height='8' min-height='8' flexible-height='0'/>
         <horizontal preferred-height='7' min-height='7' flexible-height='0' child-align='MiddleLeft' child-control-width='true' child-expand-width='false' child-control-height='true' child-expand-height='false'>
             <button id='add-light' text='Add Light' on-click='light-add' preferred-width='30' preferred-height='7' flexible-width='0'/>
             <button id='default-floor-light' text='Default Floor' on-click='light-default' preferred-width='32' preferred-height='7' flexible-width='0' font-size='3'/>
             <button id='default-raised-light' text='Default Upper' on-click='light-default-raised' preferred-width='32' preferred-height='7' flexible-width='0' font-size='3'/>
         </horizontal>
-        <scroll-view preferred-height='45' min-height='45' flexible-height='0'>
+        <scroll-view preferred-height='54' min-height='54' flexible-height='0'>
             <vertical id='menu-light-rows' preferred-width='96' spacing='1' horizontal-fit='PreferredSize' vertical-fit='PreferredSize' child-align='UpperCenter' child-control-width='true' child-expand-width='true' child-control-height='true' child-expand-height='false'/>
         </scroll-view>
     </vertical>
