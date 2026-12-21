@@ -71,12 +71,22 @@ namespace ChromaGLS.HarmonyPatches
 #endif
         };
 
-        private static readonly Dictionary<EaseType, Func<float, float>> AdditionalNativeCurves = CreateAdditionalNativeCurves();
+#if !PRE_V1_37_1
+        private static readonly Func<float, float>?[] NativeColorCurves = CreateNativeColorCurves();
 
-        internal static bool TryGetAdditionalNativeEasing(EaseType ease, out Func<float, float> easing)
+        internal static bool TryGetNativeColorEasing(EaseType ease, out Func<float, float>? easing)
         {
-            return AdditionalNativeCurves.TryGetValue(ease, out easing);
+            int index = (int)ease;
+            if ((uint)index < (uint)NativeColorCurves.Length)
+            {
+                easing = NativeColorCurves[index];
+                return easing != null;
+            }
+
+            easing = null;
+            return false;
         }
+#endif
 
         internal static bool TryGetCustomEasing(object? raw, out Func<float, float>? easing) =>
             TryGetEasing(raw, out easing, false);
@@ -145,16 +155,30 @@ namespace ChromaGLS.HarmonyPatches
 
         }
 
-        private static Dictionary<EaseType, Func<float, float>> CreateAdditionalNativeCurves()
+#if !PRE_V1_37_1
+        private static Func<float, float>?[] CreateNativeColorCurves()
         {
-            Dictionary<EaseType, Func<float, float>> result = new();
-            for (int id = 4; id <= 18; id++)
+            int maxIndex = 0;
+            foreach (KeyValuePair<int, ColorCurve> pair in Curves)
             {
-                result.Add(Curves[id].NativeType, Curves[id].Evaluate);
+                if (pair.Key != 0 && (int)pair.Value.NativeType > maxIndex)
+                {
+                    maxIndex = (int)pair.Value.NativeType;
+                }
+            }
+
+            Func<float, float>?[] result = new Func<float, float>?[maxIndex + 1];
+            foreach (KeyValuePair<int, ColorCurve> pair in Curves)
+            {
+                if (pair.Key != 0)
+                {
+                    result[(int)pair.Value.NativeType] = pair.Value.Evaluate;
+                }
             }
 
             return result;
         }
+#endif
 
 #if V1_29_1
         // These Beat Saber curves are absent from 1.29.1 and intentionally overshoot at the endpoints.

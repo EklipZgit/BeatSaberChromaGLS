@@ -24,6 +24,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Content Include="Fixtures\**\*" CopyToOutputDirectory="PreserveNewest" />
     <PackageReference Include="NUnit" Version="3.13.3" />
     <PackageReference Include="NUnitLite" Version="3.13.3" />
     <!-- DispatchProxy ships outside the net48 BCL, so the easing-test interface proxies need the compat package. -->

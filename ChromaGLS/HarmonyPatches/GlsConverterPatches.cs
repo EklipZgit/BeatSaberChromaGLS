@@ -34,6 +34,11 @@ namespace ChromaGLS.HarmonyPatches
         private static readonly ConditionalWeakTable<LightColorBeatmapEventDataBox, BoxColorDistributionContext> _boxColorDistributionContexts
             = new();
 
+#if !PRE_V1_37_1 && PRE_V1_40_8
+        private static readonly ConditionalWeakTable<LightColorBeatmapEventDataBox, object> V4LightColorBoxes = new();
+        private static readonly object V4BoxMarker = new();
+#endif
+
         // Keep strobeColorEasing on Instant nodes, but apply it only when the light has an incoming transition.
         // Extend must still discard the predecessor's interval easing.
         private static readonly (string Key, bool RequiresTransition, Func<object?, bool> IsValid)[] EasingKeyRules =
@@ -166,6 +171,18 @@ namespace ChromaGLS.HarmonyPatches
                 GlsColorDistribution.BuildProgress(elementIds.ToArray(), distributionOrders.ToArray()));
         }
 
+#if !PRE_V1_37_1 && PRE_V1_40_8
+        [HarmonyPostfix]
+        [HarmonyPatch(typeof(BeatmapDataLoaderVersion4.LightColorEventBoxGroupConverter), "ConvertEvents")]
+        private static void MarkV4LightColorBox(BeatmapEventDataBox __result)
+        {
+            if (__result is LightColorBeatmapEventDataBox box)
+            {
+                V4LightColorBoxes.GetValue(box, _ => V4BoxMarker);
+            }
+        }
+#endif
+
         [HarmonyPostfix]
         [HarmonyPatch(typeof(LightColorBeatmapEventDataBox), "Unpack")]
 #if PRE_V1_42_1
@@ -186,6 +203,14 @@ namespace ChromaGLS.HarmonyPatches
             ref IEnumerable<BeatmapEventData> __result)
 #endif
         {
+#if !PRE_V1_37_1 && PRE_V1_40_8
+            if (V4LightColorBoxes.TryGetValue(__instance, out _))
+            {
+                UnwrapV4CustomLightColorEvents(__instance, groupBoxBeat, durationOrderIndex, maxBeat, output);
+                return;
+            }
+#endif
+
             bool hasEventMetadata = _boxEventMetadata.TryGetValue(
                 __instance,
                 out List<ColorEventMetadata> perEventData);
@@ -293,6 +318,53 @@ namespace ChromaGLS.HarmonyPatches
                 }
             }
         }
+
+#if !PRE_V1_37_1 && PRE_V1_40_8
+        private static void UnwrapV4CustomLightColorEvents(
+            LightColorBeatmapEventDataBox box,
+            float groupBoxBeat,
+            int durationOrderIndex,
+            float maxBeat,
+            List<BeatmapEventData> output)
+        {
+            IReadOnlyList<LightColorBaseData> baseData = box._lightColorBaseDataList;
+            int emittedCount = 0;
+            for (int i = 0; i < baseData.Count; i++)
+            {
+                float beat = groupBoxBeat + baseData[i].beat + (durationOrderIndex * box._beatStep);
+                if (beat < maxBeat)
+                {
+                    emittedCount++;
+                }
+            }
+
+            int outputStart = output.Count - emittedCount;
+            if (outputStart < 0)
+            {
+                return;
+            }
+
+            for (int i = outputStart; i < output.Count; i++)
+            {
+                if (output[i] is not CustomLightColorBeatmapEventData customEvent)
+                {
+                    continue;
+                }
+
+                output[i] = new LightColorBeatmapEventData(
+                    customEvent.time,
+                    customEvent.groupId,
+                    customEvent.elementId,
+                    customEvent.usePreviousValue,
+                    customEvent.easeType,
+                    customEvent.colorType,
+                    customEvent.brightness,
+                    customEvent.strobeBeatFrequency,
+                    customEvent.strobeBrightness,
+                    customEvent.strobeFade);
+            }
+        }
+#endif
 
         // CopyColorDataFrom runs after the per-light predecessor is linked, including across boxes.
         // Rebuild customData on each call so changing the predecessor cannot leave old keys behind.

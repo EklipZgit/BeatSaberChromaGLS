@@ -37,7 +37,7 @@ namespace ChromaGLS.HarmonyPatches
         {
             // Transition easing belongs to this light's next event, including when that event comes from another box.
             LightColorBeatmapEventData? nextEventData = currentEventData.nextSameTypeEventData as LightColorBeatmapEventData;
-            TryGetColorEasing(nextEventData, out Func<float, float>? intervalEase);
+            TryGetColorEasing(nextEventData, out Func<float, float>? intervalEase, out bool isNativeColorEase);
 
             // colorEasing and strobeColorEasing describe the incoming transition.
             // strobeEasing controls the active event's pulse fade, even without a transition.
@@ -56,10 +56,40 @@ namespace ChromaGLS.HarmonyPatches
             float? toStrobePulseWidth = hasColorTween && nextEventData != null
                 ? ResolveStrobePulseWidth(nextEventData)
                 : fromStrobePulseWidth;
-            if (intervalEase != null || colorEase != null || strobeColorEase != null || fadeEase != null || hsv
-                || fromStrobePulseWidth.HasValue || toStrobePulseWidth.HasValue)
+            bool alignFadeInStrobePhase = false;
+            if (hasColorTween
+                && nextEventData != null
+                && currentEventData.strobeBeatFrequency <= 0
+                && GetStrobeFade(currentEventData)
+                && !(ResolveStrobeInterval(currentEventData) is > 0f)
+                && (nextEventData.strobeBeatFrequency > 0 || ResolveStrobeInterval(nextEventData) is > 0f))
             {
-                ColorEasingStates[__instance] = new ColorEasingState(intervalEase, colorEase, strobeColorEase, fadeEase, hsv, fromStrobePulseWidth, toStrobePulseWidth);
+                GlsConverterPatches.TryGetColorDistributionContext(
+                    currentEventData,
+                    out GlsConverterPatches.EventColorDistributionContext? currentColorDistributionContext);
+                GlsConverterPatches.TryGetColorDistributionContext(
+                    nextEventData,
+                    out GlsConverterPatches.EventColorDistributionContext? nextColorDistributionContext);
+                alignFadeInStrobePhase = !IsNativeInterval(
+                    currentEventData,
+                    nextEventData,
+                    currentColorDistributionContext,
+                    nextColorDistributionContext);
+            }
+
+            if (intervalEase != null || colorEase != null || strobeColorEase != null || fadeEase != null || hsv
+                || fromStrobePulseWidth.HasValue || toStrobePulseWidth.HasValue || alignFadeInStrobePhase)
+            {
+                ColorEasingStates[__instance] = new ColorEasingState(
+                    intervalEase,
+                    colorEase,
+                    strobeColorEase,
+                    fadeEase,
+                    hsv,
+                    fromStrobePulseWidth,
+                    toStrobePulseWidth,
+                    linearStrobeBrightness: isNativeColorEase,
+                    alignFadeInStrobePhase: alignFadeInStrobePhase);
             }
             else
             {
@@ -99,9 +129,13 @@ namespace ChromaGLS.HarmonyPatches
                 : Color.LerpUnclamped(normal, strobe, fade);
 
         // Events created outside the V3 deserializer still need the transition check.
-        private static bool TryGetColorEasing(LightColorBeatmapEventData? eventData, out Func<float, float>? easing)
+        private static bool TryGetColorEasing(LightColorBeatmapEventData? eventData, out Func<float, float>? easing) =>
+            TryGetColorEasing(eventData, out easing, out _);
+
+        private static bool TryGetColorEasing(LightColorBeatmapEventData? eventData, out Func<float, float>? easing, out bool isNativeColorEase)
         {
             easing = null;
+            isNativeColorEase = false;
             if (eventData == null)
             {
                 return false;
@@ -114,11 +148,25 @@ namespace ChromaGLS.HarmonyPatches
             }
 
 #if !PRE_V1_37_1
-            return GlsEasingRuntimePatch.TryGetAdditionalNativeEasing(eventData.easeType, out easing);
-#else
-            return false;
+            if (GlsEasingRuntimePatch.TryGetNativeColorEasing(eventData.easeType, out easing))
+            {
+                isNativeColorEase = true;
+                return true;
+            }
 #endif
+
+            return false;
         }
+
+        private static bool IsNativeInterval(
+            LightColorBeatmapEventData currentEventData,
+            LightColorBeatmapEventData? nextEventData,
+            GlsConverterPatches.EventColorDistributionContext? currentContext,
+            GlsConverterPatches.EventColorDistributionContext? nextContext) =>
+            currentEventData is not ICustomData
+            && nextEventData is not ICustomData
+            && currentContext == null
+            && nextContext == null;
 
         private static bool PermitsIntervalEase(LightColorBeatmapEventData eventData)
         {
@@ -292,7 +340,8 @@ namespace ChromaGLS.HarmonyPatches
 
             bool customStrobe = StrobeColorStates.TryGetValue(__instance, out StrobeColorState? state) && state.RequiresCustomRendering;
             bool strobeFadeOverride = hasStrobe && ____strobeFade && easingState.StrobeFade != null;
-            bool alignStrobePhase = NeedsFadeInPhaseAlignment(____fromStrobeFrequency, ____toStrobeFrequency, ____strobeFade);
+            bool alignStrobePhase = easingState.AlignFadeInStrobePhase
+                && NeedsFadeInPhaseAlignment(____fromStrobeFrequency, ____toStrobeFrequency, ____strobeFade);
             if (!customStrobe && !hasEasing && !strobeFadeOverride && !hsv && !alignStrobePhase && !easingState.HasStrobePulseWidth)
             {
                 return true;
@@ -312,13 +361,14 @@ namespace ChromaGLS.HarmonyPatches
                 return false;
             }
 
+            float strobeBrightnessT = easingState.LinearStrobeBrightness ? t : intervalT;
             Color strobeColor = customStrobe
                 ? state!.GetColor(strobeColorT, intervalT, ____fromStrobeBrightness, ____toStrobeBrightness, hsv)
                 : WithAlpha(
                     hsv
                         ? LerpTrueHsv(normalFrom, normalTo, strobeColorT)
                         : Color.LerpUnclamped(normalFrom, normalTo, strobeColorT),
-                    Mathf.LerpUnclamped(____fromStrobeBrightness, ____toStrobeBrightness, intervalT));
+                    Mathf.LerpUnclamped(____fromStrobeBrightness, ____toStrobeBrightness, strobeBrightnessT));
             float strobePulseWidth = easingState.GetStrobePulseWidth(t);
             float duration = ____floatTween.duration;
             float elapsed = t * duration;
@@ -326,7 +376,11 @@ namespace ChromaGLS.HarmonyPatches
                 ? elapsed * elapsed / (2f * duration)
                 : 0f;
             float phase = ((-____fromStrobeFrequency * elapsedHalf) + (____fromStrobeFrequency * elapsed) + (____toStrobeFrequency * elapsedHalf)) % 1f;
-            phase = AlignStartingStrobePhase(phase, ____fromStrobeFrequency, ____toStrobeFrequency, duration, ____strobeFade);
+            if (alignStrobePhase)
+            {
+                phase = AlignStartingStrobePhase(phase, ____fromStrobeFrequency, ____toStrobeFrequency, duration, ____strobeFade);
+            }
+
             // ApplyCustomColors gives a stopped strobe its normal color at that endpoint, so both pulse phases converge on it.
             if (____strobeFade)
             {
@@ -652,8 +706,9 @@ namespace ChromaGLS.HarmonyPatches
                 : currentStrobeColor;
             // At an endpoint with zero strobe frequency, use its normal RGBA for both pulse phases.
             // This makes the entire transition converge on the normal color without exposing an unused strobeColor or sb.
-            bool collapseFromStrobe = hasTween && fromStrobeFrequency <= 0f;
-            bool collapseToStrobe = hasTween && toStrobeFrequency <= 0f;
+            bool isNativeInterval = IsNativeInterval(currentEventData, nextEventData, currentColorDistributionContext, nextColorDistributionContext);
+            bool collapseFromStrobe = !isNativeInterval && hasTween && fromStrobeFrequency <= 0f;
+            bool collapseToStrobe = !isNativeInterval && hasTween && toStrobeFrequency <= 0f;
             if (collapseFromStrobe)
             {
                 currentStrobeColor = WithAlpha(normalFromColor, 1f);
@@ -860,12 +915,15 @@ namespace ChromaGLS.HarmonyPatches
                     + (____fromStrobeFrequency * elapsed)
                     + (____toStrobeFrequency * elapsedHalf),
                     1f);
-                phase = AlignStartingStrobePhase(
-                    phase,
-                    ____fromStrobeFrequency,
-                    ____toStrobeFrequency,
-                    duration,
-                    state is { Fade: true });
+                if (easingState.AlignFadeInStrobePhase)
+                {
+                    phase = AlignStartingStrobePhase(
+                        phase,
+                        ____fromStrobeFrequency,
+                        ____toStrobeFrequency,
+                        duration,
+                        state is { Fade: true });
+                }
 
                 float strobeColorT = GetTrackProgress(easingState.StrobeColor, outputT, intervalT);
                 Color strobeColor = colorState is { RequiresCustomRendering: true } && state != null
@@ -1058,7 +1116,9 @@ namespace ChromaGLS.HarmonyPatches
                 Func<float, float>? strobeFade,
                 bool hsv,
                 float? fromStrobePulseWidth,
-                float? toStrobePulseWidth)
+                float? toStrobePulseWidth,
+                bool linearStrobeBrightness,
+                bool alignFadeInStrobePhase)
             {
                 Interval = interval;
                 Color = color;
@@ -1067,6 +1127,8 @@ namespace ChromaGLS.HarmonyPatches
                 Hsv = hsv;
                 FromStrobePulseWidth = fromStrobePulseWidth;
                 ToStrobePulseWidth = toStrobePulseWidth;
+                LinearStrobeBrightness = linearStrobeBrightness;
+                AlignFadeInStrobePhase = alignFadeInStrobePhase;
             }
 
             public Func<float, float>? Interval { get; }
@@ -1082,6 +1144,12 @@ namespace ChromaGLS.HarmonyPatches
             public float? FromStrobePulseWidth { get; }
 
             public float? ToStrobePulseWidth { get; }
+
+            // New OE color easings don't affect strobe brightness like CGLS ones do
+            public bool LinearStrobeBrightness { get; }
+
+            // New OE color easings behave different than CGLS strobe phase
+            public bool AlignFadeInStrobePhase { get; }
 
             public bool HasStrobePulseWidth => FromStrobePulseWidth.HasValue || ToStrobePulseWidth.HasValue;
 
