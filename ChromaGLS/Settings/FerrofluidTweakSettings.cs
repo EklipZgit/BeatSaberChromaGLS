@@ -72,6 +72,10 @@ namespace ChromaGLS.Settings
             destination.InnerCornerFan = source.InnerCornerFan;
             destination.FerrofluidSpikeSpringStrength = source.FerrofluidSpikeSpringStrength;
             destination.FerrofluidSpikeSpringDamping = source.FerrofluidSpikeSpringDamping;
+            destination.FerrofluidSpikeImpulseInwardGain = source.FerrofluidSpikeImpulseInwardGain;
+            destination.FerrofluidSpikeImpulseOutwardGain = source.FerrofluidSpikeImpulseOutwardGain;
+            destination.FerrofluidSpikeImpulseLateralGain = source.FerrofluidSpikeImpulseLateralGain;
+            destination.FerrofluidSpikeStretchCompression = source.FerrofluidSpikeStretchCompression;
             destination.FerrofluidPrimitiveSpikeSize = source.FerrofluidPrimitiveSpikeSize;
             destination.FerrofluidPrimitiveFlattenRadius = source.FerrofluidPrimitiveFlattenRadius;
             destination.FerrofluidPrimitiveFlattenExponent = source.FerrofluidPrimitiveFlattenExponent;

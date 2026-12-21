@@ -1329,11 +1329,15 @@ internal sealed class FerrofluidToggleTests
         Type configType = pluginAssembly.GetType("ChromaGLS.Settings.Config", throwOnError: true)!;
         Type simulationType = pluginAssembly.GetType("ChromaGLS.Settings.FerrofluidGpuSimulation", throwOnError: true)!;
         object config = Activator.CreateInstance(configType, nonPublic: true)!;
-        // The user pinned the spring defaults at strength 250 and damping 12, a damping ratio near 0.38 that keeps a deliberate elastic overshoot while still settling.
-        Assert.That(configType.GetProperty("FerrofluidSpikeSpringStrength")!.GetValue(config), Is.EqualTo(250f).Within(0.001f));
-        Assert.That(configType.GetProperty("FerrofluidSpikeSpringDamping")!.GetValue(config), Is.EqualTo(12f).Within(0.0001f));
+        // Default spring tuning (strength 245, damping 10, ~0.32 damping ratio) keeps elastic overshoot while still settling.
+        Assert.That(configType.GetProperty("FerrofluidSpikeSpringStrength")!.GetValue(config), Is.EqualTo(245f).Within(0.001f));
+        Assert.That(configType.GetProperty("FerrofluidSpikeSpringDamping")!.GetValue(config), Is.EqualTo(10f).Within(0.0001f));
+        Assert.That(configType.GetProperty("FerrofluidSpikeImpulseInwardGain")!.GetValue(config), Is.EqualTo(0.9f).Within(0.0001f));
+        Assert.That(configType.GetProperty("FerrofluidSpikeImpulseOutwardGain")!.GetValue(config), Is.EqualTo(0.9f).Within(0.0001f));
+        Assert.That(configType.GetProperty("FerrofluidSpikeImpulseLateralGain")!.GetValue(config), Is.EqualTo(0.6f).Within(0.0001f));
+        Assert.That(configType.GetProperty("FerrofluidSpikeStretchCompression")!.GetValue(config), Is.EqualTo(0.9f).Within(0.0001f));
 
-        // The CPU mirror of the spring pass must converge to a step target with finite velocity; the user's pinned profile (~0.38 damping ratio) permits a visible overshoot while a low-damping setting must still ring so the elastic slider keeps its purpose.
+        // The CPU mirror of the spring pass must converge to a step target with finite velocity; the default profile (~0.32 damping ratio) permits visible overshoot while low damping still rings.
         MethodInfo? integrate = simulationType.GetMethod("IntegrateSpikeSpringScale", BindingFlags.Static | BindingFlags.NonPublic);
         Assert.That(integrate, Is.Not.Null, "The spring update needs a shared CPU mirror so its stability is testable without a GPU.");
         float height = 0f;
@@ -1341,7 +1345,7 @@ internal sealed class FerrofluidToggleTests
         float peakOvershoot = 0f;
         for (int step = 0; step < 240; step++)
         {
-            Vector2 state = (Vector2)integrate!.Invoke(null, [height, velocity, 1f, 250f, 12f, 1f / 60f])!;
+            Vector2 state = (Vector2)integrate!.Invoke(null, [height, velocity, 1f, 245f, 10f, 1f / 60f])!;
             height = state.x;
             velocity = state.y;
             peakOvershoot = Mathf.Max(peakOvershoot, height - 1f);
@@ -1349,7 +1353,7 @@ internal sealed class FerrofluidToggleTests
         }
 
         Assert.That(height, Is.EqualTo(1f).Within(0.02f), "The spring must converge to the magnet's target height.");
-        Assert.That(peakOvershoot, Is.LessThan(0.45f), "The pinned spring profile sits at a damping ratio near 0.38, so a visible elastic overshoot is expected but runaway ringing is not.");
+        Assert.That(peakOvershoot, Is.LessThan(0.45f), "The pinned spring profile sits at a damping ratio near 0.32, so a visible elastic overshoot is expected but runaway ringing is not.");
 
         height = 0f;
         velocity = 0f;
@@ -1723,8 +1727,12 @@ internal sealed class FerrofluidToggleTests
             ("TiltRiseExponent", 1.81f),
             ("TiltReturnExponent", 0.92f),
             ("InnerCornerFan", 0f),
-            ("FerrofluidSpikeSpringStrength", 250f),
-            ("FerrofluidSpikeSpringDamping", 12f),
+            ("FerrofluidSpikeSpringStrength", 245f),
+            ("FerrofluidSpikeSpringDamping", 10f),
+            ("FerrofluidSpikeImpulseInwardGain", 0.9f),
+            ("FerrofluidSpikeImpulseOutwardGain", 0.9f),
+            ("FerrofluidSpikeImpulseLateralGain", 0.6f),
+            ("FerrofluidSpikeStretchCompression", 0.9f),
             ("FerrofluidSpikeMoundCurvature", 1.4f),
             ("FerrofluidSpikeHeightRadius", 0.31f),
             ("FerrofluidSpikeTiltRadius", 0.73f),

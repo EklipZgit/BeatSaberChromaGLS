@@ -40,6 +40,7 @@ namespace ChromaGLS.Settings
         private static readonly string[] SurfaceDeclaredVectorSnapshotProperties =
         {
             "_FerrofluidBaseColor", "_FerrofluidReflectionStrengths", "_FluidSpinDeformation", "_TorusReflectionShadow",
+            "_SpikeImpulseResponse",
         };
 
         private static readonly string[] SurfaceDeclaredTextureSnapshotProperties =
@@ -68,6 +69,7 @@ namespace ChromaGLS.Settings
             [Shader.PropertyToID("_SurfaceNormalLogicalSize")] = "_SurfaceNormalLogicalSize",
             [Shader.PropertyToID("_SpikeSpringStrength")] = "_SpikeSpringStrength",
             [Shader.PropertyToID("_SpikeSpringDamping")] = "_SpikeSpringDamping",
+            [Shader.PropertyToID("_SpikeImpulseResponse")] = "_SpikeImpulseResponse",
             [Shader.PropertyToID("_Reflectivity")] = "_Reflectivity",
             [Shader.PropertyToID("_FerrofluidBaseColor")] = "_FerrofluidBaseColor",
             [Shader.PropertyToID("_FerrofluidReflectionStrengths")] = "_FerrofluidReflectionStrengths",

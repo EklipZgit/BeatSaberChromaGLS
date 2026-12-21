@@ -66,7 +66,7 @@ namespace ChromaGLS.FerrofluidBundle
                         null,
                         new[] { typeof(Vector3), typeof(float), typeof(Vector3), typeof(Vector3), typeof(float) },
                         null)!
-                    .Invoke(new object[] { Vector3.zero, 3f, new Vector3(0f, 0f, -2f), Vector3.forward, 0f });
+                    .Invoke(new object[] { Vector3.zero, 5f, new Vector3(0f, 0f, -2f), Vector3.forward, 0f });
                 context.Material = new PhysicsMaterial("depth validation")
                 {
                     dynamicFriction = 0.4f,
@@ -172,8 +172,8 @@ namespace ChromaGLS.FerrofluidBundle
             float depthB = Vector3.Dot(Target(context, body) - attach.transform.position, attach.transform.forward);
             float rateB = StepDistance(context, body, attach, 10) / 0.2f;
             AssertTrue(
-                Mathf.Abs(rateA - 0.75f) < 0.05f && Mathf.Abs(rateB - 0.75f) < 0.05f && Mathf.Abs(rateA - rateB) < 0.02f,
-                $"post-ramp rate must stay at constant arm's-length speed regardless of depth (rateA={rateA:F3} depthA={depthA:F3} rateB={rateB:F3} depthB={depthB:F3})");
+                Mathf.Abs(rateA - 3f) < 0.05f && Mathf.Abs(rateB - 3f) < 0.05f && Mathf.Abs(rateA - rateB) < 0.02f,
+                $"post-ramp rate must stay at 3 m/s regardless of depth (rateA={rateA:F3} depthA={depthA:F3} rateB={rateB:F3} depthB={depthB:F3})");
             ReleaseAndCleanup(context, body, attach);
         }
 
@@ -230,7 +230,7 @@ namespace ChromaGLS.FerrofluidBundle
             GameObject attach2 = AcquireTop(context, body, Quaternion.identity);
             context.SetGrabDepthInput.Invoke(body, new object[] { 1f });
             float fresh = StepDistance(context, body, attach2, 5);
-            AssertTrue(fresh < 0.02f, $"reacquire must restart the depth ramp (got {fresh:F4} in 5 ticks)");
+            AssertTrue(Mathf.Abs(fresh - 0.057f) < 0.005f, $"reacquire must restart the depth ramp (got {fresh:F4} in 5 ticks)");
             ReleaseAndCleanup(context, body, attach2);
             context.Resources.Add(attach);
         }

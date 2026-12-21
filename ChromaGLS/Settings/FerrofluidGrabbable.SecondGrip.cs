@@ -141,12 +141,16 @@ namespace ChromaGLS.Settings
 
         private void SampleSecondaryGrabTarget(float deltaTime, float sampleTime)
         {
+            Vector3 previousRawTarget = _secondaryRawTarget;
             _secondaryRawTarget = _secondaryAttachTransform!.TransformPoint(_secondaryGrabOffset);
             _secondaryPreviousTarget = _secondarySmoothedTarget;
-            _secondarySmoothedTarget = FerrofluidGrabPhysics.TrackGrabTarget(_secondaryPreviousTarget, _secondaryRawTarget, deltaTime);
+            _secondarySmoothedTarget = _secondaryHistory.RecordAverage(
+                previousRawTarget,
+                _secondaryRawTarget,
+                sampleTime,
+                deltaTime);
             _secondarySampleTime = sampleTime;
             _secondarySampleDeltaTime = deltaTime;
-            _secondaryHistory.Record(_secondaryPreviousTarget, _secondarySmoothedTarget, sampleTime, deltaTime);
         }
 
         private Vector3 CalculateSecondaryTarget(float sampleTime)

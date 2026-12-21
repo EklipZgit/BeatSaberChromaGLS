@@ -28,14 +28,15 @@ public class ReflectionQualityTests
         Assert.That(Get(config, "ReflectionsQualityInitialized"), Is.EqualTo(false));
     }
 
-    [TestCase(0, "None")]
-    [TestCase(512, "None")]
-    [TestCase(1023, "None")]
-    [TestCase(1024, "Low")]
-    [TestCase(1536, "Low")]
-    [TestCase(2047, "Low")]
-    [TestCase(2048, "High")]
+    [TestCase(0, "Low")]
+    [TestCase(512, "Low")]
+    [TestCase(2048, "Low")]
+    [TestCase(3072, "Low")]
+    [TestCase(3073, "High")]
+    [TestCase(4096, "High")]
     [TestCase(8192, "High")]
+    [TestCase(8193, "Ultra")]
+    [TestCase(12288, "Ultra")]
     public void FirstRunUsesStrictGraphicsMemoryBoundaries(int megabytes, string expected)
     {
         object config = NewConfig();
@@ -68,7 +69,7 @@ public class ReflectionQualityTests
     {
         object config = NewConfig();
         Initialize(config, () => 512);
-        Assert.That(Get(config, "ReflectionsQuality").ToString(), Is.EqualTo("None"));
+        Assert.That(Get(config, "ReflectionsQuality").ToString(), Is.EqualTo("Low"));
         SetQuality(config, "High");
         Initialize(config, () => throw new AssertionException("Restart must retain the user's override, even on the same small GPU."));
         Assert.That(Get(config, "ReflectionsQuality").ToString(), Is.EqualTo("High"));

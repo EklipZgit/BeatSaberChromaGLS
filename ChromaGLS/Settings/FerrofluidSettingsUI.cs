@@ -661,6 +661,38 @@ namespace ChromaGLS.Settings
         }
 
         [UsedImplicitly]
+        [UIValue("ferrofluid-spike-impulse-inward-gain")]
+        public float FerrofluidSpikeImpulseInwardGain
+        {
+            get => _config.FerrofluidSpikeImpulseInwardGain;
+            set => Preview(config => config.FerrofluidSpikeImpulseInwardGain = Mathf.Clamp(value, 0f, 4f));
+        }
+
+        [UsedImplicitly]
+        [UIValue("ferrofluid-spike-impulse-outward-gain")]
+        public float FerrofluidSpikeImpulseOutwardGain
+        {
+            get => _config.FerrofluidSpikeImpulseOutwardGain;
+            set => Preview(config => config.FerrofluidSpikeImpulseOutwardGain = Mathf.Clamp(value, 0f, 4f));
+        }
+
+        [UsedImplicitly]
+        [UIValue("ferrofluid-spike-impulse-lateral-gain")]
+        public float FerrofluidSpikeImpulseLateralGain
+        {
+            get => _config.FerrofluidSpikeImpulseLateralGain;
+            set => Preview(config => config.FerrofluidSpikeImpulseLateralGain = Mathf.Clamp(value, 0f, 4f));
+        }
+
+        [UsedImplicitly]
+        [UIValue("ferrofluid-spike-stretch-compression")]
+        public float FerrofluidSpikeStretchCompression
+        {
+            get => _config.FerrofluidSpikeStretchCompression;
+            set => Preview(config => config.FerrofluidSpikeStretchCompression = Mathf.Clamp(value, 0f, 3f));
+        }
+
+        [UsedImplicitly]
         [UIValue("ferrofluid-primitive-spike-size")]
         public float FerrofluidPrimitiveSpikeSize
         {

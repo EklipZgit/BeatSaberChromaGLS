@@ -122,6 +122,8 @@ namespace ChromaGLS.Settings
 
         private enum SpinPhase : byte
         {
+        private Vector3 _renderedCubeLinearKick;
+        private Vector3 _renderedCubeAngularKick;
             Idle,
             Active,
         }
@@ -237,6 +239,16 @@ namespace ChromaGLS.Settings
                 _renderPredecessorDt = _physicsDeltaTime;
             }
 
+            if (_world != null && !_grabShape.IsSphere)
+            {
+                // Any undisplayed part of the old interval is now behind the new render pose.
+                AdvanceCubeSurfaceImpulse(previous.LinearSurfaceKick, previous.AngularSurfaceKick);
+                _renderedCubeLinearKick = Vector3.zero;
+                _renderedCubeAngularKick = Vector3.zero;
+                previous.LinearSurfaceKick = Vector3.zero;
+                previous.AngularSurfaceKick = Vector3.zero;
+            }
+
             _physicsPoseHistory.Clear();
             _physicsPoseHistory.Add(previous);
             _heldSurfaceTurn = Vector3.zero;
@@ -254,10 +266,20 @@ namespace ChromaGLS.Settings
             else
             {
                 Vector3 acceleration = (current.LinearVelocity - previous.LinearVelocity) / stepSeconds;
-                _surfaceLinearKick -= FerrofluidGpuSimulation.EvaluatePrimitiveFluidImpulseAcceleration(
+                Vector3 linearKick = -FerrofluidGpuSimulation.EvaluatePrimitiveFluidImpulseAcceleration(
                     acceleration,
                     out _surfaceFluidGravity) * stepSeconds;
-                _surfaceAngularKick += previous.AngularVelocity - current.AngularVelocity;
+                Vector3 angularKick = previous.AngularVelocity - current.AngularVelocity;
+                if (_world != null && !_grabShape.IsSphere)
+                {
+                    current.LinearSurfaceKick = previous.LinearSurfaceKick + linearKick;
+                    current.AngularSurfaceKick = previous.AngularSurfaceKick + angularKick;
+                }
+                else
+                {
+                    _surfaceLinearKick += linearKick;
+                    _surfaceAngularKick += angularKick;
+                }
             }
 
             _physicsPoseHistory.Add(current);
@@ -270,6 +292,14 @@ namespace ChromaGLS.Settings
                 _heldSurfaceMotionValid = false;
                 _heldSurfaceVelocity = Vector3.zero;
                 _heldSurfaceAngularVelocity = Vector3.zero;
+        private void AdvanceCubeSurfaceImpulse(Vector3 linear, Vector3 angular)
+        {
+            _surfaceLinearKick += linear - _renderedCubeLinearKick;
+            _surfaceAngularKick += angular - _renderedCubeAngularKick;
+            _renderedCubeLinearKick = linear;
+            _renderedCubeAngularKick = angular;
+        }
+
                 return;
             }
 
@@ -327,6 +357,14 @@ namespace ChromaGLS.Settings
                 to.Rotation,
                 from.AngularVelocity,
                 to.AngularVelocity,
+            if (!_grabShape.IsSphere)
+            {
+                // The tips receive each change in momentum at the same time as the displayed cube.
+                AdvanceCubeSurfaceImpulse(
+                    Vector3.LerpUnclamped(from.LinearSurfaceKick, to.LinearSurfaceKick, fraction),
+                    Vector3.LerpUnclamped(from.AngularSurfaceKick, to.AngularSurfaceKick, fraction));
+            }
+
                 _physicsDeltaTime,
                 fraction);
             Vector3 position = Vector3.LerpUnclamped(from.Position, to.Position, fraction);
@@ -390,16 +428,17 @@ namespace ChromaGLS.Settings
 
             _rawGrabTarget = _attachTransform.TransformPoint(_grabOffset);
             _previousGrabTarget = _smoothedGrabPosition;
-            _smoothedGrabPosition = FerrofluidGrabPhysics.TrackGrabTarget(
-                _previousGrabTarget,
+            _smoothedGrabPosition = _grabHistory.RecordAverage(
+                previousRawTarget,
                 _rawGrabTarget,
                 deltaTime);
             _grabSampleTime = sampleTime;
+            Vector3 previousRawTarget = _rawGrabTarget;
             _grabSampleDeltaTime = deltaTime;
-            _grabHistory.Record(_previousGrabTarget, _smoothedGrabPosition, sampleTime, deltaTime);
             if (_secondaryAttachTransform != null)
                 SampleSecondaryGrabTarget(deltaTime, sampleTime);
         }
+                sampleTime,
 
         // Fixed substeps can precede the latest hand sample, so read the recorded trajectory
         // at the step's clock time instead of holding the newest target throughout the step.
@@ -1661,7 +1700,7 @@ namespace ChromaGLS.Settings
 
         // One captured substep endpoint for render interpolation; the angular velocity goes with
         // the pose so the rotation helper can resolve spins over a half turn per substep.
-        private readonly struct PhysicsRenderPose
+        private struct PhysicsRenderPose
         {
             internal readonly Vector3 Position;
             internal readonly Quaternion Rotation;
@@ -1673,6 +1712,8 @@ namespace ChromaGLS.Settings
                 Position = body.position;
                 Rotation = body.rotation;
                 AngularVelocity = body.angularVelocity;
+            internal Vector3 LinearSurfaceKick;
+            internal Vector3 AngularSurfaceKick;
 
                 // GetPointVelocity includes the spin contribution at the body's own origin, matching
                 // the BodyVelocity convention when the held pivot is not at the origin.
@@ -1683,6 +1724,8 @@ namespace ChromaGLS.Settings
         // Collision messages fire on the rigidbody's GameObject, which lives in the owned physics
         // scene, so this relay forwards them back to the component on the visual root.
         private sealed class CollisionRelay : MonoBehaviour
+                LinearSurfaceKick = Vector3.zero;
+                AngularSurfaceKick = Vector3.zero;
         {
             private FerrofluidGrabbable _owner = null!;
 

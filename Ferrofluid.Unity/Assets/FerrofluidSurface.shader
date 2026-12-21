@@ -27,6 +27,7 @@ Shader "ChromaGLS/FerrofluidSurface"
         [HideInInspector] _FerroMaskInvExtent ("Mask Inverse Extent", Vector) = (1, 1, 0, 0)
         [HideInInspector] _SpikeSpringStrength ("Spike Spring Strength", Float) = 120
         [HideInInspector] _SpikeSpringDamping ("Spike Spring Damping", Float) = 14
+        [HideInInspector] _SpikeImpulseResponse ("Spike Impulse Response", Vector) = (0.7, 0.7, 0.5, 1.0)
         [HideInInspector] _SurfaceShapeMode ("Surface Shape Mode", Float) = 0
         [HideInInspector] _PrimitiveFieldAtlas ("Primitive Field Atlas", Float) = 0
         [HideInInspector] _SurfaceRoundness ("Surface Roundness", Float) = 0.15
@@ -207,6 +208,7 @@ Shader "ChromaGLS/FerrofluidSurface"
         float _SpikesEnabled;
         float _SpikeSpringStrength;
         float _SpikeSpringDamping;
+        float4 _SpikeImpulseResponse;
         float _DeltaTimeMilliseconds;
 
 #if defined(FERROFLUID_SPLIT_MENU_LIGHT_REFLECTIONS)
@@ -901,11 +903,11 @@ Shader "ChromaGLS/FerrofluidSurface"
             return target + offset + ((cube ? 0.8 : 1.1) * spinHeightWeight * (0.44 + max(offset, 0.0)));
         }
 
-        float FerrofluidRenderTipLength(float lengthScale, float knee)
+        float FerrofluidRenderTipLength(float lengthScale, float knee, float compression)
         {
             // Match the ordinary height response through the knee, then grow without a ceiling.
             float excess = max(lengthScale - knee, 0.0);
-            return min(lengthScale, knee) + (2.0 * excess / (1.0 + sqrt(1.0 + 4.0 * excess)));
+            return min(lengthScale, knee) + (2.0 * excess / (1.0 + sqrt(1.0 + 4.0 * max(compression, 0.0) * excess)));
         }
 
         struct FerrofluidTipState
@@ -976,8 +978,10 @@ Shader "ChromaGLS/FerrofluidSurface"
             float3 lever = field.localPosition + (_PrimitiveManualHold > 0.5 ? 0.0 : offset);
             float3 tipKick = FerrofluidPrimitiveVelocityKick(lever,
                 _PrimitiveLinearVelocityDelta, _PrimitiveAngularVelocityDelta);
-            float3 axialKick = axis * dot(axis, tipKick);
-            velocity += (0.7 * axialKick) + (0.5 * (tipKick - axialKick));
+            float axialProjection = dot(axis, tipKick);
+            float axialGain = axialProjection < 0.0 ? _SpikeImpulseResponse.x : _SpikeImpulseResponse.y;
+            float3 axialKick = axis * axialProjection;
+            velocity += (axialGain * axialKick) + (_SpikeImpulseResponse.z * (tipKick - axialKick));
 
             float3 error = target - offset;
             float axialErrorLength = dot(axis, error);
@@ -1047,7 +1051,7 @@ Shader "ChromaGLS/FerrofluidSurface"
 
             offset = axis * axialLength + lateral;
             // Visible height follows compression along the desired axis, even as the tip leans.
-            next.spring = float4(FerrofluidRenderTipLength(axialLength / heightUnit, heightKnee), offset);
+            next.spring = float4(FerrofluidRenderTipLength(axialLength / heightUnit, heightKnee, _SpikeImpulseResponse.w), offset);
             next.velocity = float4(velocity, smoothstep(0.25, 0.6, frontFieldResponse));
             return next;
         }
@@ -1103,7 +1107,8 @@ Shader "ChromaGLS/FerrofluidSurface"
                     float3 kick = FerrofluidPrimitiveVelocityKick(localPosition, _PrimitiveLinearVelocityDelta, _PrimitiveAngularVelocityDelta);
                     float objectScale = length(mul((float3x3)_FerrofluidObjectToWorld, float3(1.0, 0.0, 0.0)));
                     float springUnits = objectScale / max(_FluidHeightScale * _HeightFactor, 0.000001);
-                    float heightKick = 0.7 * dot(kick, localNormal) * springUnits;
+                    float normalKick = dot(kick, localNormal);
+                    float heightKick = (normalKick < 0.0 ? _SpikeImpulseResponse.x : _SpikeImpulseResponse.y) * normalKick * springUnits;
 
                     float3 centrifugal;
                     float radialFacing;

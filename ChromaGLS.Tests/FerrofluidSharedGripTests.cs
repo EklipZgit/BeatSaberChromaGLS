@@ -9,22 +9,20 @@ namespace ChromaGLS.Tests;
 internal sealed class FerrofluidSharedGripTests
 {
     [Test]
-    public void GrabTargetFilterRespondsFasterWithDistanceWithoutOvershoot()
+    public void GrabTargetFilterRespondsProportionallyToDistanceWithoutOvershoot()
     {
         foreach (float deltaTime in new[] { 1f / 240f, 1f / 90f, 1f / 50f, 0.1f })
         {
-            float previousFraction = -1f;
+            float expectedFraction = deltaTime < 0.032f
+                ? deltaTime / (2f * 0.032f)
+                : 1f - (0.032f / (2f * deltaTime));
             foreach (float distance in new[] { 0.0005f, 0.001f, 0.002f, 0.005f, 0.02f, 0.04f, 0.08f, 0.2f, 0.5f, 1f })
             {
                 Vector3 target = new(distance * 0.6f, distance * 0.3f, -distance * 0.7f);
-                Vector3 next = Track(Vector3.zero, target, deltaTime);
+                Vector3 next = Track(CreateHistory(), Vector3.zero, target, deltaTime, deltaTime);
                 float fraction = next.magnitude / target.magnitude;
-                Assert.That(
-                    fraction,
-                    Is.GreaterThanOrEqualTo(previousFraction - 0.000001f),
-                    $"the follow fraction must not shrink as the gap grows (dt={deltaTime}, d={distance})");
+                Assert.That(fraction, Is.EqualTo(expectedFraction).Within(0.000001f), $"dt={deltaTime}, distance={distance}");
                 Assert.That(fraction, Is.InRange(0f, 1f), $"the filtered point must stay on the current-to-target segment (dt={deltaTime}, d={distance})");
-                previousFraction = fraction;
             }
         }
 
@@ -32,10 +30,10 @@ internal sealed class FerrofluidSharedGripTests
         foreach (float deltaTime in new[] { 1f / 240f, 1f / 90f, 0.05f, 0.2f })
         {
             Vector3 target = new(0.05f, 0.02f, -0.03f);
-            Vector3 current = Vector3.zero;
+            object history = CreateHistory();
             for (int step = 0; step < 200; step++)
             {
-                current = Track(current, target, deltaTime);
+                Vector3 current = Track(history, Vector3.zero, target, (step + 1) * deltaTime, deltaTime);
                 Assert.That(
                     Vector3.Dot(current, target),
                     Is.GreaterThanOrEqualTo(-0.000001f),
@@ -53,26 +51,22 @@ internal sealed class FerrofluidSharedGripTests
     {
         Vector3 current = new(0.1f, -0.2f, 0.3f);
         Vector3 target = new(-0.5f, 0.4f, 0.05f);
-        Assert.That(Track(current, target, 0f), Is.EqualTo(current), "a zero step must leave the filter output unchanged");
-        Assert.That(Track(current, target, -0.01f), Is.EqualTo(current), "a negative step must leave the filter output unchanged");
+        Assert.That(Vector3.Distance(Track(CreateHistory(), current, target, 0f, 0f), current), Is.LessThan(0.000001f));
+        Assert.That(Vector3.Distance(Track(CreateHistory(), current, target, 0f, -0.01f), current), Is.LessThan(0.000001f));
 
         // The same input sequence must reproduce bit-for-bit; the held path depends on it.
         float deltaTime = 1f / 90f;
-        Vector3 first = new(0.3f, 0f, 0f);
-        Vector3 second = first;
+        Vector3 initial = new(0.3f, 0f, 0f);
+        object first = CreateHistory();
+        object second = CreateHistory();
         for (int step = 0; step < 60; step++)
         {
             Vector3 aim = new(Mathf.Sin(step * 0.31f) * 0.05f, step * 0.001f, -0.02f);
-            first = Track(first, aim, deltaTime);
+            float stamp = (step + 1) * deltaTime;
+            Assert.That(
+                Track(second, initial, aim, stamp, deltaTime),
+                Is.EqualTo(Track(first, initial, aim, stamp, deltaTime)));
         }
-
-        for (int step = 0; step < 60; step++)
-        {
-            Vector3 aim = new(Mathf.Sin(step * 0.31f) * 0.05f, step * 0.001f, -0.02f);
-            second = Track(second, aim, deltaTime);
-        }
-
-        Assert.That(second, Is.EqualTo(first), "repeating a sampled path must reproduce the identical filtered output");
     }
 
     [Test]
@@ -80,34 +74,34 @@ internal sealed class FerrofluidSharedGripTests
     {
         float deltaTime = 1f / 90f;
 
-        // Hand tremor of half a millimeter at 8 and 12 Hz must attenuate below 0.3mm after warmup.
-        foreach (float frequency in new[] { 8f, 12f })
+        foreach ((float frequency, float maximumPeak) in new[] { (8f, 0.00045f), (12f, 0.00038f), (30f, 0.0001f) })
         {
-            Vector3 filtered = Vector3.zero;
+            object history = CreateHistory();
             float peak = 0f;
             int warmupSteps = 90;
             int measuredSteps = 180;
             for (int step = 0; step < warmupSteps + measuredSteps; step++)
             {
                 float tremor = Mathf.Sin((step * deltaTime) * Mathf.PI * 2f * frequency) * 0.0005f;
-                filtered = Track(filtered, new Vector3(tremor, 0f, 0f), deltaTime);
+                Vector3 filtered = Track(history, Vector3.zero, Vector3.right * tremor, step * deltaTime, deltaTime);
                 if (step >= warmupSteps)
                     peak = Mathf.Max(peak, Mathf.Abs(filtered.x));
             }
 
             Assert.That(
                 peak,
-                Is.LessThan(0.0003f),
-                $"{frequency}Hz tremor of 0.5mm must attenuate below 0.3mm instead of wobbling the held body");
+                Is.LessThan(maximumPeak),
+                $"the 32 ms window must reduce {frequency}Hz jitter from its 0.5mm input amplitude");
         }
 
-        // A deliberate 10cm move closes almost fully within a single 50ms frame.
+        // Once a deliberate step has filled the window, the full move reaches the target.
         Vector3 gap = new(0.1f, 0f, 0f);
-        Vector3 caught = Track(Vector3.zero, gap, 0.05f);
+        object stepHistory = CreateHistory();
+        Track(stepHistory, Vector3.zero, gap, 0f, 0f);
+        Vector3 caught = Track(stepHistory, gap, gap, 0.032f, 0.032f);
         Assert.That(
             (gap - caught).magnitude,
-            Is.LessThan(0.02f),
-            "a 10cm target change must settle to under 2cm within 50ms so fast hand motion stays responsive");
+            Is.LessThan(0.000001f));
     }
 
     [Test]
@@ -116,14 +110,14 @@ internal sealed class FerrofluidSharedGripTests
         float deltaTime = 1f / 90f;
         foreach (float speed in new[] { 0.5f, 1f })
         {
-            Vector3 filtered = Vector3.zero;
+            object history = CreateHistory();
             Vector3 target = Vector3.zero;
             float lagAtStartOfSettle = float.MaxValue;
             float lag = 0f;
             for (int step = 0; step < 180; step++)
             {
                 target += new Vector3(speed * deltaTime, 0f, 0f);
-                filtered = Track(filtered, target, deltaTime);
+                Vector3 filtered = Track(history, Vector3.zero, target, (step + 1) * deltaTime, deltaTime);
                 lag = (target - filtered).magnitude;
                 if (step == 90)
                     lagAtStartOfSettle = lag;
@@ -131,14 +125,14 @@ internal sealed class FerrofluidSharedGripTests
 
             Assert.That(
                 lag,
-                Is.LessThan(0.06f),
-                $"a held object tracking a steady {speed}m/s hand must keep a bounded centimeter-scale lag");
+                Is.EqualTo(speed * 0.016f).Within(0.00001f),
+                $"a steady {speed}m/s hand must lag by exactly half of the averaging window");
             Assert.That(
                 Mathf.Abs(lag - lagAtStartOfSettle),
                 Is.LessThan(0.01f),
                 $"the lag for a steady {speed}m/s hand must converge instead of drifting forever");
             Assert.That(
-                filtered.x,
+                target.x - lag,
                 Is.GreaterThan(target.x * 0.9f),
                 "the filtered point must actually follow the moving target");
         }
@@ -238,6 +232,38 @@ internal sealed class FerrofluidSharedGripTests
     }
 
     [Test]
+    public void GrabReleaseWaits32MillisecondsPerHandAndSurvivesPromotion()
+    {
+        object ownership = CreateOwnership();
+        MethodInfo tryAcquire = OwnershipMethod(ownership, "TryAcquire");
+        MethodInfo observeTrigger = OwnershipMethod(ownership, "ObserveTrigger");
+        MethodInfo isReleaseDue = OwnershipMethod(ownership, "IsReleaseDue");
+        MethodInfo releaseHand = OwnershipMethod(ownership, "ReleaseHand");
+        object primary = new();
+        object secondary = new();
+        object target = new();
+        tryAcquire.Invoke(ownership, [primary, target]);
+        tryAcquire.Invoke(ownership, [secondary, target]);
+
+        observeTrigger.Invoke(ownership, [primary, true, 0f, 1f]);
+        observeTrigger.Invoke(ownership, [primary, true, 0f, 1.015f]);
+        observeTrigger.Invoke(ownership, [secondary, true, 0f, 1.02f]);
+        Assert.That(isReleaseDue.Invoke(ownership, [primary, 1.031f]), Is.False);
+        Assert.That(isReleaseDue.Invoke(ownership, [primary, 1.032f]), Is.True);
+        Assert.That(isReleaseDue.Invoke(ownership, [secondary, 1.032f]), Is.False);
+        releaseHand.Invoke(ownership, [primary]);
+        Assert.That(isReleaseDue.Invoke(ownership, [secondary, 1.053f]), Is.True);
+
+        observeTrigger.Invoke(ownership, [secondary, true, 1f, 1.03f]);
+        Assert.That(isReleaseDue.Invoke(ownership, [secondary, 1.053f]), Is.False);
+        observeTrigger.Invoke(ownership, [secondary, false, 1f, 1.04f]);
+        Assert.That(isReleaseDue.Invoke(ownership, [secondary, 1.04f]), Is.True);
+        releaseHand.Invoke(ownership, [secondary]);
+        tryAcquire.Invoke(ownership, [secondary, target]);
+        Assert.That(isReleaseDue.Invoke(ownership, [secondary, 2f]), Is.False);
+    }
+
+    [Test]
     public void GrabOwnershipSharesOneTargetBetweenTwoHands()
     {
         object ownership = CreateOwnership();
@@ -326,12 +352,15 @@ internal sealed class FerrofluidSharedGripTests
         Assert.That((bool)tryAcquire.Invoke(ownership, [leftHand, cube])!, Is.True, "a fully released target can be grabbed again");
     }
 
-    private static Vector3 Track(Vector3 current, Vector3 target, float deltaTime)
+    private static object CreateHistory()
     {
-        MethodInfo track = GetPluginType("ChromaGLS.Settings.FerrofluidGrabPhysics")
-            .GetMethod("TrackGrabTarget", BindingFlags.Static | BindingFlags.NonPublic)
-            ?? throw new AssertionException("Missing grab method: TrackGrabTarget");
-        return (Vector3)track.Invoke(null, [current, target, deltaTime])!;
+        return Activator.CreateInstance(GetPluginType("ChromaGLS.Settings.FerrofluidGrabTargetHistory"), true)!;
+    }
+
+    private static Vector3 Track(object history, Vector3 initial, Vector3 target, float stamp, float deltaTime)
+    {
+        MethodInfo track = history.GetType().GetMethod("RecordAverage", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        return (Vector3)track.Invoke(history, [initial, target, stamp, deltaTime])!;
     }
 
     private static Vector3 SecondaryTorque(

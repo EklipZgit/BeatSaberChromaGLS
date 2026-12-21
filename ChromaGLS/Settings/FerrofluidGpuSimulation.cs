@@ -88,6 +88,7 @@ namespace ChromaGLS.Settings
         private static readonly int SpringStateTextureId = Shader.PropertyToID("_SpringStateTex");
         private static readonly int SpikeSpringStrengthId = Shader.PropertyToID("_SpikeSpringStrength");
         private static readonly int SpikeSpringDampingId = Shader.PropertyToID("_SpikeSpringDamping");
+        private static readonly int SpikeImpulseResponseId = Shader.PropertyToID("_SpikeImpulseResponse");
         private static readonly int ReflectivityId = Shader.PropertyToID("_Reflectivity");
         private static readonly int BaseColorId = Shader.PropertyToID("_FerrofluidBaseColor");
         private static readonly int ReflectionStrengthsId = Shader.PropertyToID("_FerrofluidReflectionStrengths");
@@ -1104,6 +1105,13 @@ namespace ChromaGLS.Settings
             RecordSnapshotFloat(_surfaceMaterial, SpikeSpringStrengthId, Mathf.Clamp(config.FerrofluidSpikeSpringStrength, 1f, 800f));
             _surfaceMaterial.SetFloat(SpikeSpringDampingId, Mathf.Clamp(config.FerrofluidSpikeSpringDamping, 0f, 80f));
             RecordSnapshotFloat(_surfaceMaterial, SpikeSpringDampingId, Mathf.Clamp(config.FerrofluidSpikeSpringDamping, 0f, 80f));
+            Vector4 spikeImpulseResponse = new(
+                Mathf.Clamp(config.FerrofluidSpikeImpulseInwardGain, 0f, 4f),
+                Mathf.Clamp(config.FerrofluidSpikeImpulseOutwardGain, 0f, 4f),
+                Mathf.Clamp(config.FerrofluidSpikeImpulseLateralGain, 0f, 4f),
+                Mathf.Clamp(config.FerrofluidSpikeStretchCompression, 0f, 3f));
+            _surfaceMaterial.SetVector(SpikeImpulseResponseId, spikeImpulseResponse);
+            RecordSnapshotVector(_surfaceMaterial, SpikeImpulseResponseId, spikeImpulseResponse);
             _surfaceMaterial.SetFloat(ReflectivityId, Mathf.Clamp01(config.FerrofluidReflectivity));
             RecordSnapshotFloat(_surfaceMaterial, ReflectivityId, Mathf.Clamp01(config.FerrofluidReflectivity));
             Color baseColor = new Color(

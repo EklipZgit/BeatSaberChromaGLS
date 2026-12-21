@@ -23,10 +23,10 @@ namespace ChromaGLS.Settings
 
         internal static ReflectionQuality GetInitialQuality(int graphicsMemoryMb)
         {
-            if (graphicsMemoryMb < 1024)
-                return ReflectionQuality.None;
+            if (graphicsMemoryMb > 8192)
+                return ReflectionQuality.Ultra;
 
-            return graphicsMemoryMb < 2048 ? ReflectionQuality.Low : ReflectionQuality.High;
+            return graphicsMemoryMb > 3072 ? ReflectionQuality.High : ReflectionQuality.Low;
         }
 
         internal static int GetResolution(ReflectionQuality quality)

@@ -1128,24 +1128,28 @@ namespace ChromaGLS.Settings
                 ApplyMagnetHeightAmplification(_sphere != null ? _sphere.Grabbable : null, hovered, controller, trigger);
                 ApplyMagnetHeightAmplification(_fluidCube != null ? _fluidCube.Grabbable : null, hovered, controller, trigger);
                 ApplyMagnetHeightAmplification(_fluidSphere != null ? _fluidSphere.Grabbable : null, hovered, controller, trigger);
-                ReleaseDroppedGrip(_cube != null ? _cube.Grabbable : null);
-                ReleaseDroppedGrip(_sphere != null ? _sphere.Grabbable : null);
-                ReleaseDroppedGrip(_fluidCube != null ? _fluidCube.Grabbable : null);
-                ReleaseDroppedGrip(_fluidSphere != null ? _fluidSphere.Grabbable : null);
+                float sampleTime = Time.unscaledTime;
+                VRController? leftHand = _grabInput.LeftController;
+                VRController? rightHand = _grabInput.RightController;
+                if (leftHand != null)
+                    _grabOwnership.ObserveTrigger(leftHand, leftHand.active, leftHand.triggerValue, sampleTime);
+                if (rightHand != null)
+                    _grabOwnership.ObserveTrigger(rightHand, rightHand.active, rightHand.triggerValue, sampleTime);
+
                 Vector3 playerRight = _grabInput.EvaluatePlayerRight();
                 ApplyControllerInput(_cube != null ? _cube.Grabbable : null, hovered, controller, playerRight);
                 ApplyControllerInput(_sphere != null ? _sphere.Grabbable : null, hovered, controller, playerRight);
                 ApplyControllerInput(_fluidCube != null ? _fluidCube.Grabbable : null, hovered, controller, playerRight);
                 ApplyControllerInput(_fluidSphere != null ? _fluidSphere.Grabbable : null, hovered, controller, playerRight);
                 if (_cube != null && _cube.Grabbable != null)
-                    _cube.Grabbable.SampleGrabTarget(Time.unscaledDeltaTime, Time.unscaledTime);
+                    _cube.Grabbable.SampleGrabTarget(Time.unscaledDeltaTime, sampleTime);
 
                 if (_sphere != null && _sphere.Grabbable != null)
-                    _sphere.Grabbable.SampleGrabTarget(Time.unscaledDeltaTime, Time.unscaledTime);
+                    _sphere.Grabbable.SampleGrabTarget(Time.unscaledDeltaTime, sampleTime);
                 if (_fluidCube != null && _fluidCube.Grabbable != null)
-                    _fluidCube.Grabbable.SampleGrabTarget(Time.unscaledDeltaTime, Time.unscaledTime);
+                    _fluidCube.Grabbable.SampleGrabTarget(Time.unscaledDeltaTime, sampleTime);
                 if (_fluidSphere != null && _fluidSphere.Grabbable != null)
-                    _fluidSphere.Grabbable.SampleGrabTarget(Time.unscaledDeltaTime, Time.unscaledTime);
+                    _fluidSphere.Grabbable.SampleGrabTarget(Time.unscaledDeltaTime, sampleTime);
             }
 
             // The acquisition decision one hand's trigger crossing makes against its own hovered
@@ -1235,17 +1239,15 @@ namespace ChromaGLS.Settings
                         : 0f);
             }
 
-            private void ReleaseDroppedGrip(FerrofluidGrabbable? grabbable)
+            private void ReleaseDroppedGrip(FerrofluidGrabbable? grabbable, float physicsTime)
             {
                 if (grabbable == null)
                     return;
 
                 VRController? primary = _grabOwnership!.OwnerOf(grabbable) as VRController;
                 VRController? secondary = _grabOwnership.SecondaryOwnerOf(grabbable) as VRController;
-                bool releasePrimary = primary != null
-                    && (!primary.active || FerrofluidGrabPhysics.ShouldReleaseGrab(primary.triggerValue));
-                bool releaseSecondary = secondary != null
-                    && (!secondary.active || FerrofluidGrabPhysics.ShouldReleaseGrab(secondary.triggerValue));
+                bool releasePrimary = primary != null && _grabOwnership.IsReleaseDue(primary, physicsTime);
+                bool releaseSecondary = secondary != null && _grabOwnership.IsReleaseDue(secondary, physicsTime);
                 if (releasePrimary && releaseSecondary)
                 {
                     // Neither grip survives, so do not promote or rebase one just to release it.
@@ -1392,6 +1394,7 @@ namespace ChromaGLS.Settings
                 if (_enclosureMaterial == null)
                     return;
 
+                float physicsTime = Time.fixedUnscaledTime;
                 _menuNoteContacts = FerrofluidMenuNoteContacts.Create(
                     SceneManager.GetSceneByName("MainMenu"),
                     _enclosureMaterial);
@@ -1420,7 +1423,15 @@ namespace ChromaGLS.Settings
                 _physicsWorld?.Step(
                     Time.fixedDeltaTime,
                     Time.fixedUnscaledDeltaTime,
-                    Time.fixedUnscaledTime);
+                    physicsTime);
+                if (_grabOwnership == null)
+                    return;
+
+                // Let the last driven step resolve before detaching so the free body keeps its throw velocity.
+                ReleaseDroppedGrip(_cube != null ? _cube.Grabbable : null, physicsTime);
+                ReleaseDroppedGrip(_sphere != null ? _sphere.Grabbable : null, physicsTime);
+                ReleaseDroppedGrip(_fluidCube != null ? _fluidCube.Grabbable : null, physicsTime);
+                ReleaseDroppedGrip(_fluidSphere != null ? _fluidSphere.Grabbable : null, physicsTime);
             }
 
             private void CreateEnclosureFloor()

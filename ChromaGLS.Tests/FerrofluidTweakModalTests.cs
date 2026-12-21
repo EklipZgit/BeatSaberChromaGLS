@@ -652,12 +652,116 @@ internal sealed class FerrofluidTweakModalTests
     }
 
     [Test]
-    public void TweakModalGroupsControlsIntoThirteenTitledSections()
+    public void SpikeResponsivenessControlsAreGroupedAndPreviewCancelReset()
+    {
+        XElement root = LoadBsml("ChromaGLS.Settings.ferrofluid-settings.bsml");
+        XElement tuningModal = root.Descendants("modal").Single(element => element.Attribute("id")?.Value == "ferro-settings-modal");
+        XElement? responseGroup = tuningModal.Descendants("vertical")
+            .FirstOrDefault(section => (string?)section.Elements().FirstOrDefault()?.Attribute("text") == "Spike responsiveness");
+        Assert.That(responseGroup, Is.Not.Null, "Spike responsiveness must be a titled section in ferro-settings-modal");
+        Assert.That(responseGroup!.Ancestors("modal").Single(), Is.SameAs(tuningModal));
+        string[] bindings =
+        {
+            "ferrofluid-spike-impulse-inward-gain",
+            "ferrofluid-spike-impulse-outward-gain",
+            "ferrofluid-spike-impulse-lateral-gain",
+            "ferrofluid-spike-stretch-compression",
+            "ferrofluid-spike-spring-strength",
+            "ferrofluid-spike-spring-damping",
+        };
+        XElement[] sliders = responseGroup.Elements("slider-setting").ToArray();
+        Assert.That(sliders.Select(element => (string?)element.Attribute("value")).ToArray(), Is.EqualTo(bindings));
+
+        XElement fluidGroup = tuningModal.Descendants("vertical")
+            .Single(section => (string?)section.Elements().FirstOrDefault()?.Attribute("text") == "Fluid simulation");
+        string[] fluidBindings = fluidGroup.Elements("slider-setting").Select(element => element.Attribute("value")!.Value).ToArray();
+        foreach (string binding in bindings)
+            Assert.That(fluidBindings, Does.Not.Contain(binding), $"{binding} must move out of Fluid simulation");
+
+        (string Binding, string Property, float Min, float Max, float Increment, float Default, float Edited)[] expected =
+        {
+            ("ferrofluid-spike-impulse-inward-gain", "FerrofluidSpikeImpulseInwardGain", 0f, 4f, 0.05f, 0.9f, 2f),
+            ("ferrofluid-spike-impulse-outward-gain", "FerrofluidSpikeImpulseOutwardGain", 0f, 4f, 0.05f, 0.9f, 2.2f),
+            ("ferrofluid-spike-impulse-lateral-gain", "FerrofluidSpikeImpulseLateralGain", 0f, 4f, 0.05f, 0.6f, 1.8f),
+            ("ferrofluid-spike-stretch-compression", "FerrofluidSpikeStretchCompression", 0f, 3f, 0.05f, 0.9f, 0.4f),
+            ("ferrofluid-spike-spring-strength", "FerrofluidSpikeSpringStrength", 1f, 800f, 5f, 245f, 100f),
+            ("ferrofluid-spike-spring-damping", "FerrofluidSpikeSpringDamping", 0f, 80f, 0.5f, 10f, 4f),
+        };
+        Type configType = Plugin.GetType("ChromaGLS.Settings.Config", true)!;
+        Type ignoreType = typeof(IPA.Config.Stores.GeneratedStore).Assembly.GetType("IPA.Config.Stores.Attributes.IgnoreAttribute", true)!;
+        for (int index = 0; index < expected.Length; index++)
+        {
+            var setting = expected[index];
+            Assert.That((float)sliders[index].Attribute("min")!, Is.EqualTo(setting.Min), $"{setting.Binding} minimum");
+            Assert.That((float)sliders[index].Attribute("max")!, Is.EqualTo(setting.Max), $"{setting.Binding} maximum");
+            Assert.That((float)sliders[index].Attribute("increment")!, Is.EqualTo(setting.Increment), $"{setting.Binding} increment");
+            PropertyInfo property = configType.GetProperty(setting.Property)!;
+            Assert.That(property.IsDefined(ignoreType, true), Is.True, $"{setting.Property} must be session-only");
+            object fresh = Activator.CreateInstance(configType, nonPublic: true)!;
+            Assert.That((float)property.GetValue(fresh)!, Is.EqualTo(setting.Default).Within(0.0001f), $"{setting.Property} default");
+        }
+
+        object live = Activator.CreateInstance(configType, nonPublic: true)!;
+        Type uiType = Plugin.GetType("ChromaGLS.Settings.FerrofluidSettingsUI", true)!;
+        int applies = 0;
+        object apply = CreateTypedCallback(configType, _ => applies++);
+        object ui = Activator.CreateInstance(
+            uiType,
+            BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public,
+            null,
+            new[] { live, apply },
+            null)!;
+        object session = uiType.GetField("_session", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(ui)!;
+        MethodInfo open = session.GetType().GetMethod("Open", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!;
+        MethodInfo cancel = session.GetType().GetMethod("Cancel", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!;
+        open.Invoke(session, null);
+        foreach (var setting in expected)
+        {
+            MemberInfo binding = FindBinding(uiType, "UIValue", setting.Binding)!;
+            Assert.That(binding, Is.Not.Null, $"{setting.Binding} must resolve on FerrofluidSettingsUI");
+            ((PropertyInfo)binding).SetValue(ui, setting.Edited);
+        }
+
+        Assert.That(applies, Is.EqualTo(6), "every spike responsiveness slider must preview live");
+        foreach (var setting in expected)
+            Assert.That((float)configType.GetProperty(setting.Property)!.GetValue(live)!, Is.EqualTo(setting.Edited).Within(0.0001f), $"{setting.Property} live preview");
+
+        cancel.Invoke(session, null);
+        foreach (var setting in expected)
+            Assert.That((float)configType.GetProperty(setting.Property)!.GetValue(live)!, Is.EqualTo(setting.Default).Within(0.0001f), $"Cancel restores {setting.Property}");
+
+        open.Invoke(session, null);
+        foreach (var setting in expected)
+            ((PropertyInfo)FindBinding(uiType, "UIValue", setting.Binding)!).SetValue(ui, setting.Edited);
+        Invoke(session, "Save");
+        cancel.Invoke(session, null);
+        foreach (var setting in expected)
+            Assert.That((float)configType.GetProperty(setting.Property)!.GetValue(live)!, Is.EqualTo(setting.Edited).Within(0.0001f), $"Save keeps {setting.Property}");
+
+        open.Invoke(session, null);
+        Invoke(session, "Reset");
+        foreach (var setting in expected)
+            Assert.That((float)configType.GetProperty(setting.Property)!.GetValue(live)!, Is.EqualTo(setting.Default).Within(0.0001f), $"Reset previews default {setting.Property}");
+        ((IDisposable)ui).Dispose();
+
+        Type tweakSettings = Plugin.GetType("ChromaGLS.Settings.FerrofluidTweakSettings", true)!;
+        MethodInfo copy = tweakSettings.GetMethod("Copy", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public)!;
+        object source = Activator.CreateInstance(configType, nonPublic: true)!;
+        object target = Activator.CreateInstance(configType, nonPublic: true)!;
+        foreach (var setting in expected)
+            configType.GetProperty(setting.Property)!.SetValue(source, setting.Edited);
+        copy.Invoke(null, new[] { source, target });
+        foreach (var setting in expected)
+            Assert.That((float)configType.GetProperty(setting.Property)!.GetValue(target)!, Is.EqualTo(setting.Edited).Within(0.0001f), $"Copy carries {setting.Property}");
+    }
+
+    [Test]
+    public void TweakModalGroupsControlsIntoFourteenTitledSections()
     {
         XElement root = LoadBsml("ChromaGLS.Settings.ferrofluid-settings.bsml");
         XElement scroll = root.Descendants().First(element => element.Name.LocalName == "scroll-view");
         XElement[] sections = scroll.Elements().First().Elements().Where(element => element.Name.LocalName == "vertical").ToArray();
-        Assert.That(sections.Length, Is.EqualTo(13), "the tuning scroll content must organize controls into thirteen sections");
+        Assert.That(sections.Length, Is.EqualTo(14), "the tuning scroll content must organize controls into fourteen sections");
         foreach (XElement section in sections)
         {
             XElement header = section.Elements().First();
@@ -674,7 +778,7 @@ internal sealed class FerrofluidTweakModalTests
         Assert.That((string?)controls[0].Attribute("value"), Is.EqualTo("ferrofluid-body-enabled"), "the visibility toggles must lead the tuning controls");
         Assert.That((string?)controls[1].Attribute("value"), Is.EqualTo("ferrofluid-spikes-enabled"));
         Assert.That(controls.Skip(2).All(element => element.Name.LocalName != "bool-setting"), Is.True, "all tuning on/off toggles must precede the remaining sliders");
-        Assert.That(controls.Count(element => element.Attribute("value") != null), Is.EqualTo(68), "the tuning modal retains its visual and simulation controls after physics moves out");
+        Assert.That(controls.Count(element => element.Attribute("value") != null), Is.EqualTo(72), "the tuning modal retains its visual and simulation controls after physics moves out");
         Assert.That(controls.Select(element => (string?)element.Attribute("value")).Distinct().Count(), Is.EqualTo(controls.Count(element => element.Attribute("value") != null)), "every binding must appear exactly once");
         Assert.That((string?)scroll.Elements().First().Attribute("spacing"), Is.EqualTo("5"), "section spacing must visually separate the groups");
     }

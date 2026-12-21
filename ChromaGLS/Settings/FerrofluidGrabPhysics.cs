@@ -136,7 +136,7 @@ namespace ChromaGLS.Settings
         private const float BaselineCubeRestitution = 0.468f;
         private const float ControllerStickDeadzone = 0.1f;
         private const float GrabDepthStickDeadzone = 0.05f;
-        internal const float GrabDepthReferenceDistance = 0.75f;
+        private const float GrabDepthMaximumSpeed = 3f;
         private const int EnclosureProjectionPasses = 4;
         private const float FluidSpringMaximumStep = 0.008f;
         private const float RearPlaneDistance = 5f;
@@ -840,7 +840,7 @@ namespace ChromaGLS.Settings
         internal static float EvaluateGrabDepthDelta(float depth, float input, float heldTime, float deltaTime)
         {
             float speedIntegral = GrabDepthSpeedIntegral(heldTime + deltaTime) - GrabDepthSpeedIntegral(heldTime);
-            return Mathf.Max(GrabDepthReferenceDistance * input * speedIntegral, -depth);
+            return Mathf.Max(GrabDepthMaximumSpeed * input * speedIntegral, -depth);
         }
 
         private static float GrabDepthSpeedIntegral(float time)
@@ -849,19 +849,6 @@ namespace ChromaGLS.Settings
                 return (0.1f * time) + (0.9f * time * time);
 
             return 0.275f + (time - 0.5f);
-        }
-
-        // Held-grab aim smoothing: sub-2mm tremor tracks slowly (~67ms), deliberate moves near
-        // 4cm track fast (~4ms), with a smoothstep blend between so mid gaps stay predictable.
-        internal static Vector3 TrackGrabTarget(Vector3 current, Vector3 target, float deltaTime)
-        {
-            if (deltaTime <= 0f)
-                return current;
-
-            float u = Mathf.Clamp01((Vector3.Distance(current, target) - 0.002f) / (0.04f - 0.002f));
-            float smooth = u * u * (3f - (2f * u));
-            float rate = Mathf.Lerp(15f, 240f, smooth);
-            return current + ((target - current) * (1f - Mathf.Exp(-rate * deltaTime)));
         }
 
         // Two rigid grip points cannot follow a changing hand separation. Preserve their
@@ -1553,8 +1540,10 @@ namespace ChromaGLS.Settings
                 _rightPrevious = rightTrigger;
             }
 
+        private float _firstReleaseTime;
             leftCrossing = FerrofluidGrabPhysics.IsGrabTriggerCrossing(_leftPrevious, leftTrigger);
             rightCrossing = FerrofluidGrabPhysics.IsGrabTriggerCrossing(_rightPrevious, rightTrigger);
+        private float _secondReleaseTime;
             _leftPrevious = leftTrigger;
             _rightPrevious = rightTrigger;
         }
@@ -1565,6 +1554,7 @@ namespace ChromaGLS.Settings
     {
         private object? _firstTarget;
         private object? _firstHand;
+                _firstReleaseTime = float.PositiveInfinity;
         private object? _secondTarget;
         private object? _secondHand;
 
@@ -1572,12 +1562,39 @@ namespace ChromaGLS.Settings
         internal bool TryAcquire(object hand, object target)
         {
             if (HeldTarget(hand) != null)
+                _secondReleaseTime = float.PositiveInfinity;
                 return false;
             if (_firstTarget == null)
             {
                 _firstTarget = target;
                 _firstHand = hand;
                 return true;
+        internal void ObserveTrigger(object hand, bool active, float triggerValue, float sampleTime)
+        {
+            if (_firstHand == hand)
+                UpdateReleaseTime(ref _firstReleaseTime, active, triggerValue, sampleTime);
+            else if (_secondHand == hand)
+                UpdateReleaseTime(ref _secondReleaseTime, active, triggerValue, sampleTime);
+        }
+
+        internal bool IsReleaseDue(object hand, float physicsTime)
+        {
+            if (_firstHand == hand)
+                return physicsTime >= _firstReleaseTime;
+
+            return _secondHand == hand && physicsTime >= _secondReleaseTime;
+        }
+
+        private static void UpdateReleaseTime(ref float releaseTime, bool active, float triggerValue, float sampleTime)
+        {
+            if (!active)
+                releaseTime = float.NegativeInfinity;
+            else if (FerrofluidGrabPhysics.ShouldReleaseGrab(triggerValue))
+                releaseTime = Mathf.Min(releaseTime, sampleTime + FerrofluidGrabTargetHistory.WindowSeconds);
+            else
+                releaseTime = float.PositiveInfinity;
+        }
+
             }
 
             if (_secondTarget == null)
@@ -1652,6 +1669,7 @@ namespace ChromaGLS.Settings
                 _secondHand = null;
             }
 
+            _firstReleaseTime = _secondReleaseTime;
             CompactSlots();
             return target;
         }

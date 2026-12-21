@@ -13,19 +13,19 @@ internal sealed class FerrofluidDepthTests
     public void GrabDepthDeltaMatchesRampIntegral()
     {
         MethodInfo delta = GetPhysicsMethod("EvaluateGrabDepthDelta");
-        Assert.That(delta, Is.Not.Null, "Depth movement needs an exact per-step integral of the ramped arm's-length speed.");
+        Assert.That(delta, Is.Not.Null, "Depth movement needs an exact per-step integral of the ramped speed.");
 
         float first = (float)delta!.Invoke(null, [1f, 1f, 0f, 0.02f])!;
-        Assert.That(first, Is.EqualTo(0.00177f).Within(0.000001f), "The first 0.02s step must move 0.00177m.");
+        Assert.That(first, Is.EqualTo(0.00708f).Within(0.000001f), "The first 0.02s step must move 0.00708m.");
 
         float crossing = (float)delta.Invoke(null, [1f, 1f, 0.49f, 0.02f])!;
-        Assert.That(crossing, Is.EqualTo(0.0149325f).Within(0.000001f), "A step crossing the 0.5s ramp end must integrate both pieces exactly.");
+        Assert.That(crossing, Is.EqualTo(0.05973f).Within(0.000001f), "A step crossing the 0.5s ramp end must integrate both pieces exactly.");
 
         float partial = (float)delta.Invoke(null, [1f, 0.25f, 0.49f, 0.02f])!;
-        Assert.That(partial, Is.EqualTo(0.003733125f).Within(0.000001f), "Partial input must scale the ramped displacement.");
+        Assert.That(partial, Is.EqualTo(0.0149325f).Within(0.000001f), "Partial input must scale the ramped displacement.");
 
         float steady = (float)delta.Invoke(null, [1f, 1f, 0.6f, 0.02f])!;
-        Assert.That(steady, Is.EqualTo(0.015f).Within(0.000001f), "After 0.5s the speed is constant 0.75m/s.");
+        Assert.That(steady, Is.EqualTo(0.06f).Within(0.000001f), "After 0.5s the speed is constant at 3 m/s.");
 
         foreach (float depth in new[] { 0f, 0.25f, 1f, 2f })
         {
@@ -49,7 +49,7 @@ internal sealed class FerrofluidDepthTests
         float clamped = (float)delta!.Invoke(null, [0.01f, -1f, 0f, 2f])!;
         Assert.That(clamped, Is.EqualTo(-0.01f).Within(0.000001f), "Inward movement must stop at the pointer instead of crossing behind the hand.");
 
-        float exact = (float)delta.Invoke(null, [0.4f, -1f, 0.6f, 0.4f])!;
+        float exact = (float)delta.Invoke(null, [0.4f, -1f, 0.6f, 0.1f])!;
         Assert.That(exact, Is.EqualTo(-0.3f).Within(0.000001f));
     }
 

@@ -12,16 +12,33 @@ internal sealed class FerrofluidGrabTargetHistoryTests
     public void RingWrapDropsOldestAndKeepsInterpolating()
     {
         object history = CreateHistory();
-        for (int i = 0; i <= 9; i++)
+        for (int i = 0; i <= 17; i++)
         {
             Record(history, new Vector3(i - 1, 0f, 0f), new Vector3(i, 0f, 0f), i * 0.02f, 0.02f);
         }
 
-        // The seed plus ten records overflow the eight-slot ring, so only the newest eight
-        // measured positions remain queryable.
+        // The seed and eighteen records overflow the ring, dropping samples 0 and 1.
         Assert.That(Sample(history, 0.01f), Is.EqualTo(new Vector3(2f, 0f, 0f)), "queries before the retained range must clamp to the oldest retained sample, not the dropped first point");
         Assert.That(Vector3.Distance(Sample(history, 0.15f), new Vector3(7.5f, 0f, 0f)), Is.LessThan(0.000001f), "wrapped rings still interpolate between retained stamps");
-        Assert.That(Vector3.Distance(Sample(history, 0.19f), new Vector3(9.5f, 0f, 0f)), Is.LessThan(0.000001f));
+        Assert.That(Vector3.Distance(Sample(history, 0.35f), new Vector3(17.5f, 0f, 0f)), Is.LessThan(0.000002f));
+    }
+
+    [Test]
+    public void AverageWeightsUnevenSamplesByTimeAndClipsTheOldestInterval()
+    {
+        object history = CreateHistory();
+        MethodInfo average = HistoryType.GetMethod("RecordAverage", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        average.Invoke(history, [Vector3.zero, Vector3.zero, 0f, 0f]);
+        average.Invoke(history, [Vector3.zero, 4f * Vector3.right, 0.016f, 0.016f]);
+        Vector3 previous = (Vector3)average.Invoke(history, [Vector3.zero, Vector3.right, 0.024f, 0.008f])!;
+        Vector3 latest = (Vector3)average.Invoke(history, [Vector3.zero, 3f * Vector3.right, 0.040f, 0.016f])!;
+
+        Assert.That(latest.x, Is.EqualTo(2.375f).Within(0.000001f));
+        Assert.That(Sample(history, 0.032f).x, Is.EqualTo((latest.x + previous.x) * 0.5f).Within(0.000001f));
+
+        Translate(history, Vector3.up);
+        Vector3 translated = (Vector3)average.Invoke(history, [Vector3.up, (3f * Vector3.right) + Vector3.up, 0.040f, 0.016f])!;
+        Assert.That(Vector3.Distance(translated, latest + Vector3.up), Is.LessThan(0.000001f));
     }
 
     [Test]

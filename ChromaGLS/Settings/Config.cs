@@ -222,10 +222,22 @@ namespace ChromaGLS.Settings
         public virtual float InnerCornerFan { get; set; }
 
         [Ignore]
-        public virtual float FerrofluidSpikeSpringStrength { get; set; } = 250f;
+        public virtual float FerrofluidSpikeSpringStrength { get; set; } = 245f;
 
         [Ignore]
-        public virtual float FerrofluidSpikeSpringDamping { get; set; } = 12f;
+        public virtual float FerrofluidSpikeSpringDamping { get; set; } = 10f;
+
+        [Ignore]
+        public virtual float FerrofluidSpikeImpulseInwardGain { get; set; } = 0.9f;
+
+        [Ignore]
+        public virtual float FerrofluidSpikeImpulseOutwardGain { get; set; } = 0.9f;
+
+        [Ignore]
+        public virtual float FerrofluidSpikeImpulseLateralGain { get; set; } = 0.6f;
+
+        [Ignore]
+        public virtual float FerrofluidSpikeStretchCompression { get; set; } = 0.9f;
 
         [Ignore]
         public virtual float FerrofluidPrimitiveSpikeSize { get; set; } = 0.35f;
