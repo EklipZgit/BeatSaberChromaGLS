@@ -6,6 +6,8 @@ Custom RGBA colors for Beat Saber's Group Lighting System (GLS), with independen
 
 Works alongside Chroma and Heck. Use the release built for your Beat Saber version.
 
+Backports the new color easings to work on 1.37.1 and up (for V4 only, V3 is expected to just use ChromaGLS).
+
 - **[Download](https://github.com/EklipZgit/BeatSaberChromaGLS/releases)** - install the matching release and its dependencies.
 - **[Changelog](CHANGELOG.md)** - release history and upcoming changes.
 - **[Using ChromaGLS](UsingChromaGLS.md)** - installation, settings, mapping examples, and the full property reference.
