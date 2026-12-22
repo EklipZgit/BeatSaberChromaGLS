@@ -126,8 +126,8 @@ internal sealed class FerrofluidFloorFrictionTests
     public void DefaultCubeFloorPairsUseModerateFaceGrip()
     {
         float floor = GetPhysicsFloat("DefaultFloorFriction");
-        Assert.That(MaterialFriction(GetPhysicsFloat("DefaultCubeFloorFriction")) * floor, Is.EqualTo(.317333f).Within(0.001f), "the default dynamic pair must retain moderate grip");
-        Assert.That(MaterialFriction(GetPhysicsFloat("DefaultCubeFloorStaticFriction")) * floor, Is.EqualTo(.317333f).Within(0.001f), "the default static pair must retain moderate grip");
+        Assert.That(MaterialFriction(GetPhysicsFloat("DefaultCubeFloorFriction")) * floor, Is.EqualTo(.476f).Within(0.001f), "the default dynamic pair must retain cube floor grip");
+        Assert.That(MaterialFriction(GetPhysicsFloat("DefaultCubeFloorStaticFriction")) * floor, Is.EqualTo(.476f).Within(0.001f), "the default static pair must retain cube floor grip");
     }
 
     [Test]
@@ -191,10 +191,10 @@ internal sealed class FerrofluidFloorFrictionTests
     }
 
     [Test]
-    public void MaximumAngularSpeedIsThirtyRevolutions()
+    public void MaximumAngularSpeedMatchesSpinCapInRadiansPerSecond()
     {
         float cap = GetPhysicsFloat("MaximumAngularSpeed");
-        Assert.That(cap, Is.EqualTo(30f * 2f * Mathf.PI).Within(0.001f), "The shared rotational cap must allow 30 RPS.");
+        Assert.That(cap, Is.EqualTo(46.79f * 2f * Mathf.PI).Within(0.001f), "The shared rotational cap must allow 46.79 RPS.");
     }
 
     [Test]

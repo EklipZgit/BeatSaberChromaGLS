@@ -59,6 +59,8 @@ internal static class Program
     private static readonly FromToRotationDelegate FromToRotationStub = QuaternionShim.FromToRotation;
     private static readonly LookRotationDelegate LookRotationStub = QuaternionShim.LookRotation;
     private static readonly SlerpDelegate SlerpStub = QuaternionShim.Slerp;
+    private static readonly Action<IntPtr, bool> BehaviourEnabledStub = (_, _) => { };
+    private static readonly Func<int> FrameCountStub = () => 0;
     private static int _nextPropertyId;
 
     public static int Main(string[] args)
@@ -105,6 +107,9 @@ internal static class Program
             RegisterInternalCall("UnityEngine.Shader::PropertyToID", PropertyToIDStub);
             RegisterInternalCall("UnityEngine.Shader::PropertyToID_Injected", PropertyToIDStub);
             RegisterInternalCall("UnityEngine.Object::GetOffsetOfInstanceIDInCPlusPlusObject", ObjectInstanceOffsetStub);
+            RegisterInternalCall("UnityEngine.Behaviour::set_enabled", BehaviourEnabledStub);
+            RegisterInternalCall("UnityEngine.Behaviour::set_enabled_Injected", BehaviourEnabledStub);
+            RegisterInternalCall("UnityEngine.Time::get_frameCount", FrameCountStub);
             RegisterInternalCall("UnityEngine.Shader::EnableKeyword", ShaderKeywordStub);
             RegisterInternalCall("UnityEngine.Shader::DisableKeyword", ShaderKeywordStub);
             RegisterInternalCall("UnityEngine.Shader::EnableKeyword_Injected", ShaderKeywordStub);

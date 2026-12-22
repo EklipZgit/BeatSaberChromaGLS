@@ -38,7 +38,7 @@ if (-not [string]::IsNullOrWhiteSpace($ReleaseTag))
 # Local builds have no published asset URL. Tagged standalone reflection pack releases
 # use immutable content-hash asset names rather than a moving "latest" URL.
 $Descriptor = [ordered]@{
-    schemaVersion = 1
+    schemaVersion = "1.0.1"
     version = $Version
     assetName = $AssetName
     sha256 = $Hash

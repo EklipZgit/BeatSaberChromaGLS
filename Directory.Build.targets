@@ -13,7 +13,7 @@
     <DisableZipRelease>false</DisableZipRelease>
   </PropertyGroup>
   <!-- Versioned NUnit projects also define RELEASE but do not import BSMT targets; restricting packaging to ChromaGLS lets regression tests build normally. -->
-  <Target Name="Modified_ZipRelease" AfterTargets="Build" DependsOnTargets="BSMT_AfterBuild;CopyToArtifactDestination" Condition="'$(MSBuildProjectName)' == 'ChromaGLS' And '$(DefineConstants.Contains(RELEASE))'">
+  <Target Name="Modified_ZipRelease" AfterTargets="Build" DependsOnTargets="BSMT_AfterBuild;CopyToArtifactDestination" Condition="'$(MSBuildProjectName)' == 'ChromaGLS' And '$(DefineConstants.Contains(RELEASE))' And '$(DisableZipRelease)' != 'true'">
     <Message Text="Target: Modified_ZipRelease" Importance="high"/>
     <PropertyGroup>
       <!--Set 'ArtifactName' if it failed before.-->

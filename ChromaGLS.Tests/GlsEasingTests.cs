@@ -22,6 +22,7 @@ internal sealed class GlsEasingTests
     private const BindingFlags All = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
     // Delay detour initialization so a non-Mono host can be reported as a skip instead of crashing the runner.
     private Harmony harmony = null!;
+    private Harmony? services;
     private MethodInfo convert = null!;
     private MethodInfo setEnabled = null!;
     private Type pluginType = null!;
@@ -71,8 +72,14 @@ internal sealed class GlsEasingTests
         Assert.That(states, Is.Not.Null, "All staged easing delegates and HSV state must share one per-effect cache.");
     }
 
-    [SetUp]
+    [OneTimeSetUp]
     public void SetUp()
+    {
+        EnablePlugin();
+        InstallServices();
+    }
+
+    internal void EnablePlugin()
     {
         // The game's MonoMod detours only run on Unity Mono; other hosts crash in PrepareMethod or
         // cannot load CustomJSONData's default interface members. GlsEasingNativeTests still exercises
@@ -100,13 +107,50 @@ internal sealed class GlsEasingTests
             .GetConstructors().Single().GetParameters().All(parameter => parameter.Name != "strobeBrightness");
     }
 
-    [TearDown]
+    [OneTimeTearDown]
     public void TearDown()
+    {
+        DisposeServices();
+        DisablePlugin();
+    }
+
+    internal void DisablePlugin()
     {
         setEnabled?.Invoke(null, [false]);
         // An unsupported host skips before Harmony initialization; retain cleanup for every successfully installed test patch.
         harmony?.UnpatchSelf();
         pluginType?.GetField("_instance", All)!.SetValue(null, null);
+    }
+
+    private void InstallServices()
+    {
+        if (services != null)
+        {
+            return;
+        }
+
+        services = new Harmony("ChromaGLS.Tests.EasingServices");
+        Type effectType = AccessTools.TypeByName("LightColorGroupEffect");
+        Type managerType = AccessTools.TypeByName("LightWithIdManager");
+        Type nativeTweenManager = AccessTools.TypeByName("Tweening.TweeningManager");
+        services.CreateClassProcessor(typeof(CustomData).Assembly.GetType(
+            "CustomJSONData.CustomBeatmap.CustomBeatmapDataSortedListForTypeAndIds", true)!).Patch();
+        services.Patch(effectType.GetMethod("GetColor", All), prefix: new HarmonyMethod(typeof(GlsEasingTests), nameof(GetOemColor)));
+        services.Patch(managerType.GetMethod("SetColorForId", All), prefix: new HarmonyMethod(typeof(GlsEasingTests), nameof(CaptureColor)));
+        services.Patch(nativeTweenManager.GetMethod("ResumeTween", All), prefix: new HarmonyMethod(typeof(GlsEasingTests), nameof(SkipResume)));
+        services.Patch(nativeTweenManager.GetMethod("KillAllTweens", All), prefix: new HarmonyMethod(typeof(GlsEasingTests), nameof(SkipResume)));
+        Type colorManagerType = AccessTools.TypeByName("ColorManager");
+        services.Patch(
+            colorManagerType.GetMethod(
+                "ColorForType", All, null,
+                [AccessTools.TypeByName("EnvironmentColorType"), typeof(bool)], null),
+            prefix: new HarmonyMethod(typeof(GlsEasingTests), nameof(GetPaletteColor)));
+    }
+
+    private void DisposeServices()
+    {
+        services?.UnpatchSelf();
+        services = null;
     }
 
     // Regression: modern builds omitted the patch entirely; legacy builds substituted quadratic curves.
@@ -146,9 +190,17 @@ internal sealed class GlsEasingTests
             ids = ids.Where(id => id is < 19 or > 30).Where(id => id is < 100 or > 102).ToArray();
         }
 
+        string[] native;
         setEnabled.Invoke(null, [false]);
-        string[] native = ids.Select(id => Convert(id).ToString()!).ToArray();
-        setEnabled.Invoke(null, [true]);
+        try
+        {
+            native = ids.Select(id => Convert(id).ToString()!).ToArray();
+        }
+        finally
+        {
+            setEnabled.Invoke(null, [true]);
+        }
+
         for (int index = 0; index < ids.Length; index++)
         {
             Assert.That(Convert(ids[index]).ToString(), Is.EqualTo(native[index]), $"Existing/unknown save easing {ids[index]} must retain this game's native conversion.");
@@ -520,28 +572,15 @@ internal sealed class GlsEasingTests
 
     private void WithColorEffectEvents(object[] events, Action<object, object> run)
     {
-        Harmony services = new("ChromaGLS.Tests.EasingServices");
         Type effectType = AccessTools.TypeByName("LightColorGroupEffect");
         Type managerType = AccessTools.TypeByName("LightWithIdManager");
         Type tweenManagerType = AccessTools.TypeByName("SongTimeTweeningManager");
-        Type nativeTweenManager = AccessTools.TypeByName("Tweening.TweeningManager");
+        Type colorManagerType = AccessTools.TypeByName("ColorManager");
         object? effect = null;
         object? controller = null;
         try
         {
-            // Install scene-service interception within the cleanup scope so a failed fixture cannot leak test patches.
-            services.CreateClassProcessor(typeof(CustomData).Assembly.GetType(
-                "CustomJSONData.CustomBeatmap.CustomBeatmapDataSortedListForTypeAndIds", true)!).Patch();
-            services.Patch(effectType.GetMethod("GetColor", All), prefix: new HarmonyMethod(typeof(GlsEasingTests), nameof(GetOemColor)));
-            services.Patch(managerType.GetMethod("SetColorForId", All), prefix: new HarmonyMethod(typeof(GlsEasingTests), nameof(CaptureColor)));
-            services.Patch(nativeTweenManager.GetMethod("ResumeTween", All), prefix: new HarmonyMethod(typeof(GlsEasingTests), nameof(SkipResume)));
-            services.Patch(nativeTweenManager.GetMethod("KillAllTweens", All), prefix: new HarmonyMethod(typeof(GlsEasingTests), nameof(SkipResume)));
-            Type colorManagerType = AccessTools.TypeByName("ColorManager");
-            services.Patch(
-                colorManagerType.GetMethod(
-                    "ColorForType", All, null,
-                    [AccessTools.TypeByName("EnvironmentColorType"), typeof(bool)], null),
-                prefix: new HarmonyMethod(typeof(GlsEasingTests), nameof(GetPaletteColor)));
+            capturedColor = default;
             object lightManager = TestHostCompat.GetUninitializedObject(managerType);
             // The 1.29.1 postfix resolves legacy tube-fog state through LightWithIdManager._lights;
             // an empty registry keeps the stubbed light id out of range so that lookup is a no-op.
@@ -603,7 +642,7 @@ internal sealed class GlsEasingTests
             }
             finally
             {
-                services.UnpatchSelf();
+                capturedColor = default;
             }
         }
     }

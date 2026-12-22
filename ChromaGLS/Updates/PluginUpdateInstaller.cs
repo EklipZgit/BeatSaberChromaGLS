@@ -14,8 +14,9 @@ namespace ChromaGLS.Updates
     {
         private const string PluginFileName = "ChromaGLS.dll";
         private const string ArchiveEntryName = "Plugins/" + PluginFileName;
-        // We're at 4mb right now, even if more Ferro style assets get added I can't imagine getting over 16, at least not within the span of someone running an old version
-        private const int MaximumDownloadBytes = 16 * 1024 * 1024;
+
+        // Bound archives while leaving room for the embedded ferrofluid bundle and future assets.
+        private const int MaximumDownloadBytes = 64 * 1024 * 1024;
         private readonly string _gameDirectory;
         private int _downloadedBytes;
         private int _downloadSize;

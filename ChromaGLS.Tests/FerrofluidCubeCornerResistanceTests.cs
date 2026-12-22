@@ -18,9 +18,6 @@ internal sealed class FerrofluidCubeCornerResistanceTests
     private static float CornerSpinBrake(float angularSpeed, float deltaTime, bool cornerTop)
         => (float)GetPhysicsMethod("EvaluateCubeFloorSpinAngularAcceleration").Invoke(null, [angularSpeed, deltaTime, cornerTop])!;
 
-    private static float TravelFriction(float bodyFriction, float floorFriction)
-        => (float)GetPhysicsMethod("EvaluateCubeCornerTravelMaterialFriction").Invoke(null, [bodyFriction, floorFriction])!;
-
     [Test]
     public void CornerTopSpinBrakeIsFiftyPercentStronger()
     {
@@ -37,18 +34,6 @@ internal sealed class FerrofluidCubeCornerResistanceTests
         {
             float step = omega + (CornerSpinBrake(omega, 0.02f, true) * 0.02f);
             Assert.That(Mathf.Abs(step), Is.LessThanOrEqualTo(0.000001f), "the last braked step must land at rest instead of reversing");
-        }
-    }
-
-    [Test]
-    public void MovingCornerCoefficientRaisesCombinedGripFiftyPercent()
-    {
-        const float body = 0.6f;
-        foreach (float floor in new[] { 0f, 0.15f, 0.34f, 0.8f, 1f })
-        {
-            float coefficient = TravelFriction(body, floor);
-            Assert.That(!float.IsNaN(coefficient) && !float.IsInfinity(coefficient) && coefficient >= 0f, Is.True, $"coefficient must stay finite and nonnegative at floor {floor}");
-            Assert.That(coefficient * floor, Is.EqualTo(1.5f * Mathf.Min(body, floor)).Within(0.0001f), $"combined grip at floor {floor}");
         }
     }
 }

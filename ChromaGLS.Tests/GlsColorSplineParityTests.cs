@@ -19,10 +19,10 @@ internal sealed class GlsColorSplineParityTests
         BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
     private readonly GlsEasingTests lifecycle = new();
 
-    [SetUp]
+    [OneTimeSetUp]
     public void SetUp() => lifecycle.SetUp();
 
-    [TearDown]
+    [OneTimeTearDown]
     public void TearDown() => lifecycle.TearDown();
 
     [TestCase("GrayRampMapJson-99")]

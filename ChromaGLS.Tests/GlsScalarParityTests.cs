@@ -19,10 +19,10 @@ internal sealed class GlsScalarParityTests
     private Harmony services = null!;
     private MethodInfo convert = null!;
 
-    [SetUp]
+    [OneTimeSetUp]
     public void SetUp()
     {
-        lifecycle.SetUp();
+        lifecycle.EnablePlugin();
         convert = (MethodInfo)typeof(GlsEasingTests).GetField("convert", All)!.GetValue(lifecycle)!;
         services = new Harmony("ChromaGLS.Tests.ScalarParity");
         Type manager = AccessTools.TypeByName("Tweening.TweeningManager");
@@ -31,13 +31,27 @@ internal sealed class GlsScalarParityTests
             services.Patch(manager.GetMethod(method, All),
                 prefix: new HarmonyMethod(typeof(GlsScalarParityTests), nameof(SkipService)));
         }
+
+        Type? floatEffect = AccessTools.TypeByName("FloatFxGroupEffect");
+        if (floatEffect != null)
+        {
+            services.Patch(floatEffect.GetMethod("SetValue", All),
+                prefix: new HarmonyMethod(typeof(GlsScalarParityTests), nameof(SkipService)));
+        }
+
+        Type? rotationEffect = AccessTools.TypeByName("LightRotationGroupEffect");
+        if (rotationEffect != null)
+        {
+            services.Patch(rotationEffect.GetMethod("SetRotation", All),
+                prefix: new HarmonyMethod(typeof(GlsScalarParityTests), nameof(SkipService)));
+        }
     }
 
-    [TearDown]
+    [OneTimeTearDown]
     public void TearDown()
     {
         services?.UnpatchSelf();
-        lifecycle.TearDown();
+        lifecycle.DisablePlugin();
     }
 
     [TestCase("unequal-99")]
@@ -127,9 +141,6 @@ internal sealed class GlsScalarParityTests
     {
         Type nodeType = AccessTools.TypeByName(family + "BeatmapEventData");
         Type effectType = AccessTools.TypeByName(family + "GroupEffect");
-        string setter = family == "FloatFx" ? "SetValue" : "SetRotation";
-        services.Patch(effectType.GetMethod(setter, All),
-            prefix: new HarmonyMethod(typeof(GlsScalarParityTests), nameof(SkipService)));
         Type dataType = AccessTools.TypeByName("BeatmapData");
         object data = Activator.CreateInstance(dataType, 4)!;
         dataType.GetProperty("updateAllBeatmapDataOnInsert")!.SetValue(data, true);
@@ -178,6 +189,9 @@ internal sealed class GlsScalarParityTests
             object tween = effectType.GetField(field, All)!.GetValue(effect)!;
             MethodInfo handler = effectType.GetMethod(handlerName, All)!;
             Type tweenType = tween.GetType();
+            PropertyInfo startTimeProperty = tweenType.GetProperty("startTime")!;
+            PropertyInfo durationProperty = tweenType.GetProperty("duration")!;
+            MethodInfo getValueMethod = tweenType.GetMethod("GetValue")!;
             var random = new Random(397);
             foreach (IEnumerable<JObject> order in new[]
                 { samples, samples.Reverse(), samples.OrderBy(_ => random.Next()) })
@@ -190,8 +204,8 @@ internal sealed class GlsScalarParityTests
                     if (index >= 0)
                     {
                         handler.Invoke(effect, [nodes[index]]);
-                        float start = (float)tweenType.GetProperty("startTime")!.GetValue(tween)!;
-                        float duration = (float)tweenType.GetProperty("duration")!.GetValue(tween)!;
+                        float start = (float)startTimeProperty.GetValue(tween)!;
+                        float duration = (float)durationProperty.GetValue(tween)!;
                         if (index == records.Length - 1 || (int)records[index + 1]["easing"]! == -1)
                         {
                             actual = family == "FloatFx"
@@ -202,7 +216,7 @@ internal sealed class GlsScalarParityTests
                         {
                             float progress = duration > 0f
                                 ? UnityEngine.Mathf.Clamp01((time - start) / duration) : 1f;
-                            actual = (float)tweenType.GetMethod("GetValue")!.Invoke(tween, [progress])!;
+                            actual = (float)getValueMethod.Invoke(tween, [progress])!;
                         }
                     }
                     Assert.That(actual, Is.EqualTo((float)sample["value"]!).Within(tolerance),
@@ -214,7 +228,6 @@ internal sealed class GlsScalarParityTests
         {
             effectType.GetMethod("Cleanup")!.Invoke(effect, null);
             controllerType.GetMethod("Dispose")!.Invoke(controller, null);
-            services.Unpatch(effectType.GetMethod(setter, All), HarmonyPatchType.Prefix, services.Id);
         }
     }
 

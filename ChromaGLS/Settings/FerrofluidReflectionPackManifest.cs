@@ -9,7 +9,7 @@ namespace ChromaGLS.Settings
     [UsedImplicitly]
     internal sealed class FerrofluidReflectionPackManifest
     {
-        internal const int SupportedSchemaVersion = 1;
+        internal const string SupportedSchemaVersion = "1.0.1";
         internal const string InstalledDescriptorFileName = "installed-reflection-pack.json";
         internal const string ReleaseDescriptorAssetName = "ferrofluid-reflections-pack.json";
         internal const string AssetNamePrefix = "ChromaGLS-Ferrofluid-Reflections-";
@@ -92,8 +92,8 @@ namespace ChromaGLS.Settings
                 JToken? byteLengthToken = root[ByteLengthKey];
                 JToken? downloadUrlToken = root[DownloadUrlKey];
                 JToken? localBuildToken = root[LocalBuildKey];
-                if (schemaToken?.Type != JTokenType.Integer
-                    || schemaToken.Value<int>() != SupportedSchemaVersion
+                if (schemaToken?.Type != JTokenType.String
+                    || schemaToken.Value<string>() != SupportedSchemaVersion
                     || versionToken?.Type != JTokenType.String
                     || !TryParseVersion(versionToken.Value<string>(), out _)
                     || byteLengthToken?.Type != JTokenType.Integer

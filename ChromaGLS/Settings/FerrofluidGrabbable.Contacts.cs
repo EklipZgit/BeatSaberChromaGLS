@@ -191,6 +191,22 @@ namespace ChromaGLS.Settings
             }
         }
 
+        private void ModifyCubeFloorContacts(ModifiableContactPair pair, bool first, float normalSign)
+        {
+            GateNativeBounceThreshold(pair, first, normalSign);
+
+            // A nearby corner can be lifting while the solver loads a different, separated
+            // corner. Giving that predictive contact friction can turn the cube before it lands.
+            for (int c = 0; c < pair.contactCount; c++)
+            {
+                if (pair.GetSeparation(c) <= CubeFrictionContactGap)
+                    continue;
+
+                pair.SetStaticFriction(c, 0f);
+                pair.SetDynamicFriction(c, 0f);
+            }
+        }
+
         private bool IsBelowNativeBounceThreshold(ModifiableContactPair pair, int index, bool first, Vector3 inwardNormal)
         {
             Vector3 point = pair.GetPoint(index);
@@ -256,7 +272,7 @@ namespace ChromaGLS.Settings
                     || pair.otherColliderInstanceID == _floorColliderInstanceId;
                 if (floor)
                 {
-                    GateNativeBounceThreshold(pair, first, normalSign);
+                    ModifyCubeFloorContacts(pair, first, normalSign);
                     continue;
                 }
 

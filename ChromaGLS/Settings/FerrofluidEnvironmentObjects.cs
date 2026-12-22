@@ -212,36 +212,12 @@ namespace ChromaGLS.Settings
             material.staticFriction = clamped;
         }
 
-        internal static Mesh CreateFloorContactMesh(Vector3 size)
+        internal static BoxCollider AddFloorContactCollider(GameObject floor, Vector3 size, FerroMaterial? material)
         {
-            Vector3 half = size * 0.5f;
-            Mesh mesh = new()
-            {
-                name = "ChromaGLS Ferrofluid Floor Mesh",
-                vertices = new[]
-                {
-                    new Vector3(-half.x, -half.y, -half.z),
-                    new Vector3(half.x, -half.y, -half.z),
-                    new Vector3(half.x, -half.y, half.z),
-                    new Vector3(-half.x, -half.y, half.z),
-                    new Vector3(-half.x, half.y, -half.z),
-                    new Vector3(half.x, half.y, -half.z),
-                    new Vector3(half.x, half.y, half.z),
-                    new Vector3(-half.x, half.y, half.z),
-                },
-                triangles = new[]
-                {
-                    4, 6, 5, 4, 7, 6,
-                    0, 1, 2, 0, 2, 3,
-                    3, 2, 6, 3, 6, 7,
-                    0, 4, 5, 0, 5, 1,
-                    0, 3, 7, 0, 7, 4,
-                    1, 5, 6, 1, 6, 2,
-                },
-                hideFlags = HideFlags.DontSave,
-            };
-            mesh.RecalculateBounds();
-            return mesh;
+            BoxCollider collider = floor.AddComponent<BoxCollider>();
+            collider.size = size;
+            collider.sharedMaterial = material;
+            return collider;
         }
 
         internal static void BeginMenuSession()
@@ -852,7 +828,6 @@ namespace ChromaGLS.Settings
             private Vector3 _shadowLightDirection = new Vector3(0f, 1f, 1f).normalized;
             private FerroMaterial? _floorMaterial;
             private Collider? _floorCollider;
-            private Mesh? _floorMesh;
             private Transform? _headTransform;
             private FerrofluidCameraCollision? _cameraCollision;
             private FerrofluidMagnetController? _grabInput;
@@ -1129,13 +1104,10 @@ namespace ChromaGLS.Settings
                 ApplyMagnetHeightAmplification(_fluidCube != null ? _fluidCube.Grabbable : null, hovered, controller, trigger);
                 ApplyMagnetHeightAmplification(_fluidSphere != null ? _fluidSphere.Grabbable : null, hovered, controller, trigger);
                 float sampleTime = Time.unscaledTime;
-                VRController? leftHand = _grabInput.LeftController;
-                VRController? rightHand = _grabInput.RightController;
-                if (leftHand != null)
-                    _grabOwnership.ObserveTrigger(leftHand, leftHand.active, leftHand.triggerValue, sampleTime);
-                if (rightHand != null)
-                    _grabOwnership.ObserveTrigger(rightHand, rightHand.active, rightHand.triggerValue, sampleTime);
-
+                ReleaseDroppedGrip(_cube != null ? _cube.Grabbable : null);
+                ReleaseDroppedGrip(_sphere != null ? _sphere.Grabbable : null);
+                ReleaseDroppedGrip(_fluidCube != null ? _fluidCube.Grabbable : null);
+                ReleaseDroppedGrip(_fluidSphere != null ? _fluidSphere.Grabbable : null);
                 Vector3 playerRight = _grabInput.EvaluatePlayerRight();
                 ApplyControllerInput(_cube != null ? _cube.Grabbable : null, hovered, controller, playerRight);
                 ApplyControllerInput(_sphere != null ? _sphere.Grabbable : null, hovered, controller, playerRight);
@@ -1239,15 +1211,17 @@ namespace ChromaGLS.Settings
                         : 0f);
             }
 
-            private void ReleaseDroppedGrip(FerrofluidGrabbable? grabbable, float physicsTime)
+            private void ReleaseDroppedGrip(FerrofluidGrabbable? grabbable)
             {
                 if (grabbable == null)
                     return;
 
                 VRController? primary = _grabOwnership!.OwnerOf(grabbable) as VRController;
                 VRController? secondary = _grabOwnership.SecondaryOwnerOf(grabbable) as VRController;
-                bool releasePrimary = primary != null && _grabOwnership.IsReleaseDue(primary, physicsTime);
-                bool releaseSecondary = secondary != null && _grabOwnership.IsReleaseDue(secondary, physicsTime);
+                bool releasePrimary = primary != null
+                    && (!primary.active || FerrofluidGrabPhysics.ShouldReleaseGrab(primary.triggerValue));
+                bool releaseSecondary = secondary != null
+                    && (!secondary.active || FerrofluidGrabPhysics.ShouldReleaseGrab(secondary.triggerValue));
                 if (releasePrimary && releaseSecondary)
                 {
                     // Neither grip survives, so do not promote or rebase one just to release it.
@@ -1394,7 +1368,6 @@ namespace ChromaGLS.Settings
                 if (_enclosureMaterial == null)
                     return;
 
-                float physicsTime = Time.fixedUnscaledTime;
                 _menuNoteContacts = FerrofluidMenuNoteContacts.Create(
                     SceneManager.GetSceneByName("MainMenu"),
                     _enclosureMaterial);
@@ -1420,18 +1393,7 @@ namespace ChromaGLS.Settings
 
             private void FixedUpdate()
             {
-                _physicsWorld?.Step(
-                    Time.fixedDeltaTime,
-                    Time.fixedUnscaledDeltaTime,
-                    physicsTime);
-                if (_grabOwnership == null)
-                    return;
-
-                // Let the last driven step resolve before detaching so the free body keeps its throw velocity.
-                ReleaseDroppedGrip(_cube != null ? _cube.Grabbable : null, physicsTime);
-                ReleaseDroppedGrip(_sphere != null ? _sphere.Grabbable : null, physicsTime);
-                ReleaseDroppedGrip(_fluidCube != null ? _fluidCube.Grabbable : null, physicsTime);
-                ReleaseDroppedGrip(_fluidSphere != null ? _fluidSphere.Grabbable : null, physicsTime);
+                _physicsWorld?.Step(Time.fixedDeltaTime, Time.fixedUnscaledDeltaTime, Time.fixedUnscaledTime);
             }
 
             private void CreateEnclosureFloor()
@@ -1451,12 +1413,7 @@ namespace ChromaGLS.Settings
                     1f,
                     ((_enclosure.Radius + 1f) * 2f) + (Mathf.Abs(_enclosure.RearNormal.z) * _enclosure.RearExtension));
 
-                // Box contacts can produce spurious sloped normals under the rounded cube.
-                _floorMesh = CreateFloorContactMesh(size);
-                MeshCollider floorCollider = floor.AddComponent<MeshCollider>();
-                floorCollider.sharedMesh = _floorMesh;
-                floorCollider.sharedMaterial = _floorMaterial;
-                _floorCollider = floorCollider;
+                _floorCollider = AddFloorContactCollider(floor, size, _floorMaterial);
             }
 
             private void CreateCameraCollision()
@@ -1561,20 +1518,10 @@ namespace ChromaGLS.Settings
                 DestroyPrimitive(ref _fluidSphere);
                 DisposeEnclosureGrid();
 
-                // Release the native mesh reference before the scene unloads asynchronously.
-                if (_floorCollider != null)
-                    ((MeshCollider)_floorCollider).sharedMesh = null;
-
                 if (_physicsWorld != null)
                 {
                     _physicsWorld.Dispose();
                     _physicsWorld = null;
-                }
-
-                if (_floorMesh != null)
-                {
-                    Destroy(_floorMesh);
-                    _floorMesh = null;
                 }
 
                 _menuNoteContacts = null;

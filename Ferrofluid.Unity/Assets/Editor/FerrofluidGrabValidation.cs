@@ -16,6 +16,89 @@ namespace ChromaGLS.FerrofluidBundle
     {
         private const float FixedDelta = 0.02f;
 
+        public static void RunAbruptHeldSpin() => FerrofluidValidationRunner.RunImmediate(RunAbruptHeldSpinCore);
+
+        private static void RunAbruptHeldSpinCore()
+        {
+            SimulationMode previousMode = Physics.simulationMode;
+            var resources = new List<UnityEngine.Object>();
+            Physics.simulationMode = SimulationMode.Script;
+            try
+            {
+                const BindingFlags Instance = BindingFlags.Instance | BindingFlags.NonPublic;
+                string repository = Directory.GetParent(Application.dataPath)!.Parent!.FullName;
+                Assembly plugin = Assembly.LoadFrom(Path.Combine(repository, "ChromaGLS/bin/Release-1.44.1/net48/ChromaGLS.dll"));
+                Type grabbableType = plugin.GetType("ChromaGLS.Settings.FerrofluidGrabbable", true)!;
+                Type enclosureType = plugin.GetType("ChromaGLS.Settings.FerrofluidGrabEnclosure", true)!;
+                object enclosure = Activator.CreateInstance(
+                    enclosureType,
+                    Instance,
+                    null,
+                    new object[] { Vector3.zero, 10f, Vector3.back * 10f, Vector3.forward, 0f },
+                    null)!;
+                PhysicsMaterial material = new();
+                resources.Add(material);
+                Component cube = CreateBody(
+                    grabbableType,
+                    grabbableType.GetMethod("Initialize", Instance)!,
+                    resources,
+                    new Vector3(1.222777f, 0.885774f, 1.312027f),
+                    false,
+                    enclosure,
+                    material,
+                    null!);
+                Rigidbody body = cube.GetComponent<Rigidbody>();
+                Quaternion rotation = new Quaternion(0.586641f, 0.015751f, 0.658194f, -0.471577f).normalized;
+                body.rotation = rotation;
+                cube.transform.rotation = rotation;
+                Vector3 anchor = cube.transform.TransformPoint(new Vector3(-0.421155f, -0.404259f, 0.380756f));
+                GameObject first = new("primary pointer");
+                GameObject second = new("secondary pointer");
+                resources.Add(first);
+                resources.Add(second);
+                first.transform.position = second.transform.position = anchor;
+                MethodInfo acquire = grabbableType.GetMethod("Acquire", Instance)!;
+                acquire.Invoke(cube, new object[] { first.transform, anchor });
+                acquire.Invoke(cube, new object[] { second.transform, anchor });
+                MethodInfo sample = grabbableType.GetMethod("SampleGrabTarget", Instance)!;
+                sample.Invoke(cube, new object[] { 0.01f, 1f });
+
+                Vector3 jump = new(-0.268785f, 0.078211f, 0.232224f);
+                first.transform.position += jump;
+                second.transform.position += jump;
+                sample.Invoke(cube, new object[] { 0.032f, 1.032f });
+                sample.Invoke(cube, new object[] { 0.032f, 1.064f });
+                Vector3 initialSpin = new(5.340522f, -188.415500f, -1.292643f);
+                body.angularVelocity = initialSpin;
+                body.linearVelocity = new Vector3(-0.139131f, -0.009233f, 0.729045f);
+                Physics.SyncTransforms();
+
+                MethodInfo advance = grabbableType.GetMethod("AdvancePhysics", Instance)!;
+                const float dt = 0.02f / 11f;
+                float peakSpeed = 0f;
+                float peakAxisTurn = 0f;
+                for (int i = 0; i < 8; i++)
+                {
+                    advance.Invoke(cube, new object[] { dt, 1.064f + (dt * i) });
+                    Physics.Simulate(dt);
+                    peakSpeed = Mathf.Max(peakSpeed, body.linearVelocity.magnitude);
+                    peakAxisTurn = Mathf.Max(peakAxisTurn, Vector3.Angle(initialSpin, body.angularVelocity));
+                }
+
+                Debug.Log($"[FerrofluidGrabValidation] held pointer jump: peak speed={peakSpeed:F2} m/s, peak spin-axis turn={peakAxisTurn:F2} degrees.");
+                if (peakSpeed > 4f || peakAxisTurn > 7f)
+                    throw new InvalidOperationException($"The abrupt held target must preserve the spinning cube's motion (peak speed={peakSpeed:F2} m/s, axis turn={peakAxisTurn:F2} degrees).");
+
+                Debug.Log("[FerrofluidGrabValidation] PASS: abrupt pointer movement preserves the held cube's spin axis.");
+            }
+            finally
+            {
+                Physics.simulationMode = previousMode;
+                foreach (UnityEngine.Object resource in resources)
+                    UnityEngine.Object.DestroyImmediate(resource);
+            }
+        }
+
         public static void RunSurfaceMotion() => FerrofluidValidationRunner.RunImmediate(RunSurfaceMotionCore);
 
         private static void RunSurfaceMotionCore()
@@ -203,7 +286,7 @@ namespace ChromaGLS.FerrofluidBundle
                 MethodInfo stepWorld = worldType.GetMethod("Step", Instance)!;
                 MethodInfo renderWorld = worldType.GetMethod("Render", Instance)!;
                 MethodInfo disposeWorld = worldType.GetMethod("Dispose", Instance)!;
-                MethodInfo createFloorMesh = environmentType.GetMethod("CreateFloorContactMesh", Static)!;
+                MethodInfo addFloorCollider = environmentType.GetMethod("AddFloorContactCollider", Static)!;
                 FieldInfo bodyField = grabbableType.GetField("_body", Instance)!;
                 FieldInfo anchorField = grabbableType.GetField("_bodyAnchor", Instance)!;
                 PropertyInfo renderedAngular = grabbableType.GetProperty("RenderedBodyAngularVelocity", Instance)!;
@@ -282,11 +365,9 @@ namespace ChromaGLS.FerrofluidBundle
                         resources.Add(floorObject);
                         moveRootToScene.Invoke(world, new object[] { floorObject });
                         floorObject.transform.position = new Vector3(0f, -0.5f, 0f);
-                        Mesh floorMesh = (Mesh)createFloorMesh.Invoke(null, new object[] { new Vector3(8f, 1f, 8f) })!;
-                        resources.Add(floorMesh);
-                        MeshCollider floor = floorObject.AddComponent<MeshCollider>();
-                        floor.sharedMesh = floorMesh;
-                        floor.sharedMaterial = floorMaterial;
+                        BoxCollider floor = (BoxCollider)addFloorCollider.Invoke(
+                            null,
+                            new object[] { floorObject, new Vector3(8f, 1f, 8f), floorMaterial })!;
 
                         GameObject bodyObject = new(name + " body");
                         resources.Add(bodyObject);

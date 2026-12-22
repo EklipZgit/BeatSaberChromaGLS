@@ -203,18 +203,15 @@ namespace ChromaGLS.FerrofluidBundle
                 GameObject floor = new("contact floor");
                 Resources.Add(floor);
                 floor.layer = EnclosureLayer;
-                Mesh floorMesh = (Mesh)manager.GetMethod("CreateFloorContactMesh", BindingFlags.Static | BindingFlags.NonPublic)!
-                    .Invoke(null, new object[] { new Vector3(40f, 0f, 40f) })!;
-                Resources.Add(floorMesh);
-                MeshCollider floorCollider = floor.AddComponent<MeshCollider>();
-                floorCollider.sharedMesh = floorMesh;
-                floorCollider.sharedMaterial = Ctx.FloorMaterial;
+                floor.transform.position = Vector3.down * 0.5f;
+                BoxCollider floorCollider = (BoxCollider)manager.GetMethod("AddFloorContactCollider", BindingFlags.Static | BindingFlags.NonPublic)!
+                    .Invoke(null, new object[] { floor, new Vector3(40f, 1f, 40f), Ctx.FloorMaterial })!;
                 Ctx.MoveRoot.Invoke(world, new object[] { floor });
                 Ctx.FloorCollider = floorCollider;
 
                 if (Environment.GetEnvironmentVariable("FERROFLUID_STEP_SHORT_LIGHT_ROLL") == "1")
                 {
-                    RunShortLightRoll(world, floor, floorCollider, manager);
+                    RunShortLightRoll(world, floor, floorCollider);
                 }
                 else if (Environment.GetEnvironmentVariable("FERROFLUID_STEP_SLEEPING_IMPACT") == "1")
                 {
@@ -226,7 +223,7 @@ namespace ChromaGLS.FerrofluidBundle
                 }
                 else if (Environment.GetEnvironmentVariable("FERROFLUID_STEP_EDGE_SETTLING") == "1")
                 {
-                    RunEdgeSettling(world, floor, floorCollider, manager);
+                    RunEdgeSettling(world, floor, floorCollider);
                 }
                 else if (Environment.GetEnvironmentVariable("FERROFLUID_STEP_CONTROLS") == "1")
                 {
@@ -829,7 +826,7 @@ namespace ChromaGLS.FerrofluidBundle
             Ctx.Grabbable.GetMethod("Release", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(component, null);
         }
 
-        private static void ConfigureCapturedEnclosure(GameObject floor, MeshCollider floorCollider, Type manager)
+        private static void ConfigureCapturedEnclosure(GameObject floor, BoxCollider floorCollider)
         {
             const float radius = 4.26924658f;
             const float rearExtension = .811506748f;
@@ -840,16 +837,13 @@ namespace ChromaGLS.FerrofluidBundle
                 null,
                 new object[] { center, radius, new Vector3(0f, center.y, -5f), Vector3.forward, 0f, rearExtension },
                 null)!;
-            Mesh mesh = (Mesh)manager.GetMethod("CreateFloorContactMesh", BindingFlags.Static | BindingFlags.NonPublic)!
-                .Invoke(null, new object[] { new Vector3((radius + 1f) * 2f, 1f, ((radius + 1f) * 2f) + rearExtension) })!;
-            Resources.Add(mesh);
-            floorCollider.sharedMesh = mesh;
+            floorCollider.size = new Vector3((radius + 1f) * 2f, 1f, ((radius + 1f) * 2f) + rearExtension);
             floor.transform.position = new Vector3(0f, -.5f, center.z - (rearExtension * .5f));
         }
 
-        private static void RunShortLightRoll(object world, GameObject floor, MeshCollider floorCollider, Type manager)
+        private static void RunShortLightRoll(object world, GameObject floor, BoxCollider floorCollider)
         {
-            ConfigureCapturedEnclosure(floor, floorCollider, manager);
+            ConfigureCapturedEnclosure(floor, floorCollider);
             NewLightSource(.0005f, endLength: 0f);
             AssertShortLightRoll(world, -1, 6f);
             AssertShortLightRoll(world, 1, 10f);
@@ -948,9 +942,9 @@ namespace ChromaGLS.FerrofluidBundle
             }
         }
 
-        private static void RunEdgeSettling(object world, GameObject floor, MeshCollider floorCollider, Type manager)
+        private static void RunEdgeSettling(object world, GameObject floor, BoxCollider floorCollider)
         {
-            ConfigureCapturedEnclosure(floor, floorCollider, manager);
+            ConfigureCapturedEnclosure(floor, floorCollider);
             NewLightSource(.02f, endLength: 0f);
             Vector3 start = new(-1.1498605f, .247090638f, -.356608421f);
             Component component = MakeBody(world, start, null, null, size: .55f);

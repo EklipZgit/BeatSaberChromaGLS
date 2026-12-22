@@ -36,6 +36,9 @@
 .PARAMETER NoDeploy
     Compile without installing into the game directory.
 
+.PARAMETER SkipZip
+    Skip release zip packaging when the caller only needs the compiled plugin and test binaries.
+
 .PARAMETER FerrofluidTweaks
     Compile the session-only ferrofluid tweak menu (FERROFLUID_TWEAKS).
     Always builds Debug configurations, including when -Release is supplied.
@@ -62,7 +65,10 @@ param(
 
     # Compile without installing into the game directory; also skips the pending-plugin cleanup that
     # only makes sense when BSMT actually deployed a copy.
-    [switch]$NoDeploy
+    [switch]$NoDeploy,
+
+    # Test-matrix builds execute the binaries directly and do not need to recompress the large embedded bundle.
+    [switch]$SkipZip
 )
 
 Set-StrictMode -Version Latest
@@ -161,62 +167,175 @@ if ($installDevelopmentPlayer)
 $successfulBuilds = @()
 $failedBuilds = @()
 
-foreach ($ver in $versionsToBuild) {
-    $envVarName = Get-BeatSaberEnvVarName -GameVersion $ver
-    $beatSaberDir = [Environment]::GetEnvironmentVariable($envVarName, "Process")
-    $buildConfig = "$Configuration-$ver"
+if ($installDevelopmentPlayer)
+{
+    Set-BeatSaberDevelopmentPlayer -GameDirectory $gameDirectory -UnityEditorPath $UnityEditorPath
+}
 
-    Write-Host ""
-    Write-Host "=== Building $buildConfig ===" -ForegroundColor Cyan
-    Write-Host "BeatSaberDir: $beatSaberDir"
-
-    if ($installDevelopmentPlayer -and $ver -eq $DevelopmentPlayerVersion)
-    {
-        Set-BeatSaberDevelopmentPlayer -GameDirectory $beatSaberDir -UnityEditorPath $UnityEditorPath
+Write-Host ""
+Write-Host "=== Restoring ChromaGLS dependencies ===" -ForegroundColor Cyan
+dotnet restore $SlnFile --nologo -v:minimal
+if ($LASTEXITCODE -ne 0) {
+    foreach ($ver in $versionsToBuild) {
+        $failedBuilds += "$Configuration-$ver"
+    }
+}
+else {
+    $buildItems = @()
+    foreach ($ver in $versionsToBuild) {
+        $envVarName = Get-BeatSaberEnvVarName -GameVersion $ver
+        $buildItems += [PSCustomObject]@{
+            Version = $ver
+            BuildConfig = "$Configuration-$ver"
+            BeatSaberDir = [Environment]::GetEnvironmentVariable($envVarName, "Process")
+            SlnFile = $SlnFile
+            PluginVersion = $PluginVersion
+            FerrofluidTweaks = [bool]$FerrofluidTweaks
+            NoDeploy = [bool]$NoDeploy
+            SkipZip = [bool]$SkipZip
+            DisableSharedCompilation = @($versionsToBuild).Count -gt 1
+        }
     }
 
-    $buildArgs = @(
-        $SlnFile,
-        "-c", $buildConfig,
-        "-p:BeatSaberDir=$beatSaberDir",
-        "-p:Version=$PluginVersion",
-        "-p:TreatWarningsAsErrors=true",
-        "-warnaserror",
-        "--nologo"
-    )
-    if ($FerrofluidTweaks) {
-        $buildArgs += "-p:FerrofluidTweaks=true"
-        Write-Host "Ferrofluid tweak menu: ENABLED" -ForegroundColor Yellow
-    }
-    if ($NoDeploy) {
-        $buildArgs += "-p:DisableCopyToGame=True"
-        Write-Host "Deploy to game directory: DISABLED" -ForegroundColor Yellow
-    }
+    function Complete-VersionBuildResult {
+        param(
+            [Parameter(Mandatory = $true)]$Result,
+            [switch]$SuppressSuccessOutput
+        )
 
-    dotnet build @buildArgs
-
-    if ($LASTEXITCODE -ne 0) {
-        $failedBuilds += $buildConfig
-        Write-Host "Build failed for $buildConfig" -ForegroundColor Red
-        Write-Host "Built DLL timestamp: unavailable because the build failed" -ForegroundColor Yellow
-    } else {
-        $successfulBuilds += $buildConfig
-        Write-Host "Build succeeded for $buildConfig" -ForegroundColor Green
-
-        # Report the filesystem timestamp from the exact DLL produced by this configuration.
-        # MSBuild places the target-framework output below the configuration directory.
-        $builtDllPath = Join-Path $PSScriptRoot "ChromaGLS\bin\$buildConfig\net48\ChromaGLS.dll"
-        if (Test-Path $builtDllPath) {
-            $builtDll = Get-Item -LiteralPath $builtDllPath
-            Write-Host "Built DLL: $($builtDll.FullName)" -ForegroundColor Green
-            Write-Host "Built DLL timestamp (UTC): $($builtDll.LastWriteTimeUtc.ToString('O'))" -ForegroundColor Green
-
-            if (-not $NoDeploy) {
-                # BSMT has now deployed either live or pending; discard only a pending ChromaGLS older than the live copy.
-                Remove-StaleBsipaPendingPlugin -GameDirectory $beatSaberDir -PluginFileName "ChromaGLS.dll"
+        $buildConfig = $Result.BuildConfig
+        if (-not $SuppressSuccessOutput -or $Result.ExitCode -ne 0) {
+            if (-not [string]::IsNullOrWhiteSpace($Result.Output)) {
+                Write-Host $Result.Output.TrimEnd()
             }
+        }
+
+        if ($Result.ExitCode -ne 0) {
+            $script:failedBuilds += $buildConfig
+            Write-Host "Build failed for $buildConfig" -ForegroundColor Red
+            Write-Host "Built DLL timestamp: unavailable because the build failed" -ForegroundColor Yellow
         } else {
-            Write-Host "Built DLL timestamp: unavailable; expected artifact not found at $builtDllPath" -ForegroundColor Yellow
+            $script:successfulBuilds += $buildConfig
+            Write-Host "Build succeeded for $buildConfig ($($Result.ElapsedSeconds.ToString('F1'))s)" -ForegroundColor Green
+
+            # Report the filesystem timestamp from the exact DLL produced by this configuration.
+            # MSBuild places the target-framework output below the configuration directory.
+            $builtDllPath = Join-Path $PSScriptRoot "ChromaGLS\bin\$buildConfig\net48\ChromaGLS.dll"
+            if (Test-Path $builtDllPath) {
+                $builtDll = Get-Item -LiteralPath $builtDllPath
+                Write-Host "Built DLL: $($builtDll.FullName)" -ForegroundColor Green
+                Write-Host "Built DLL timestamp (UTC): $($builtDll.LastWriteTimeUtc.ToString('O'))" -ForegroundColor Green
+
+                if (-not $NoDeploy) {
+                    # BSMT has now deployed either live or pending; discard only a pending ChromaGLS older than the live copy.
+                    Remove-StaleBsipaPendingPlugin -GameDirectory $Result.BeatSaberDir -PluginFileName "ChromaGLS.dll"
+                }
+            } else {
+                Write-Host "Built DLL timestamp: unavailable; expected artifact not found at $builtDllPath" -ForegroundColor Yellow
+            }
+        }
+    }
+
+    if ($buildItems.Count -eq 1) {
+        $item = $buildItems[0]
+        Write-Host ""
+        Write-Host "=== Building $($item.BuildConfig) ===" -ForegroundColor Cyan
+        Write-Host "BeatSaberDir: $($item.BeatSaberDir)"
+        if ($item.FerrofluidTweaks) {
+            Write-Host "Ferrofluid tweak menu: ENABLED" -ForegroundColor Yellow
+        }
+        if ($item.NoDeploy) {
+            Write-Host "Deploy to game directory: DISABLED" -ForegroundColor Yellow
+        }
+
+        $buildArgs = @(
+            $item.SlnFile,
+            "-c", $item.BuildConfig,
+            "-p:BeatSaberDir=$($item.BeatSaberDir)",
+            "-p:Version=$($item.PluginVersion)",
+            "-p:TreatWarningsAsErrors=true",
+            "-warnaserror",
+            "--no-restore",
+            "--nologo",
+            "-v:minimal"
+        )
+        if ($item.FerrofluidTweaks) {
+            $buildArgs += "-p:FerrofluidTweaks=true"
+        }
+        if ($item.NoDeploy) {
+            $buildArgs += "-p:DisableCopyToGame=True"
+        }
+        if ($item.SkipZip) {
+            $buildArgs += "-p:DisableZipRelease=true"
+        }
+
+        $sw = [System.Diagnostics.Stopwatch]::StartNew()
+        dotnet build @buildArgs
+        $exitCode = $LASTEXITCODE
+        $sw.Stop()
+        Complete-VersionBuildResult -Result ([PSCustomObject]@{
+            Version = $item.Version
+            BuildConfig = $item.BuildConfig
+            BeatSaberDir = $item.BeatSaberDir
+            Output = ""
+            ExitCode = $exitCode
+            ElapsedSeconds = $sw.Elapsed.TotalSeconds
+        })
+    }
+    else {
+        $configList = ($buildItems | ForEach-Object { $_.BuildConfig }) -join ", "
+        Write-Host ""
+        Write-Host "=== Building $($buildItems.Count) configurations in parallel: $configList ===" -ForegroundColor Cyan
+        if ($FerrofluidTweaks) {
+            Write-Host "Ferrofluid tweak menu: ENABLED" -ForegroundColor Yellow
+        }
+        if ($NoDeploy) {
+            Write-Host "Deploy to game directory: DISABLED" -ForegroundColor Yellow
+        }
+
+        $buildItems | ForEach-Object -Parallel {
+            $item = $_
+            $buildArgs = @(
+                $item.SlnFile,
+                "-c", $item.BuildConfig,
+                "-p:BeatSaberDir=$($item.BeatSaberDir)",
+                "-p:Version=$($item.PluginVersion)",
+                "-p:TreatWarningsAsErrors=true",
+                "-warnaserror",
+                "--no-restore",
+                "--nologo",
+                "-v:minimal"
+            )
+            if ($item.FerrofluidTweaks) {
+                $buildArgs += "-p:FerrofluidTweaks=true"
+            }
+            if ($item.NoDeploy) {
+                $buildArgs += "-p:DisableCopyToGame=True"
+            }
+            if ($item.SkipZip) {
+                $buildArgs += "-p:DisableZipRelease=true"
+            }
+            if ($item.DisableSharedCompilation) {
+                # The shared compiler server serializes the six independent versioned compilations.
+                $buildArgs += "-p:UseSharedCompilation=false"
+            }
+
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
+            $output = dotnet build @buildArgs 2>&1 | Out-String
+            $exitCode = $LASTEXITCODE
+            $sw.Stop()
+            [PSCustomObject]@{
+                Version = $item.Version
+                BuildConfig = $item.BuildConfig
+                BeatSaberDir = $item.BeatSaberDir
+                Output = $output
+                ExitCode = $exitCode
+                ElapsedSeconds = $sw.Elapsed.TotalSeconds
+            }
+        } -ThrottleLimit 6 | ForEach-Object {
+            Write-Host ""
+            Write-Host "=== $($_.BuildConfig) ===" -ForegroundColor Cyan
+            Complete-VersionBuildResult -Result $_ -SuppressSuccessOutput
         }
     }
 }

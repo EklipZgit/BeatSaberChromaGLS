@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace ChromaGLS.Settings
@@ -453,24 +454,60 @@ namespace ChromaGLS.Settings
             Config config,
             Vector3 primitiveBulgeOffset)
         {
+            return EvaluateDisplacedPositionWithFrameCore(
+                settings,
+                shape,
+                chartUv,
+                sites,
+                spikeDirection,
+                magneticHeightScale,
+                apexSharpening,
+                magneticFieldStrength,
+                config,
+                primitiveBulgeOffset,
+                null);
+        }
+
+        private static Vector3 EvaluateDisplacedPositionWithFrameCore(
+            DeformationSettings settings,
+            FerrofluidSurfaceShape shape,
+            Vector2 chartUv,
+            Vector4[] sites,
+            Vector3 spikeDirection,
+            float magneticHeightScale,
+            float apexSharpening,
+            float magneticFieldStrength,
+            Config config,
+            Vector3 primitiveBulgeOffset,
+            PrimitiveConeProfileCache? coneProfileCache)
+        {
             Vector2 heightUv = FoldChartUv(chartUv);
             Vector3 basePosition = FerrofluidEnvironmentObjects.EvaluateSurfacePosition(
                 shape,
                 heightUv,
                 settings.Roundness,
                 settings.YawDegrees);
-            Vector3 heightSurfacePoint = FerrofluidEnvironmentObjects.EvaluateSurfacePosition(
-                shape,
-                heightUv,
-                settings.Roundness,
-                settings.YawDegrees);
-            FerrofluidEnvironmentObjects.EvaluatePrimitiveConeProfiles(
-                shape,
-                heightSurfacePoint,
-                sites,
-                config,
-                out float smoothHeight,
-                out float sharpHeight);
+            float smoothHeight;
+            float sharpHeight;
+            if (coneProfileCache == null)
+            {
+                FerrofluidEnvironmentObjects.EvaluatePrimitiveConeProfiles(
+                    shape,
+                    basePosition,
+                    sites,
+                    config,
+                    out smoothHeight,
+                    out sharpHeight);
+            }
+            else
+            {
+                coneProfileCache.Get(
+                    heightUv,
+                    settings,
+                    out smoothHeight,
+                    out sharpHeight);
+            }
+
             float bulgeFieldStrength = Mathf.Min(magneticFieldStrength, settings.HeightStrengthCap);
             float globalSpikeFlatten = Mathf.Clamp01(settings.GlobalSpikeFlatten * bulgeFieldStrength);
             float selectedHeight = Mathf.Lerp(
@@ -495,12 +532,14 @@ namespace ChromaGLS.Settings
             Vector3 magnetPosition,
             float magneticFieldStrength,
             Config config,
-            float heightAmplification = 1f)
+            float heightAmplification = 1f,
+            PrimitiveConeProfileCache? coneProfileCache = null)
         {
+            Vector2 heightUv = FoldChartUv(chartUv);
             EvaluateDeformationFrame(
                 settings,
                 shape,
-                FoldChartUv(chartUv),
+                heightUv,
                 deformations,
                 apexSharpenings,
                 springScales,
@@ -511,24 +550,24 @@ namespace ChromaGLS.Settings
             Vector3 primitiveBulgeOffset = EvaluatePrimitiveBulgeFrame(
                 settings,
                 shape,
-                FoldChartUv(chartUv),
+                heightUv,
                 sites,
                 texelOwners,
                 magnetPosition,
                 magneticFieldStrength,
                 heightAmplification);
-            return EvaluateDisplacedPositionWithFrame(
+            return EvaluateDisplacedPositionWithFrameCore(
                 settings,
                 shape,
-                chartUv,
+                heightUv,
                 sites,
                 spikeDirection,
                 magneticHeightScale,
                 apexSharpening,
-                magnetPosition,
                 magneticFieldStrength,
                 config,
-                primitiveBulgeOffset);
+                primitiveBulgeOffset,
+                coneProfileCache);
         }
 
         // This gradient is unoriented. Multiply by chart winding to get the outward normal.
@@ -543,17 +582,18 @@ namespace ChromaGLS.Settings
             int[] texelOwners,
             Vector3 magnetPosition,
             float magneticFieldStrength,
-            Config config)
+            Config config,
+            PrimitiveConeProfileCache? coneProfileCache = null)
         {
             float epsilon = 2f / FerrofluidGpuSimulation.PrimitiveHeightMapSize;
             Vector3 previousPerimeter = EvaluateDisplacedPosition(
-                settings, shape, chartUv - new Vector2(epsilon, 0f), sites, deformations, apexSharpenings, springScales, texelOwners, magnetPosition, magneticFieldStrength, config);
+                settings, shape, chartUv - new Vector2(epsilon, 0f), sites, deformations, apexSharpenings, springScales, texelOwners, magnetPosition, magneticFieldStrength, config, coneProfileCache: coneProfileCache);
             Vector3 nextPerimeter = EvaluateDisplacedPosition(
-                settings, shape, chartUv + new Vector2(epsilon, 0f), sites, deformations, apexSharpenings, springScales, texelOwners, magnetPosition, magneticFieldStrength, config);
+                settings, shape, chartUv + new Vector2(epsilon, 0f), sites, deformations, apexSharpenings, springScales, texelOwners, magnetPosition, magneticFieldStrength, config, coneProfileCache: coneProfileCache);
             Vector3 previousCross = EvaluateDisplacedPosition(
-                settings, shape, chartUv - new Vector2(0f, epsilon), sites, deformations, apexSharpenings, springScales, texelOwners, magnetPosition, magneticFieldStrength, config);
+                settings, shape, chartUv - new Vector2(0f, epsilon), sites, deformations, apexSharpenings, springScales, texelOwners, magnetPosition, magneticFieldStrength, config, coneProfileCache: coneProfileCache);
             Vector3 nextCross = EvaluateDisplacedPosition(
-                settings, shape, chartUv + new Vector2(0f, epsilon), sites, deformations, apexSharpenings, springScales, texelOwners, magnetPosition, magneticFieldStrength, config);
+                settings, shape, chartUv + new Vector2(0f, epsilon), sites, deformations, apexSharpenings, springScales, texelOwners, magnetPosition, magneticFieldStrength, config, coneProfileCache: coneProfileCache);
             return Vector3.Cross(nextPerimeter - previousPerimeter, nextCross - previousCross);
         }
 
@@ -569,7 +609,8 @@ namespace ChromaGLS.Settings
             int[] texelOwners,
             Vector3 magnetPosition,
             float magneticFieldStrength,
-            Config config)
+            Config config,
+            PrimitiveConeProfileCache? coneProfileCache = null)
         {
             float epsilon = 2f / FerrofluidGpuSimulation.PrimitiveHeightMapSize;
             Vector3 previousPerimeter = FerrofluidEnvironmentObjects.EvaluateSurfacePosition(
@@ -592,7 +633,7 @@ namespace ChromaGLS.Settings
             }
 
             Vector3 displacedFinite = EvaluateRawFiniteNormal(
-                settings, shape, chartUv, sites, deformations, apexSharpenings, springScales, texelOwners, magnetPosition, magneticFieldStrength, config);
+                settings, shape, chartUv, sites, deformations, apexSharpenings, springScales, texelOwners, magnetPosition, magneticFieldStrength, config, coneProfileCache);
             return Vector3.Dot(displacedFinite, analyticNormal) >= 0f ? 1f : -1f;
         }
 
@@ -608,7 +649,8 @@ namespace ChromaGLS.Settings
             int[] texelOwners,
             Vector3 magnetPosition,
             float magneticFieldStrength,
-            Config config)
+            Config config,
+            PrimitiveConeProfileCache? coneProfileCache = null)
         {
             Vector3 finiteNormal = EvaluateRawFiniteNormal(
                 settings,
@@ -621,12 +663,8 @@ namespace ChromaGLS.Settings
                 texelOwners,
                 magnetPosition,
                 magneticFieldStrength,
-                config);
-            Vector3 analyticNormal = FerrofluidEnvironmentObjects.EvaluateSurfaceNormal(
-                shape,
-                chartUv,
-                settings.Roundness,
-                settings.YawDegrees);
+                config,
+                coneProfileCache);
             float winding = EvaluateRenderedWinding(
                 settings,
                 shape,
@@ -638,7 +676,46 @@ namespace ChromaGLS.Settings
                 texelOwners,
                 magnetPosition,
                 magneticFieldStrength,
-                config);
+                config,
+                coneProfileCache);
+            return EvaluateRenderedNormalFromFiniteNormal(
+                settings,
+                shape,
+                chartUv,
+                sites,
+                deformations,
+                apexSharpenings,
+                springScales,
+                texelOwners,
+                magnetPosition,
+                magneticFieldStrength,
+                config,
+                finiteNormal,
+                winding,
+                coneProfileCache);
+        }
+
+        internal static Vector3 EvaluateRenderedNormalFromFiniteNormal(
+            DeformationSettings settings,
+            FerrofluidSurfaceShape shape,
+            Vector2 chartUv,
+            Vector4[] sites,
+            Vector4[] deformations,
+            float[] apexSharpenings,
+            float[] springScales,
+            int[] texelOwners,
+            Vector3 magnetPosition,
+            float magneticFieldStrength,
+            Config config,
+            Vector3 finiteNormal,
+            float winding,
+            PrimitiveConeProfileCache? coneProfileCache = null)
+        {
+            Vector3 analyticNormal = FerrofluidEnvironmentObjects.EvaluateSurfaceNormal(
+                shape,
+                chartUv,
+                settings.Roundness,
+                settings.YawDegrees);
             if (finiteNormal.sqrMagnitude > 0.000000001f)
                 return finiteNormal.normalized * winding;
 
@@ -666,7 +743,8 @@ namespace ChromaGLS.Settings
                 texelOwners,
                 magnetPosition,
                 magneticFieldStrength,
-                config);
+                config,
+                coneProfileCache: coneProfileCache);
             Vector3 right = EvaluateDisplacedPosition(
                 settings,
                 shape,
@@ -678,7 +756,8 @@ namespace ChromaGLS.Settings
                 texelOwners,
                 magnetPosition,
                 magneticFieldStrength,
-                config);
+                config,
+                coneProfileCache: coneProfileCache);
             Vector3 bottom = EvaluateDisplacedPosition(
                 settings,
                 shape,
@@ -690,7 +769,8 @@ namespace ChromaGLS.Settings
                 texelOwners,
                 magnetPosition,
                 magneticFieldStrength,
-                config);
+                config,
+                coneProfileCache: coneProfileCache);
             Vector3 top = EvaluateDisplacedPosition(
                 settings,
                 shape,
@@ -702,7 +782,8 @@ namespace ChromaGLS.Settings
                 texelOwners,
                 magnetPosition,
                 magneticFieldStrength,
-                config);
+                config,
+                coneProfileCache: coneProfileCache);
             return Vector3.Cross(right - left, top - bottom).normalized;
         }
 
@@ -782,6 +863,65 @@ namespace ChromaGLS.Settings
             internal float SpringStrength;
             internal float SpringDamping;
             internal bool QuadraticExtension;
+        }
+
+        // Cone profiles depend only on the fixed primitive lattice and sample UV, not on the magnet
+        // sweep or per-frame deformation state. The continuity regression reuses this cache across
+        // sweeps while evaluating the same profile formula on first use.
+        internal sealed class PrimitiveConeProfileCache
+        {
+            private readonly FerrofluidSurfaceShape _shape;
+            private readonly Vector4[] _sites;
+            private readonly Config _config;
+            private readonly Dictionary<Vector2, ConeProfile> _profiles = new();
+
+            internal PrimitiveConeProfileCache(FerrofluidSurfaceShape shape, Vector4[] sites, Config config)
+            {
+                _shape = shape;
+                _sites = sites;
+                _config = config;
+            }
+
+            internal void Get(
+                Vector2 heightUv,
+                DeformationSettings settings,
+                out float smoothHeight,
+                out float sharpHeight)
+            {
+                if (!_profiles.TryGetValue(heightUv, out ConeProfile profile))
+                {
+                    Vector3 surfacePoint = FerrofluidEnvironmentObjects.EvaluateSurfacePosition(
+                        _shape,
+                        heightUv,
+                        settings.Roundness,
+                        settings.YawDegrees);
+                    FerrofluidEnvironmentObjects.EvaluatePrimitiveConeProfiles(
+                        _shape,
+                        surfacePoint,
+                        _sites,
+                        _config,
+                        out float smooth,
+                        out float sharp);
+                    profile = new ConeProfile(smooth, sharp);
+                    _profiles.Add(heightUv, profile);
+                }
+
+                smoothHeight = profile.SmoothHeight;
+                sharpHeight = profile.SharpHeight;
+            }
+
+            private readonly struct ConeProfile
+            {
+                internal ConeProfile(float smoothHeight, float sharpHeight)
+                {
+                    SmoothHeight = smoothHeight;
+                    SharpHeight = sharpHeight;
+                }
+
+                internal float SmoothHeight { get; }
+
+                internal float SharpHeight { get; }
+            }
         }
     }
 }

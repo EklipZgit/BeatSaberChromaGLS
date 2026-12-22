@@ -145,12 +145,13 @@ namespace ChromaGLS.FerrofluidBundle
                     $"twist acceleration must stay near-constant below the cap (0.5-1s={rise12:F1} 1.5-2s={rise34:F1})");
                 Step(context, body, 125);
                 float terminal = rb.angularVelocity.magnitude;
+                float expectedCap = 46.79f * 2f * Mathf.PI;
                 AssertTrue(
-                    terminal > 100f && terminal <= 20f * Mathf.PI * 2f * 1.02f,
-                    $"sustained twist must pass 100 rad/s yet hold at the 20 RPS ceiling plus torque tolerance ({terminal:F1})");
+                    terminal > 100f && terminal <= expectedCap * 1.02f,
+                    $"sustained twist must pass 100 rad/s and stay within the 46.79 RPS ceiling plus torque tolerance ({terminal:F1})");
                 AssertTrue(
-                    Mathf.Abs(rb.maxAngularVelocity - (20f * Mathf.PI * 2f)) < 0.05f,
-                    $"maxAngularVelocity must be 20 revolutions/s ({rb.maxAngularVelocity:F2})");
+                    Mathf.Abs(rb.maxAngularVelocity - expectedCap) < 0.05f,
+                    $"maxAngularVelocity must be 46.79 revolutions/s ({rb.maxAngularVelocity:F2})");
             }
             finally
             {

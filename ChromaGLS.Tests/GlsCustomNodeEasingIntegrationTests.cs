@@ -55,11 +55,11 @@ internal sealed class GlsCustomNodeEasingIntegrationTests
 
     private GlsEasingTests lifecycle = null!;
 
-    [SetUp]
-    public void EnablePlugin() => (lifecycle = new GlsEasingTests()).SetUp();
+    [OneTimeSetUp]
+    public void EnablePlugin() => (lifecycle = new GlsEasingTests()).EnablePlugin();
 
-    [TearDown]
-    public void DisablePlugin() => lifecycle.TearDown();
+    [OneTimeTearDown]
+    public void DisablePlugin() => lifecycle.DisablePlugin();
 
     private static Type Patch(string name) =>
         Assembly.Load("ChromaGLS").GetType("ChromaGLS.HarmonyPatches." + name, true)!;
@@ -317,12 +317,18 @@ internal sealed class GlsCustomNodeEasingIntegrationTests
         }
 
         toggle.Invoke(null, [false]);
-        foreach (MethodInfo reader in readers)
+        try
         {
-            Assert.That(Harmony.GetPatchInfo(reader)?.Owners, Does.Contain("com.eklipz.ChromaGLS"), reader.Name);
+            foreach (MethodInfo reader in readers)
+            {
+                Assert.That(Harmony.GetPatchInfo(reader)?.Owners, Does.Contain("com.eklipz.ChromaGLS"), reader.Name);
+            }
+        }
+        finally
+        {
+            toggle.Invoke(null, [true]);
         }
 
-        toggle.Invoke(null, [true]);
         foreach (MethodInfo reader in readers)
         {
             Assert.That(Harmony.GetPatchInfo(reader)?.Owners, Does.Contain("com.eklipz.ChromaGLS"), reader.Name);

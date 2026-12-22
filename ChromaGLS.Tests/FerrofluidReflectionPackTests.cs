@@ -22,6 +22,7 @@ namespace ChromaGLS.Tests
     [NonParallelizable]
     internal sealed class FerrofluidReflectionPackTests
     {
+        private const string CurrentSchemaVersionJson = "\"1.0.1\"";
         private static readonly Assembly Plugin = Assembly.Load("ChromaGLS");
         private static readonly Type Service = Plugin.GetType("ChromaGLS.Settings.FerrofluidReflectionPackService", true)!;
         private static readonly Type State = Service.GetNestedType("PackState", BindingFlags.NonPublic)!;
@@ -63,11 +64,12 @@ namespace ChromaGLS.Tests
         }
 
         [Test]
-        public void ManifestValidationRejectsFutureSchemaBadVersionsAndMissingDownload()
+        public void ManifestValidationRejectsIncompatibleSchemaBadVersionsAndMissingDownload()
         {
             string valid = ManifestJson("1.0.0", Payload, "https://example.invalid/pack.bundle");
-            Assert.NotNull(ParseManifest(valid, requireDownloadUrl: true), "valid schema 1 descriptor must parse");
-            Assert.IsNull(ParseManifest(valid.Replace("\"schemaVersion\":1", "\"schemaVersion\":2"), requireDownloadUrl: true), "future schemas must be skipped");
+            Assert.NotNull(ParseManifest(valid, requireDownloadUrl: true), "valid schema 1.0.1 descriptor must parse");
+            string future = ManifestJson("1.0.0", Payload, "https://example.invalid/pack.bundle", schemaVersionJson: "\"1.0.2\"");
+            Assert.IsNull(ParseManifest(future, requireDownloadUrl: true), "future schemas must be skipped");
             Assert.IsNull(ParseManifest(valid.Replace("\"version\":\"1.0.0\"", "\"version\":\"01.0.0\""), requireDownloadUrl: true), "leading-zero versions are not SemVer");
             Assert.IsNull(ParseManifest(valid.Replace("\"version\":\"1.0.0\"", "\"version\":\"1.0\""), requireDownloadUrl: true), "versions must have exactly three parts");
             Assert.IsNull(ParseManifest(ManifestJson("1.0.0", Payload, string.Empty), requireDownloadUrl: true), "release descriptors require a bundle download URL");
@@ -118,13 +120,31 @@ namespace ChromaGLS.Tests
         public void ReleaseResolverSkipsIncompatibleSchemaAndFallsBack()
         {
             GitHubHandler handler = new();
-            string future = AddRelease(handler, "2.0.0", UpdatedPayload, schemaVersion: 2);
+            string future = AddRelease(handler, "2.0.0", UpdatedPayload, schemaVersionJson: "\"1.0.2\"");
             string compatible = AddRelease(handler, "1.5.0", Payload);
             MapReleaseFeed(handler, future, compatible);
             object? manifest = FetchManifest(handler);
             Assert.NotNull(manifest);
             Assert.AreEqual("1.5.0", ManifestValue(manifest, "Version"));
             Assert.AreEqual(3, handler.CallCount(), "the resolver should inspect the incompatible descriptor before falling back");
+        }
+
+        [Test]
+        public void LocalPackDoesNotOfferLegacyPublishedSchemaAsAnUpdate()
+        {
+            GitHubHandler handler = new();
+            string dir = TempDir();
+            string path = WriteInstalled(dir, "1.0.1", UpdatedPayload, isLocalBuild: true);
+            MapReleaseFeed(handler, AddRelease(handler, "1.0.0", Payload, schemaVersionJson: "1"));
+            string? activePath = null;
+            object service = CreateService(NewConfig(), value => activePath = value, handler, dir);
+            Initialize(service);
+
+            Assert.IsNull(CheckForUpdate(service));
+            Assert.IsFalse(HasUpdate(service));
+            Assert.AreEqual("Ready", StateName(service));
+            Assert.AreEqual(path, activePath);
+            Assert.AreEqual(1, handler.CountUrl(DescriptorUrl("1.0.0", Payload)));
         }
 
         [Test]
@@ -1176,10 +1196,15 @@ namespace ChromaGLS.Tests
 
         private static string DescriptorUrl(string version, byte[] bytes) => $"https://example.invalid/{version}/ferrofluid-reflections-pack-{Hash(bytes)}.json";
 
-        private static string ManifestJson(string version, byte[] bytes, string downloadUrl, bool? isLocalBuild = null)
+        private static string ManifestJson(
+            string version,
+            byte[] bytes,
+            string downloadUrl,
+            bool? isLocalBuild = null,
+            string schemaVersionJson = CurrentSchemaVersionJson)
         {
             string localBuild = isLocalBuild.HasValue ? $",\"localBuild\":{(isLocalBuild.Value ? "true" : "false")}" : string.Empty;
-            return $"{{\"schemaVersion\":1,\"version\":\"{version}\",\"assetName\":\"{AssetName(bytes)}\",\"sha256\":\"{Hash(bytes)}\",\"byteLength\":{bytes.Length},\"downloadUrl\":\"{downloadUrl}\"{localBuild}}}";
+            return $"{{\"schemaVersion\":{schemaVersionJson},\"version\":\"{version}\",\"assetName\":\"{AssetName(bytes)}\",\"sha256\":\"{Hash(bytes)}\",\"byteLength\":{bytes.Length},\"downloadUrl\":\"{downloadUrl}\"{localBuild}}}";
         }
 
         private static string WriteInstalled(string dir, string version, byte[] bytes, bool isLocalBuild)
@@ -1199,7 +1224,7 @@ namespace ChromaGLS.Tests
             string version,
             byte[] bytes,
             byte[]? servedBytes = null,
-            int schemaVersion = 1,
+            string schemaVersionJson = CurrentSchemaVersionJson,
             string? manifestVersion = null,
             bool includeBundleAsset = true,
             bool draft = false,
@@ -1208,9 +1233,7 @@ namespace ChromaGLS.Tests
         {
             string descriptorUrl = DescriptorUrl(version, bytes);
             string bundleUrl = BundleUrl(version, bytes);
-            string descriptor = ManifestJson(manifestVersion ?? version, bytes, bundleUrl);
-            if (schemaVersion != 1)
-                descriptor = descriptor.Replace("\"schemaVersion\":1", $"\"schemaVersion\":{schemaVersion}");
+            string descriptor = ManifestJson(manifestVersion ?? version, bytes, bundleUrl, schemaVersionJson: schemaVersionJson);
             handler.MapJson(descriptorUrl, descriptor);
             handler.MapBytes(bundleUrl, servedBytes ?? bytes);
             string descriptorAsset = $"{{\"name\":\"ferrofluid-reflections-pack.json\",\"browser_download_url\":\"{descriptorUrl}\"}}";

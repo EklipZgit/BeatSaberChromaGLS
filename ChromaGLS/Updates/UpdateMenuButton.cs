@@ -432,10 +432,10 @@ namespace ChromaGLS.Updates
             PlaceText((RectTransform)_versionsObject.transform, panel, new Vector2(0f, 4.5f), new Vector2(74f, 6f));
             PlaceText((RectTransform)_linkObject.transform, panel, new Vector2(0f, -9.5f), new Vector2(52f, 6f));
             _installControlObject.name = "InstallButton";
-            _installButton = BuildActionButton(_installControlObject, panel, new Vector2(-19.5f, -1.75f), new Vector2(36f, 6.5f), _installLabelObject, noGlowMaterial, InstallUpdateClicked, InstallButtonBackgroundColor);
+            _installButton = BuildActionButton(_installControlObject, panel, new Vector2(-19f, -1.75f), new Vector2(36f, 6.5f), _installLabelObject, noGlowMaterial, InstallUpdateClicked, InstallButtonBackgroundColor);
             _installLabel = _installLabelObject.GetComponent<TMPro.TMP_Text>();
             _installHint = _installControlObject.GetComponent<HMUI.HoverHint>();
-            _ignoreButton = BuildActionButton(new GameObject("IgnoreButton", typeof(RectTransform)), panel, new Vector2(19.5f, -1.75f), new Vector2(34f, 6.5f), _ignoreLabelObject, noGlowMaterial, IgnoreUpdateClicked);
+            _ignoreButton = BuildActionButton(new GameObject("IgnoreButton", typeof(RectTransform)), panel, new Vector2(20f, -1.75f), new Vector2(34f, 6.5f), _ignoreLabelObject, noGlowMaterial, IgnoreUpdateClicked);
             _messageObject.GetComponent<Graphic>().raycastTarget = false;
             _versionsObject.GetComponent<Graphic>().raycastTarget = false;
             _linkObject.GetComponent<Graphic>().raycastTarget = true;

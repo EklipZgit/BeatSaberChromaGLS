@@ -58,7 +58,7 @@ function Deploy-ReflectionPackToGames
         $BundleDestination = Join-Path $InstallDirectory $Descriptor.assetName
         Copy-Item -LiteralPath $OutputPath -Destination $BundleDestination -Force
         $InstalledDescriptor = [ordered]@{
-            schemaVersion = 1
+            schemaVersion = $Descriptor.schemaVersion
             version = [string]$Descriptor.version
             assetName = [string]$Descriptor.assetName
             sha256 = ([string]$Descriptor.sha256).ToLowerInvariant()
@@ -168,7 +168,8 @@ elseif (Test-Path -LiteralPath $OutputPath -PathType Leaf)
         $DescriptorVersion = $Descriptor.version
     }
 
-    if ($Descriptor.schemaVersion -ne 1 -or
+    if ($Descriptor.schemaVersion -isnot [string] -or
+        $Descriptor.schemaVersion -cne "1.0.1" -or
         $DescriptorVersion -ne $ExpectedVersion -or
         $Descriptor.sha256 -ne $ReflectionHash -or
         $Descriptor.assetName -ne "ChromaGLS-Ferrofluid-Reflections-$ReflectionHash.bundle" -or

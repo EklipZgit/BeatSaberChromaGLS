@@ -102,21 +102,21 @@ namespace ChromaGLS.Settings
         internal const float MaximumGrabAcceleration = 200f;
         internal const float MaximumHeldSurfaceKick = 2.5f;
         internal const float HandGrabDistance = 0.08f;
+        private const float GrabTargetHalfCloseDistance = 0.05f;
+        private const float GrabTargetHalfCloseSeconds = 0.016f;
+        private const float GrabTargetFollowRatePerMeter = 0.69314718f / (GrabTargetHalfCloseDistance * GrabTargetHalfCloseSeconds);
         internal const float DefaultCubeFaceDampingStrength = 0f;
         internal const float DefaultCubeFaceDampingExponent = 2f;
         internal const float DefaultCubeFaceDampingStartAngle = 10f;
         internal const float FloorFriction = 0.15f;
         internal const float MaximumCubeFloorFriction = 2f;
         internal const float DefaultFloorFriction = 0.34f;
-        internal const float DefaultCubeFloorFriction = .14f;
-        internal const float DefaultCubeFloorStaticFriction = .14f;
+        internal const float DefaultCubeFloorFriction = .21f;
+        internal const float DefaultCubeFloorStaticFriction = .21f;
+        internal const float CubeFaceTwistFriction = .168f;
         internal const float DefaultCubeCornerFriction = .005f;
-        internal const float CubeCornerFrictionGain = 1.5f;
+        private const float CubeCornerSpinResistanceMultiplier = 1.5f;
         internal const float DefaultCubeFaceLandingStrength = 0f;
-
-        // A corner top moving faster than 0.05 m/s switches to stronger floor traction than the
-        // normal floor contact; only an effectively stationary top keeps the low corner grip.
-        internal const float CubeCornerMotionSpeedSquared = 0.05f * 0.05f;
 
         // The extra spin-generated kick is bounded separately from the ordinary translational
         // bounce the incoming speed already justifies.
@@ -128,7 +128,7 @@ namespace ChromaGLS.Settings
 
         internal const float PrecisionContactOffset = .0001f;
         internal const float ControllerMaximumAcceleration = 12f;
-        internal const float MaximumAngularSpeed = 30f * 2f * Mathf.PI;
+        internal const float MaximumAngularSpeed = 46.79f * 2f * Mathf.PI;
 
         // Raising the controller spin cap must not also raise floor braking.
         internal const float FloorSpinAngularDeceleration = (20f * 2f * Mathf.PI) / 90f;
@@ -242,12 +242,12 @@ namespace ChromaGLS.Settings
         }
 
         internal static Vector2 EvaluateHoverSpinInput(Vector2 stick)
-            => new(ApplySignedQuadratic(stick.x), stick.y);
+            => new(ApplyCubic(stick.x), stick.y);
 
         // While held the stick's vertical axis drives grab depth instead of spin, so the face
         // buttons take over the spin stick's vertical role.
         internal static Vector2 EvaluateHeldSpinInput(Vector2 stick, int buttonDirection)
-            => Vector2.ClampMagnitude(new Vector2(ApplySignedQuadratic(stick.x), buttonDirection), 1f);
+            => Vector2.ClampMagnitude(new Vector2(ApplyCubic(stick.x), buttonDirection), 1f);
 
         // Use raw Y so horizontal stick deflection cannot affect the depth deadzone.
         internal static float EvaluateGrabDepthStickInput(float verticalAxis)
@@ -258,6 +258,9 @@ namespace ChromaGLS.Settings
 
         private static float ApplySignedQuadratic(float axis)
             => axis * Mathf.Abs(axis);
+
+        private static float ApplyCubic(float axis)
+            => axis * axis * axis;
 
 #if FERROFLUID_TWEAKS
         internal static Vector2 EvaluateControllerKeyVector(bool up, bool left, bool down, bool right)
@@ -323,7 +326,7 @@ namespace ChromaGLS.Settings
 
         internal static Vector3 EvaluateSpinAngularAcceleration(Vector3 playerRight, Vector2 stick, float spinRadius)
         {
-            Vector3 axis = (playerRight * stick.y) - (Vector3.up * (stick.x / 3f));
+            Vector3 axis = (playerRight * stick.y) - (Vector3.up * (stick.x * (2f / 3f)));
             return axis * (ControllerMaximumAcceleration / Mathf.Max(spinRadius, 0.0001f));
         }
 
@@ -344,7 +347,7 @@ namespace ChromaGLS.Settings
         // still lands the last step exactly at rest instead of reversing the spin.
         internal static float EvaluateCubeFloorSpinAngularAcceleration(float angularSpeed, float deltaTime, bool cornerTop)
         {
-            float deceleration = FloorSpinAngularDeceleration * (cornerTop ? CubeCornerFrictionGain : 1f);
+            float deceleration = FloorSpinAngularDeceleration * (cornerTop ? CubeCornerSpinResistanceMultiplier : 1f);
             return -Mathf.Clamp(angularSpeed / deltaTime, -deceleration, deceleration);
         }
 
@@ -474,14 +477,6 @@ namespace ChromaGLS.Settings
         // lets the floor slider continue to scale cube-face grip independently.
         internal static float EvaluateCubeFloorMaterialFriction(float friction)
             => Mathf.Clamp(friction, 0f, MaximumCubeFloorFriction) / FloorFriction;
-
-        // Use Multiply to exceed the floor Minimum cap while preserving the old pair's
-        // floor-slider response.
-        internal static float EvaluateCubeCornerTravelMaterialFriction(float bodyFriction, float floorFriction)
-        {
-            float floor = Mathf.Clamp01(floorFriction);
-            return CubeCornerFrictionGain * (floor > bodyFriction ? bodyFriction / floor : 1f);
-        }
 
         internal static float EvaluateCubeShellInertia(Vector3 solidTensor)
         {
@@ -649,9 +644,6 @@ namespace ChromaGLS.Settings
                 && minClearance > (active ? 0.002f : 0.004f)
                 && IsCubeCornerSpin(active, localAngularVelocity);
         }
-
-        internal static bool IsCubeCornerStationary(float horizontalSpeedSquared)
-            => horizontalSpeedSquared <= CubeCornerMotionSpeedSquared;
 
         private static bool IsCubeCornerSpin(bool active, Vector3 localAngularVelocity)
         {
@@ -849,6 +841,22 @@ namespace ChromaGLS.Settings
                 return (0.1f * time) + (0.9f * time * time);
 
             return 0.275f + (time - 0.5f);
+        }
+
+        // Distance-dependent elastic pull toward the virtual pointer: millimeter gaps barely move,
+        // a 5cm gap closes halfway in 16ms, and ~0.5m+ gaps snap almost immediately without overshoot.
+        internal static Vector3 TrackGrabTarget(Vector3 current, Vector3 target, float deltaTime)
+        {
+            if (deltaTime <= 0f)
+                return current;
+
+            Vector3 delta = target - current;
+            float distance = delta.magnitude;
+            if (distance <= 0f)
+                return current;
+
+            float fraction = 1f - Mathf.Exp(-distance * GrabTargetFollowRatePerMeter * deltaTime);
+            return current + (delta * fraction);
         }
 
         // Two rigid grip points cannot follow a changing hand separation. Preserve their
@@ -1540,10 +1548,8 @@ namespace ChromaGLS.Settings
                 _rightPrevious = rightTrigger;
             }
 
-        private float _firstReleaseTime;
             leftCrossing = FerrofluidGrabPhysics.IsGrabTriggerCrossing(_leftPrevious, leftTrigger);
             rightCrossing = FerrofluidGrabPhysics.IsGrabTriggerCrossing(_rightPrevious, rightTrigger);
-        private float _secondReleaseTime;
             _leftPrevious = leftTrigger;
             _rightPrevious = rightTrigger;
         }
@@ -1554,7 +1560,6 @@ namespace ChromaGLS.Settings
     {
         private object? _firstTarget;
         private object? _firstHand;
-                _firstReleaseTime = float.PositiveInfinity;
         private object? _secondTarget;
         private object? _secondHand;
 
@@ -1562,39 +1567,12 @@ namespace ChromaGLS.Settings
         internal bool TryAcquire(object hand, object target)
         {
             if (HeldTarget(hand) != null)
-                _secondReleaseTime = float.PositiveInfinity;
                 return false;
             if (_firstTarget == null)
             {
                 _firstTarget = target;
                 _firstHand = hand;
                 return true;
-        internal void ObserveTrigger(object hand, bool active, float triggerValue, float sampleTime)
-        {
-            if (_firstHand == hand)
-                UpdateReleaseTime(ref _firstReleaseTime, active, triggerValue, sampleTime);
-            else if (_secondHand == hand)
-                UpdateReleaseTime(ref _secondReleaseTime, active, triggerValue, sampleTime);
-        }
-
-        internal bool IsReleaseDue(object hand, float physicsTime)
-        {
-            if (_firstHand == hand)
-                return physicsTime >= _firstReleaseTime;
-
-            return _secondHand == hand && physicsTime >= _secondReleaseTime;
-        }
-
-        private static void UpdateReleaseTime(ref float releaseTime, bool active, float triggerValue, float sampleTime)
-        {
-            if (!active)
-                releaseTime = float.NegativeInfinity;
-            else if (FerrofluidGrabPhysics.ShouldReleaseGrab(triggerValue))
-                releaseTime = Mathf.Min(releaseTime, sampleTime + FerrofluidGrabTargetHistory.WindowSeconds);
-            else
-                releaseTime = float.PositiveInfinity;
-        }
-
             }
 
             if (_secondTarget == null)
@@ -1669,7 +1647,6 @@ namespace ChromaGLS.Settings
                 _secondHand = null;
             }
 
-            _firstReleaseTime = _secondReleaseTime;
             CompactSlots();
             return target;
         }

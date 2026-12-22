@@ -168,11 +168,11 @@ internal sealed class FerrofluidControllerTests
         Vector3 up = (Vector3)angular!.Invoke(null, [Vector3.right, new Vector2(0f, 1f), radius])!;
         Assert.That(Vector3.Distance(up, new Vector3(cap, 0f, 0f)), Is.LessThan(0.001f), "Stick up spins about player-right.");
         Vector3 right = (Vector3)angular.Invoke(null, [Vector3.right, new Vector2(1f, 0f), radius])!;
-        Assert.That(Vector3.Distance(right, new Vector3(0f, -cap / 3f, 0f)), Is.LessThan(0.001f), "Stick right spins the front face toward player-right at a third of the stick-up rate.");
+        Assert.That(Vector3.Distance(right, new Vector3(0f, -cap * (2f / 3f), 0f)), Is.LessThan(0.001f), "Stick right spins the front face toward player-right at two-thirds of the stick-up rate.");
         Vector3 left = (Vector3)angular.Invoke(null, [Vector3.right, new Vector2(-1f, 0f), radius])!;
-        Assert.That(Vector3.Distance(left, new Vector3(0f, cap / 3f, 0f)), Is.LessThan(0.001f), "Stick left mirrors the reduced stick-right rate.");
+        Assert.That(Vector3.Distance(left, new Vector3(0f, cap * (2f / 3f), 0f)), Is.LessThan(0.001f), "Stick left mirrors the stick-right rate.");
         Vector3 half = (Vector3)angular.Invoke(null, [Vector3.right, new Vector2(0.5f, 0f), radius])!;
-        Assert.That(Vector3.Distance(half, new Vector3(0f, -cap / 6f, 0f)), Is.LessThan(0.001f), "The horizontal reduction scales with deflection.");
+        Assert.That(Vector3.Distance(half, new Vector3(0f, -cap / 3f, 0f)), Is.LessThan(0.001f), "Angular acceleration scales with the processed stick input.");
 
         Vector3 yawed = (Vector3)angular.Invoke(null, [new Vector3(0f, 0f, -1f), new Vector2(0f, 1f), radius])!;
         Assert.That(Vector3.Distance(yawed, new Vector3(0f, 0f, -cap)), Is.LessThan(0.001f), "The spin axis must follow the player's yaw, not the world axes.");
@@ -180,7 +180,7 @@ internal sealed class FerrofluidControllerTests
         Vector2 diagonalStick = new Vector2(1f, 1f).normalized;
         Vector3 diagonal = (Vector3)angular.Invoke(null, [Vector3.right, diagonalStick, radius])!;
         Assert.That(diagonal.x, Is.EqualTo(cap * diagonalStick.y).Within(0.001f), "A combined deflection keeps the full stick-up component.");
-        Assert.That(diagonal.y, Is.EqualTo(-cap * diagonalStick.x / 3f).Within(0.001f), "A combined deflection keeps the reduced stick-right component.");
+        Assert.That(diagonal.y, Is.EqualTo(-cap * diagonalStick.x * (2f / 3f)).Within(0.001f), "A combined deflection keeps the stick-right component.");
         Assert.That(diagonal.z, Is.EqualTo(0f).Within(0.001f), "The spin axis has no forward component.");
     }
 
@@ -304,9 +304,8 @@ internal sealed class FerrofluidControllerTests
         Assert.That((Vector2)held.Invoke(null, [Vector2.zero, -1])!, Is.EqualTo(new Vector2(0f, -1f)));
         Assert.That((Vector2)held.Invoke(null, [Vector2.zero, 1])!, Is.EqualTo(new Vector2(0f, 1f)));
 
-        // Opposite face buttons already cancel before this combine.
-        Assert.That(((Vector2)held.Invoke(null, [new Vector2(0.4f, 0.3f), 0])!).x, Is.EqualTo(0.16f).Within(0.000001f));
-        Assert.That(((Vector2)held.Invoke(null, [new Vector2(-0.4f, 0.3f), 0])!).x, Is.EqualTo(-0.16f).Within(0.000001f));
+        Assert.That(((Vector2)held.Invoke(null, [new Vector2(0.4f, 0.3f), 0])!).x, Is.EqualTo(0.064f).Within(0.000001f));
+        Assert.That(((Vector2)held.Invoke(null, [new Vector2(-0.4f, 0.3f), 0])!).x, Is.EqualTo(-0.064f).Within(0.000001f));
         Assert.That((Vector2)held.Invoke(null, [Vector2.right, 0])!, Is.EqualTo(Vector2.right));
         Assert.That((Vector2)held.Invoke(null, [Vector2.left, 0])!, Is.EqualTo(Vector2.left));
 
@@ -317,8 +316,8 @@ internal sealed class FerrofluidControllerTests
         Assert.That(Mathf.Sign(combined.y), Is.EqualTo(1f));
     }
 
-    [TestCase(0.5f, 0.25f)]
-    [TestCase(-0.5f, -0.25f)]
+    [TestCase(0.5f, 0.125f)]
+    [TestCase(-0.5f, -0.125f)]
     [TestCase(1f, 1f)]
     [TestCase(-1f, -1f)]
     public void HoverSpinInputScalesHorizontalWithoutChangingVertical(float axis, float expectedYaw)

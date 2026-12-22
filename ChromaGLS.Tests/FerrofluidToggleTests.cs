@@ -993,7 +993,7 @@ internal sealed class FerrofluidToggleTests
                 {
                     positions[index] = (Vector3)displacedMethod!.Invoke(
                         null,
-                        [settings, shape, chartUvs[index], sites, deformations, sharpenings, springScales, texelOwners, magnet, strength, config, 1f])!;
+                        [settings, shape, chartUvs[index], sites, deformations, sharpenings, springScales, texelOwners, magnet, strength, config, 1f, null])!;
                 }
 
                 return positions;
@@ -1397,7 +1397,6 @@ internal sealed class FerrofluidToggleTests
                 || property.Name == "FerrofluidBorderEnabled"
                 || property.Name == "FerrofluidCubeEnabled"
                 || property.Name == "FerrofluidSphereEnabled"
-                || property.Name == "IgnoredPluginUpdateVersion"
                 || property.Name == "FluidCubeEnabled"
                 || property.Name == "FluidSphereEnabled"
                 || property.Name == "FerrofluidReflectionMapsDeclined"

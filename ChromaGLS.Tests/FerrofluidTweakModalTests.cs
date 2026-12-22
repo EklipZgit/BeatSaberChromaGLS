@@ -240,8 +240,8 @@ internal sealed class FerrofluidTweakModalTests
 
         cancel.Invoke(session, null);
         Assert.That((bool)configType.GetProperty("FerrofluidFloorAssistanceEnabled")!.GetValue(live)!, Is.True);
-        Assert.That((float)configType.GetProperty("FerrofluidCubeFloorFriction")!.GetValue(live)!, Is.EqualTo(0.14f));
-        Assert.That((float)configType.GetProperty("FerrofluidCubeFloorStaticFriction")!.GetValue(live)!, Is.EqualTo(0.14f));
+        Assert.That((float)configType.GetProperty("FerrofluidCubeFloorFriction")!.GetValue(live)!, Is.EqualTo(0.21f));
+        Assert.That((float)configType.GetProperty("FerrofluidCubeFloorStaticFriction")!.GetValue(live)!, Is.EqualTo(0.21f));
         Assert.That((float)configType.GetProperty("FerrofluidFloorFriction")!.GetValue(live)!, Is.EqualTo(0.34f));
         Assert.That((float)configType.GetProperty("FerrofluidCubeCornerFriction")!.GetValue(live)!, Is.EqualTo(.005f));
         Assert.That((float)configType.GetProperty("FerrofluidCubeImpactRotationalResistance")!.GetValue(live)!, Is.EqualTo(1f));
@@ -282,8 +282,8 @@ internal sealed class FerrofluidTweakModalTests
         open.Invoke(session, null);
         Invoke(session, "Reset");
         Assert.That((bool)configType.GetProperty("FerrofluidFloorAssistanceEnabled")!.GetValue(live)!, Is.True);
-        Assert.That((float)configType.GetProperty("FerrofluidCubeFloorFriction")!.GetValue(live)!, Is.EqualTo(0.14f));
-        Assert.That((float)configType.GetProperty("FerrofluidCubeFloorStaticFriction")!.GetValue(live)!, Is.EqualTo(0.14f));
+        Assert.That((float)configType.GetProperty("FerrofluidCubeFloorFriction")!.GetValue(live)!, Is.EqualTo(0.21f));
+        Assert.That((float)configType.GetProperty("FerrofluidCubeFloorStaticFriction")!.GetValue(live)!, Is.EqualTo(0.21f));
         Assert.That((float)configType.GetProperty("FerrofluidFloorFriction")!.GetValue(live)!, Is.EqualTo(0.34f));
         Assert.That((float)configType.GetProperty("FerrofluidCubeCornerFriction")!.GetValue(live)!, Is.EqualTo(.005f));
         Assert.That((float)configType.GetProperty("FerrofluidCubeImpactRotationalResistance")!.GetValue(live)!, Is.EqualTo(1f));

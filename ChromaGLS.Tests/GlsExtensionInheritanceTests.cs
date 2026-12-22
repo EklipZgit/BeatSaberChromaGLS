@@ -26,6 +26,7 @@ internal sealed class GlsExtensionInheritanceTests
 
     private Assembly plugin = null!;
     private Harmony harmony = null!;
+    private Harmony? services;
     private Type pluginType = null!;
     private MethodInfo setEnabled = null!;
     private Type eventType = null!;
@@ -36,7 +37,7 @@ internal sealed class GlsExtensionInheritanceTests
     private MethodInfo handler = null!;
     private Type tweenEaseType = null!;
 
-    [SetUp]
+    [OneTimeSetUp]
     public void SetUp()
     {
         // The game's MonoMod detours only run on Unity Mono; other hosts crash during patch installation.
@@ -69,11 +70,21 @@ internal sealed class GlsExtensionInheritanceTests
         tweenEaseType = AccessTools.TypeByName("Tweening.FloatTween")
             .GetConstructors().Single(ctor => ctor.GetParameters().Length == 6)
             .GetParameters()[4].ParameterType;
+
+        services = new Harmony("ChromaGLS.Tests.ExtensionServices");
+        Type managerType = AccessTools.TypeByName("LightWithIdManager");
+        Type nativeTweenManager = AccessTools.TypeByName("Tweening.TweeningManager");
+        services.Patch(effectType.GetMethod("GetColor", All), prefix: new HarmonyMethod(typeof(GlsExtensionInheritanceTests), nameof(GetOemColor)));
+        services.Patch(managerType.GetMethod("SetColorForId", All), prefix: new HarmonyMethod(typeof(GlsExtensionInheritanceTests), nameof(CaptureColor)));
+        services.Patch(nativeTweenManager.GetMethod("ResumeTween", All), prefix: new HarmonyMethod(typeof(GlsExtensionInheritanceTests), nameof(SkipResume)));
+        services.Patch(nativeTweenManager.GetMethod("KillAllTweens", All), prefix: new HarmonyMethod(typeof(GlsExtensionInheritanceTests), nameof(SkipResume)));
     }
 
-    [TearDown]
+    [OneTimeTearDown]
     public void TearDown()
     {
+        services?.UnpatchSelf();
+        services = null;
         setEnabled?.Invoke(null, [false]);
         harmony?.UnpatchSelf();
         pluginType?.GetField("_instance", All)!.SetValue(null, null);
@@ -524,17 +535,12 @@ internal sealed class GlsExtensionInheritanceTests
     // Replace only scene/native services; the plugin event patches, native handler, and FloatTween all execute normally.
     private void WithColorEffect(Action<object, object> run)
     {
-        Harmony services = new("ChromaGLS.Tests.ExtensionServices");
         Type managerType = AccessTools.TypeByName("LightWithIdManager");
         Type tweenManagerType = AccessTools.TypeByName("SongTimeTweeningManager");
-        Type nativeTweenManager = AccessTools.TypeByName("Tweening.TweeningManager");
         object effect = TestHostCompat.GetUninitializedObject(effectType);
         try
         {
-            services.Patch(effectType.GetMethod("GetColor", All), prefix: new HarmonyMethod(typeof(GlsExtensionInheritanceTests), nameof(GetOemColor)));
-            services.Patch(managerType.GetMethod("SetColorForId", All), prefix: new HarmonyMethod(typeof(GlsExtensionInheritanceTests), nameof(CaptureColor)));
-            services.Patch(nativeTweenManager.GetMethod("ResumeTween", All), prefix: new HarmonyMethod(typeof(GlsExtensionInheritanceTests), nameof(SkipResume)));
-            services.Patch(nativeTweenManager.GetMethod("KillAllTweens", All), prefix: new HarmonyMethod(typeof(GlsExtensionInheritanceTests), nameof(SkipResume)));
+            capturedColor = default;
             object lightManager = TestHostCompat.GetUninitializedObject(managerType);
             FieldInfo? lights = managerType.GetField("_lights", All);
             if (lights != null)
@@ -562,7 +568,7 @@ internal sealed class GlsExtensionInheritanceTests
             }
             finally
             {
-                services.UnpatchSelf();
+                capturedColor = default;
             }
         }
     }

@@ -37,7 +37,7 @@ internal sealed class GlsTweenSameFrameSyncTests
     private MethodInfo manualUpdate = null!;
     private MethodInfo resumeTween = null!;
 
-    [SetUp]
+    [OneTimeSetUp]
     public void SetUp()
     {
         if (Type.GetType("Mono.Runtime") == null)
@@ -95,13 +95,20 @@ internal sealed class GlsTweenSameFrameSyncTests
         services.Patch(colorForType, prefix: new HarmonyMethod(typeof(GlsTweenSameFrameSyncTests), nameof(GetColorManagerColor)));
     }
 
-    [TearDown]
+    [OneTimeTearDown]
     public void TearDown()
     {
         services?.UnpatchSelf();
         setEnabled?.Invoke(null, [false]);
         harmony?.UnpatchSelf();
         pluginType?.GetField("_instance", All)!.SetValue(null, null);
+    }
+
+    [SetUp]
+    public void ResetCaptures()
+    {
+        capturedTranslation = Vector3.zero;
+        capturedColor = default;
     }
 
     [Test]

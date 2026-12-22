@@ -20,10 +20,10 @@ internal sealed class GlsTranslationParityTests
     private MethodInfo convert = null!;
     private Harmony services = null!;
 
-    [SetUp]
+    [OneTimeSetUp]
     public void SetUp()
     {
-        lifecycle.SetUp();
+        lifecycle.EnablePlugin();
         convert = (MethodInfo)typeof(GlsEasingTests).GetField("convert", All)!.GetValue(lifecycle)!;
         services = new Harmony("ChromaGLS.Tests.TranslationParity");
         Type manager = AccessTools.TypeByName("Tweening.TweeningManager");
@@ -35,11 +35,11 @@ internal sealed class GlsTranslationParityTests
         }
     }
 
-    [TearDown]
+    [OneTimeTearDown]
     public void TearDown()
     {
         services?.UnpatchSelf();
-        lifecycle.TearDown();
+        lifecycle.DisablePlugin();
     }
 
     [TestCase("cat-square")]

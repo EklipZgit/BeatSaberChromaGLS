@@ -27,18 +27,6 @@ internal sealed class FerrofluidPhysicsWorldTests
         Assert.That(Substeps(substeps, rps20, dt90), Is.EqualTo(4), "20 RPS at 90 Hz is 4 substeps");
     }
 
-    [Test]
-    public void CubeCornerMotionGateUsesPointZeroFiveSpeed()
-    {
-        MethodInfo gate = GetPhysicsMethod("IsCubeCornerStationary");
-
-        Assert.That((bool)gate.Invoke(null, [0f])!, Is.True, "an idle corner top keeps low grip");
-        Assert.That((bool)gate.Invoke(null, [0.001f])!, Is.True, "below 0.05 m/s stays low grip");
-        Assert.That((bool)gate.Invoke(null, [0.0025f])!, Is.True, "the exact 0.05 m/s boundary stays low grip");
-        Assert.That((bool)gate.Invoke(null, [0.0026f])!, Is.False, "above 0.05 m/s uses normal floor grip");
-        Assert.That((bool)gate.Invoke(null, [0.09f])!, Is.False, "a sliding corner top uses normal floor grip");
-    }
-
     private static int Substeps(MethodInfo method, float angularSpeed, float deltaTime)
         => (int)method.Invoke(null, [angularSpeed, deltaTime])!;
 

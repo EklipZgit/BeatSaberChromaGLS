@@ -38,9 +38,6 @@ namespace ChromaGLS.Settings
         [UIComponent("ferrofluid-preview-anchor")]
         private RectTransform _ferrofluidPreviewAnchor = null!;
 
-        [UIObject("plugin-update-button")]
-        private GameObject? _pluginUpdateButton;
-
         [UIComponent("reflection-quality-dropdown")]
         private BeatSaberMarkupLanguage.Components.Settings.DropDownListSetting? _qualityDropdown;
 
@@ -98,7 +95,6 @@ namespace ChromaGLS.Settings
 #else
             _gameplaySetup.AddTab("ChromaGLS", "ChromaGLS.Settings.modifiers-minimal.bsml", this);
 #endif
-            _ = InitializePluginUpdateButtonAsync();
             _packUI.StatusChanged += RefreshReflectionMapsButton;
             _packUI.QualityChanged += HandleQualityChanged;
             SceneManager.sceneLoaded += HandleSceneLoaded;
@@ -107,10 +103,6 @@ namespace ChromaGLS.Settings
         }
 
 #pragma warning disable CA1822
-        internal bool PluginUpdateButtonVisible => _availableUpdate != null;
-
-        internal string PluginUpdateButtonText => _availableUpdate == null ? "Update" : $"Update ({_availableUpdate.Version})";
-
         [UsedImplicitly]
         [UIValue("enabled")]
         public bool Enabled
@@ -294,7 +286,6 @@ namespace ChromaGLS.Settings
         [UIAction("#post-parse")]
         private void HandlePostParse()
         {
-            RefreshPluginUpdateButton();
             // The scroll mask must reach the selector above the lower tab-content rectangle.
             ConfigureMenuViewport(_menuSettingsScrollView.viewportTransform);
             _menuSettingsScrollView.ScrollTo(0f, false);

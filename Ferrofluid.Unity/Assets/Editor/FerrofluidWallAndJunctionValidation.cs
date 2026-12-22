@@ -254,12 +254,9 @@ namespace ChromaGLS.FerrofluidBundle
                 layer = EnclosureLayer,
             };
             Resources.Add(floor);
-            Mesh floorMesh = (Mesh)manager.GetMethod("CreateFloorContactMesh", BindingFlags.Static | BindingFlags.NonPublic)!
-                .Invoke(null, new object[] { new Vector3(8f, 0f, 8f) })!;
-            Resources.Add(floorMesh);
-            MeshCollider collider = floor.AddComponent<MeshCollider>();
-            collider.sharedMesh = floorMesh;
-            collider.sharedMaterial = Ctx.FloorMaterial;
+            floor.transform.position = Vector3.down * 0.5f;
+            BoxCollider collider = (BoxCollider)manager.GetMethod("AddFloorContactCollider", BindingFlags.Static | BindingFlags.NonPublic)!
+                .Invoke(null, new object[] { floor, new Vector3(8f, 1f, 8f), Ctx.FloorMaterial })!;
             Ctx.MoveRoot.Invoke(world, new object[] { floor });
             return collider;
         }

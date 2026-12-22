@@ -138,10 +138,23 @@ namespace ChromaGLS.Settings
 
         private static void MoveAtomically(string tempPath, string targetPath)
         {
-            if (File.Exists(targetPath))
-                File.Replace(tempPath, targetPath, null);
-            else
-                File.Move(tempPath, targetPath);
+            const int maximumAttempts = 5;
+            for (int attempt = 0; attempt < maximumAttempts; attempt++)
+            {
+                try
+                {
+                    if (File.Exists(targetPath))
+                        File.Replace(tempPath, targetPath, null);
+                    else
+                        File.Move(tempPath, targetPath);
+                    return;
+                }
+                catch (IOException) when (attempt + 1 < maximumAttempts)
+                {
+                    // Windows virus scanners and search indexers can hold the just-written descriptor open briefly.
+                    Thread.Sleep(20 * (attempt + 1));
+                }
+            }
         }
 
         private static void TryDelete(string path)

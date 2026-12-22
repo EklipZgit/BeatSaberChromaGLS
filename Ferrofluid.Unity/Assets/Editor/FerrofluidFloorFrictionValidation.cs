@@ -286,8 +286,8 @@ namespace ChromaGLS.FerrofluidBundle
             try
             {
                 AssertTrue(
-                    Mathf.Abs(rb.maxAngularVelocity - (20f * 2f * Mathf.PI)) < 0.05f,
-                    $"maxAngularVelocity must be 20 RPS, got {rb.maxAngularVelocity}");
+                    Mathf.Abs(rb.maxAngularVelocity - (46.79f * 2f * Mathf.PI)) < 0.05f,
+                    $"maxAngularVelocity must be 46.79 RPS, got {rb.maxAngularVelocity}");
             }
             finally
             {

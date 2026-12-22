@@ -44,6 +44,7 @@ internal sealed class GlsV4ColorEasingBackportTests
     ];
 
     private Harmony harmony = null!;
+    private Harmony? services;
     private MethodInfo setEnabled = null!;
     private Type pluginType = null!;
     private Type effectType = null!;
@@ -58,7 +59,7 @@ internal sealed class GlsV4ColorEasingBackportTests
     private MethodInfo useBoostColors = null!;
     private bool v4Supported;
 
-    [SetUp]
+    [OneTimeSetUp]
     public void SetUp()
     {
         if (Type.GetType("Mono.Runtime") == null)
@@ -103,11 +104,20 @@ internal sealed class GlsV4ColorEasingBackportTests
         handler = effectType.GetMethod("HandleColorChangeBeatmapEvent", All)!;
         useBoostColors = effectType.GetMethod("UseBoostColors", All)!;
         v4Supported = FindType("BeatmapDataLoaderVersion4.BeatmapDataLoader") != null;
+
+        services = new Harmony("ChromaGLS.Tests.V4ColorServices");
+        Type managerType = RequireType("LightWithIdManager");
+        Type nativeTweenManager = RequireType("Tweening.TweeningManager");
+        services.Patch(managerType.GetMethod("SetColorForId", All), prefix: new HarmonyMethod(typeof(GlsV4ColorEasingBackportTests), nameof(CaptureColor)));
+        services.Patch(nativeTweenManager.GetMethod("ResumeTween", All), prefix: new HarmonyMethod(typeof(GlsV4ColorEasingBackportTests), nameof(SkipResume)));
+        services.Patch(nativeTweenManager.GetMethod("KillAllTweens", All), prefix: new HarmonyMethod(typeof(GlsV4ColorEasingBackportTests), nameof(SkipResume)));
     }
 
-    [TearDown]
+    [OneTimeTearDown]
     public void TearDown()
     {
+        services?.UnpatchSelf();
+        services = null;
         setEnabled?.Invoke(null, [false]);
         harmony?.UnpatchSelf();
         pluginType?.GetField("_instance", All)!.SetValue(null, null);
@@ -894,16 +904,12 @@ internal sealed class GlsV4ColorEasingBackportTests
     // Replace only scene services. The production handler, color patches, native strobe math, and FloatTween all execute.
     private void WithColorEffect(float bpm, Action<object, object> run)
     {
-        Harmony services = new("ChromaGLS.Tests.V4ColorServices");
         Type managerType = RequireType("LightWithIdManager");
         Type tweenManagerType = RequireType("SongTimeTweeningManager");
-        Type nativeTweenManager = RequireType("Tweening.TweeningManager");
         object effect = TestHostCompat.GetUninitializedObject(effectType);
         try
         {
-            services.Patch(managerType.GetMethod("SetColorForId", All), prefix: new HarmonyMethod(typeof(GlsV4ColorEasingBackportTests), nameof(CaptureColor)));
-            services.Patch(nativeTweenManager.GetMethod("ResumeTween", All), prefix: new HarmonyMethod(typeof(GlsV4ColorEasingBackportTests), nameof(SkipResume)));
-            services.Patch(nativeTweenManager.GetMethod("KillAllTweens", All), prefix: new HarmonyMethod(typeof(GlsV4ColorEasingBackportTests), nameof(SkipResume)));
+            capturedColor = default;
             object lightManager = TestHostCompat.GetUninitializedObject(managerType);
             FieldInfo? lights = managerType.GetField("_lights", All);
             if (lights != null)
@@ -937,7 +943,7 @@ internal sealed class GlsV4ColorEasingBackportTests
             }
             finally
             {
-                services.UnpatchSelf();
+                capturedColor = default;
             }
         }
     }

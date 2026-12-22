@@ -675,7 +675,7 @@ namespace ChromaGLS.FerrofluidBundle
                     BodyType.GetMethod("Acquire", Instance)!.Invoke(body, new object[] { attach.transform, rb.position });
 
                 float radius = (float)BodyType.GetField("_spinRadius", Instance)!.GetValue(body)!;
-                float expectedCap = 30f * 2f * Mathf.PI;
+                float expectedCap = 46.79f * 2f * Mathf.PI;
                 report.checks.Add(new CheckOutcome
                 {
                     name = $"{label}-native-cap",
@@ -699,7 +699,7 @@ namespace ChromaGLS.FerrofluidBundle
                         new object[] { Vector2.zero, stick, Quaternion.identity, Vector3.right });
                     clock += deltaTime;
                     step.Invoke(world, new object[] { deltaTime, deltaTime, clock });
-                    Vector3 axis = (Vector3.right * stick.y) - (Vector3.up * (stick.x / 3f));
+                    Vector3 axis = (Vector3.right * stick.y) - (Vector3.up * (stick.x * (2f / 3f)));
                     Vector3 expected = axis * (((held ? 24f : 12f) / radius) * deltaTime);
                     report.checks.Add(new CheckOutcome
                     {

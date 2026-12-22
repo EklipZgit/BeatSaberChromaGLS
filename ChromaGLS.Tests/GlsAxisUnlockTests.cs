@@ -16,22 +16,11 @@ internal sealed class GlsAxisUnlockTests
 {
     private const int GroupId = 17;
 
-    private static readonly Action<IntPtr, bool> IgnoreBehaviourEnabled = (_, _) => { };
-    private static readonly Func<int> FrameCount = () => 0;
-
     private static readonly List<(Transform Target, Quaternion Orientation)> RotationWrites = new();
     private static LightTranslationGroupEffect.InitData? _translation;
     private static LightRotationGroupEffect.InitData? _rotation;
 
     private Harmony _harmony = null!;
-
-    [OneTimeSetUp]
-    public void RegisterTweeningStubs()
-    {
-        Program.RegisterInternalCall("UnityEngine.Behaviour::set_enabled", IgnoreBehaviourEnabled);
-        Program.RegisterInternalCall("UnityEngine.Behaviour::set_enabled_Injected", IgnoreBehaviourEnabled);
-        Program.RegisterInternalCall("UnityEngine.Time::get_frameCount", FrameCount);
-    }
 
     [SetUp]
     public void SetUp()

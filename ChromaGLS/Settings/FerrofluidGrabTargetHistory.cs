@@ -2,11 +2,13 @@ using UnityEngine;
 
 namespace ChromaGLS.Settings
 {
-    // Average raw pointer positions at render cadence and resample the averaged path at physics cadence.
+    // Fixed-size record of the filtered grab target at real hand-sample times. Physics
+    // substeps query at their own clock times, which can land between rendered samples or one
+    // input frame past the newest one, so the ring interpolates measured points and forecasts
+    // a bounded step instead of holding the latest canonical value.
     internal sealed class FerrofluidGrabTargetHistory
     {
-        internal const float WindowSeconds = 0.032f;
-        private const int Capacity = 16;
+        private const int Capacity = 8;
 
         private readonly Entry[] _samples = new Entry[Capacity];
         private int _start;
@@ -18,14 +20,14 @@ namespace ChromaGLS.Settings
             _count = 0;
         }
 
-        private void Record(Vector3 previous, Vector3 position, float stamp, float sampleDt)
+        internal void Record(Vector3 previous, Vector3 filtered, float stamp, float sampleDt)
         {
             if (_count == 0)
             {
                 // The first sample seeds the pre-update position one period earlier so the
                 // initial window spans real time instead of collapsing to a point.
                 _samples[0] = new Entry(previous, stamp - Mathf.Max(0f, sampleDt));
-                _samples[1] = new Entry(position, stamp);
+                _samples[1] = new Entry(filtered, stamp);
                 _start = 0;
                 _count = 2;
                 return;
@@ -36,7 +38,7 @@ namespace ChromaGLS.Settings
             {
                 // A repeated stamp replaces the newest point rather than creating a
                 // zero-time interval.
-                _samples[latest] = new Entry(position, stamp);
+                _samples[latest].Position = filtered;
                 return;
             }
 
@@ -51,39 +53,7 @@ namespace ChromaGLS.Settings
                 _count += 1;
             }
 
-            _samples[index] = new Entry(position, stamp);
-        }
-
-        internal Vector3 RecordAverage(Vector3 previous, Vector3 position, float stamp, float sampleDt)
-        {
-            Record(previous, position, stamp, sampleDt);
-            Vector3 integral = Vector3.zero;
-            Vector3 finish = position;
-            float finishAge = 0f;
-            for (int i = _count - 2; i >= 0; i--)
-            {
-                ref Entry start = ref _samples[(_start + i) % Capacity];
-                float startAge = stamp - start.Timestamp;
-                if (startAge >= WindowSeconds)
-                {
-                    float duration = WindowSeconds - finishAge;
-                    float fraction = duration / (startAge - finishAge);
-                    Vector3 boundary = Vector3.LerpUnclamped(finish, start.RawPosition, fraction);
-                    integral += (boundary + finish) * (0.5f * duration);
-                    finishAge = WindowSeconds;
-                    break;
-                }
-
-                integral += (start.RawPosition + finish) * (0.5f * (startAge - finishAge));
-                finish = start.RawPosition;
-                finishAge = startAge;
-            }
-
-            // At the start of a grip, fill the unobserved part of the window with the initial pivot.
-            integral += finish * (WindowSeconds - finishAge);
-            ref Entry latest = ref _samples[LatestIndex()];
-            latest.Position = integral / WindowSeconds;
-            return latest.Position;
+            _samples[index] = new Entry(filtered, stamp);
         }
 
         internal Vector3 Sample(float requestedTime, Vector3 fallback)
@@ -102,16 +72,17 @@ namespace ChromaGLS.Settings
                 if (interval <= 0f)
                     return latest.Position;
 
-                // Keep the anchor moving between hand samples with at most one frame of forecast.
+                // Forecast at most one input frame past the newest measured target so a
+                // fast filter sitting near the raw pointer never starves the drive.
                 float ahead = Mathf.Clamp((requestedTime - latest.Timestamp) / interval, 0f, 1f);
                 return latest.Position + ((latest.Position - beforeLatest.Position) * ahead);
             }
 
-            for (int i = _count - 2; i >= 0; i--)
+            for (int i = 0; i < _count - 1; i += 1)
             {
                 ref Entry from = ref _samples[(_start + i) % Capacity];
                 ref Entry to = ref _samples[(_start + i + 1) % Capacity];
-                if (requestedTime >= from.Timestamp)
+                if (requestedTime <= to.Timestamp)
                 {
                     float span = to.Timestamp - from.Timestamp;
                     float t = span > 0f ? (requestedTime - from.Timestamp) / span : 0f;
@@ -126,9 +97,7 @@ namespace ChromaGLS.Settings
         {
             for (int i = 0; i < _count; i += 1)
             {
-                ref Entry sample = ref _samples[(_start + i) % Capacity];
-                sample.Position += delta;
-                sample.RawPosition += delta;
+                _samples[(_start + i) % Capacity].Position += delta;
             }
         }
 
@@ -140,13 +109,11 @@ namespace ChromaGLS.Settings
         private struct Entry
         {
             internal Vector3 Position;
-            internal Vector3 RawPosition;
             internal float Timestamp;
 
             internal Entry(Vector3 position, float timestamp)
             {
                 Position = position;
-                RawPosition = position;
                 Timestamp = timestamp;
             }
         }

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using ChromaGLS.Settings;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -428,53 +429,28 @@ internal sealed class FerrofluidSimulationTests
     [Test]
     public void PrimitiveSpikeDisplacementStaysContinuousWhileMagnetSweeps()
     {
-        Type environmentType = GetPluginType("ChromaGLS.Settings.FerrofluidEnvironmentObjects");
-        Type deformationType = GetPluginType("ChromaGLS.Settings.FerrofluidPrimitiveDeformation");
-        Type simulationType = GetPluginType("ChromaGLS.Settings.FerrofluidGpuSimulation");
-        Type configType = GetPluginType("ChromaGLS.Settings.Config");
-        Type shapeType = GetPluginType("ChromaGLS.Settings.FerrofluidSurfaceShape");
-        object config = Activator.CreateInstance(configType, nonPublic: true)!;
-        object sphere = Enum.ToObject(shapeType, 2);
-        object cube = Enum.ToObject(shapeType, 1);
-        MethodInfo evaluateSettings = deformationType.GetMethod("EvaluateSettings", BindingFlags.Static | BindingFlags.NonPublic)!;
-        MethodInfo evaluateRoundness = environmentType.GetMethod("EvaluateRoundness", BindingFlags.Static | BindingFlags.NonPublic)!;
-        MethodInfo evaluateChartYaw = environmentType.GetMethod("EvaluateChartYawDegrees", BindingFlags.Static | BindingFlags.NonPublic)!;
-        MethodInfo evaluateRestPositions = simulationType.GetMethod("EvaluatePrimitiveRestPositions", BindingFlags.Static | BindingFlags.NonPublic)!;
-        MethodInfo evaluateSites = environmentType.GetMethod("EvaluatePrimitiveSites", BindingFlags.Static | BindingFlags.NonPublic)!;
-        MethodInfo evaluateSurfacePosition = environmentType.GetMethod("EvaluateSurfacePosition", BindingFlags.Static | BindingFlags.NonPublic)!;
-        MethodInfo evaluateOwner = deformationType.GetMethod("EvaluateTexelSiteOwner", BindingFlags.Static | BindingFlags.NonPublic)!;
-        MethodInfo evaluateSiteDeformation = deformationType.GetMethod("EvaluateSiteDeformation", BindingFlags.Static | BindingFlags.NonPublic)!;
-        MethodInfo evaluateDisplaced = deformationType.GetMethod("EvaluateDisplacedPosition", BindingFlags.Static | BindingFlags.NonPublic)!;
-        MethodInfo evaluateRenderedNormal = deformationType.GetMethod("EvaluateRenderedNormal", BindingFlags.Static | BindingFlags.NonPublic)!;
-        MethodInfo evaluateRawFiniteNormal = deformationType.GetMethod("EvaluateRawFiniteNormal", BindingFlags.Static | BindingFlags.NonPublic)!;
-        MethodInfo evaluateRenderedWinding = deformationType.GetMethod("EvaluateRenderedWinding", BindingFlags.Static | BindingFlags.NonPublic)!;
-        MethodInfo evaluateDensityLattice = simulationType.GetMethod(
-            "EvaluateDensityLattice",
-            BindingFlags.Static | BindingFlags.NonPublic,
-            null,
-            [typeof(float), shapeType, typeof(float)],
-            null)!;
-        MethodInfo evaluateShapeDensityScale = simulationType.GetMethod("EvaluateShapeDensityScale", BindingFlags.Static | BindingFlags.NonPublic)!;
-        int mapSize = GetConstant<int>(simulationType, "PrimitiveHeightMapSize");
+        Config config = new();
+        int mapSize = FerrofluidGpuSimulation.PrimitiveHeightMapSize;
 
-        foreach (object shape in new[] { sphere, cube })
+        foreach (FerrofluidSurfaceShape shape in new[] { FerrofluidSurfaceShape.Sphere, FerrofluidSurfaceShape.RoundedCube })
         {
-            object settings = evaluateSettings.Invoke(null, [shape, config, 1f])!;
-            float roundness = (float)evaluateRoundness.Invoke(null, [shape, config])!;
-            float yawDegrees = (float)evaluateChartYaw.Invoke(null, [shape, config])!;
-            float density = (float)configType.GetProperty("FerrofluidSpikeDensity")!.GetValue(config)!;
-            float shapeDensityScale = (float)evaluateShapeDensityScale.Invoke(null, [shape, config])!;
-            Vector2Int lattice = (Vector2Int)evaluateDensityLattice.Invoke(null, [density, shape, shapeDensityScale])!;
+            FerrofluidPrimitiveDeformation.DeformationSettings settings = FerrofluidPrimitiveDeformation.EvaluateSettings(shape, config, 1f);
+            float roundness = FerrofluidEnvironmentObjects.EvaluateRoundness(shape, config);
+            float yawDegrees = FerrofluidEnvironmentObjects.EvaluateChartYawDegrees(shape, config);
+            float density = config.FerrofluidSpikeDensity;
+            float shapeDensityScale = FerrofluidGpuSimulation.EvaluateShapeDensityScale(shape, config);
+            Vector2Int lattice = FerrofluidGpuSimulation.EvaluateDensityLattice(density, shape, shapeDensityScale);
             int siteCount = lattice.x * lattice.y;
-            Vector2[] restPositions = (Vector2[])evaluateRestPositions.Invoke(null, [shape, siteCount, roundness])!;
-            Vector4[] sites = (Vector4[])evaluateSites.Invoke(null, [shape, restPositions, roundness, yawDegrees])!;
+            Vector2[] restPositions = FerrofluidGpuSimulation.EvaluatePrimitiveRestPositions(shape, siteCount, roundness);
+            Vector4[] sites = FerrofluidEnvironmentObjects.EvaluatePrimitiveSites(shape, restPositions, roundness, yawDegrees);
+            FerrofluidPrimitiveDeformation.PrimitiveConeProfileCache coneProfileCache = new(shape, sites, config);
 
             int[] texelOwners = new int[mapSize * mapSize];
             for (int y = 0; y < mapSize; y++)
             {
                 for (int x = 0; x < mapSize; x++)
                 {
-                    texelOwners[(y * mapSize) + x] = (int)evaluateOwner.Invoke(null, [settings, shape, x, y, sites])!;
+                    texelOwners[(y * mapSize) + x] = FerrofluidPrimitiveDeformation.EvaluateTexelSiteOwner(settings, shape, x, y, sites);
                 }
             }
 
@@ -487,14 +463,14 @@ internal sealed class FerrofluidSimulationTests
                     if (x + 1 < mapSize && texelOwners[(y * mapSize) + x + 1] != owner)
                     {
                         Vector2 boundary = new((x + 1f) / mapSize, (y + 0.5f) / mapSize);
-                        Vector3 surfacePoint = (Vector3)evaluateSurfacePosition.Invoke(null, [shape, boundary, roundness, yawDegrees])!;
+                        Vector3 surfacePoint = FerrofluidEnvironmentObjects.EvaluateSurfacePosition(shape, boundary, roundness, yawDegrees);
                         edges.Add((boundary, new Vector2(0.0001f / mapSize, 0f), surfacePoint));
                     }
 
                     if (y + 1 < mapSize && texelOwners[((y + 1) * mapSize) + x] != owner)
                     {
                         Vector2 boundary = new((x + 0.5f) / mapSize, (y + 1f) / mapSize);
-                        Vector3 surfacePoint = (Vector3)evaluateSurfacePosition.Invoke(null, [shape, boundary, roundness, yawDegrees])!;
+                        Vector3 surfacePoint = FerrofluidEnvironmentObjects.EvaluateSurfacePosition(shape, boundary, roundness, yawDegrees);
                         edges.Add((boundary, new Vector2(0f, 0.0001f / mapSize), surfacePoint));
                     }
                 }
@@ -508,13 +484,19 @@ internal sealed class FerrofluidSimulationTests
             Vector2[] springStates = new Vector2[siteCount];
             for (int index = 0; index < siteCount; index++)
             {
-                object[] restArguments = [settings, shape, sites[index], new Vector3(0f, 0f, 100f), 0f, 0f, 1f];
-                Vector4 restDeformation = (Vector4)evaluateSiteDeformation.Invoke(null, restArguments)!;
+                Vector4 restDeformation = FerrofluidPrimitiveDeformation.EvaluateSiteDeformation(
+                    settings,
+                    shape,
+                    sites[index],
+                    new Vector3(0f, 0f, 100f),
+                    0f,
+                    out _,
+                    1f);
                 springStates[index] = new Vector2(restDeformation.w, 0f);
                 springScales[index] = restDeformation.w;
             }
 
-            float bulgeRadius = (float)settings.GetType().GetField("BulgeRadius", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(settings)!;
+            float bulgeRadius = settings.BulgeRadius;
 
             float maximumGap = 0f;
             float minimumNormalAlignment = 1f;
@@ -533,9 +515,15 @@ internal sealed class FerrofluidSimulationTests
                 Vector3 magnetSurface = magnetDirection * 0.5f;
                 for (int index = 0; index < siteCount; index++)
                 {
-                    object[] arguments = [settings, shape, sites[index], magnet, 1.2f, 0f, 1f];
-                    deformations[index] = (Vector4)evaluateSiteDeformation.Invoke(null, arguments)!;
-                    sharpenings[index] = (float)arguments[5]!;
+                    deformations[index] = FerrofluidPrimitiveDeformation.EvaluateSiteDeformation(
+                        settings,
+                        shape,
+                        sites[index],
+                        magnet,
+                        1.2f,
+                        out float apexSharpening,
+                        1f);
+                    sharpenings[index] = apexSharpening;
 
                     // Converging the springs to their targets exercises the worst-case height difference between neighboring cells — the full-elongation regime where the artifacts were reported.
                     springStates[index] = new Vector2(deformations[index].w, 0f);
@@ -549,12 +537,34 @@ internal sealed class FerrofluidSimulationTests
                         continue;
                     }
 
-                    Vector3 left = (Vector3)evaluateDisplaced.Invoke(
-                        null,
-                        [settings, shape, boundary - offset, sites, deformations, sharpenings, springScales, texelOwners, magnet, 1.2f, config, 1f])!;
-                    Vector3 right = (Vector3)evaluateDisplaced.Invoke(
-                        null,
-                        [settings, shape, boundary + offset, sites, deformations, sharpenings, springScales, texelOwners, magnet, 1.2f, config, 1f])!;
+                    Vector3 left = FerrofluidPrimitiveDeformation.EvaluateDisplacedPosition(
+                        settings,
+                        shape,
+                        boundary - offset,
+                        sites,
+                        deformations,
+                        sharpenings,
+                        springScales,
+                        texelOwners,
+                        magnet,
+                        1.2f,
+                        config,
+                        1f,
+                        coneProfileCache);
+                    Vector3 right = FerrofluidPrimitiveDeformation.EvaluateDisplacedPosition(
+                        settings,
+                        shape,
+                        boundary + offset,
+                        sites,
+                        deformations,
+                        sharpenings,
+                        springScales,
+                        texelOwners,
+                        magnet,
+                        1.2f,
+                        config,
+                        1f,
+                        coneProfileCache);
                     float gap = Vector3.Distance(left, right);
                     if (gap > maximumGap)
                     {
@@ -574,21 +584,53 @@ internal sealed class FerrofluidSimulationTests
 
                     foreach (Vector2 sideUv in new[] { boundary - offset, boundary + offset })
                     {
-                        Vector3 rendered = (Vector3)evaluateRenderedNormal.Invoke(
-                            null,
-                            [settings, shape, sideUv, sites, deformations, sharpenings, springScales, texelOwners, magnet, 1.2f, config])!;
-                        Vector3 raw = (Vector3)evaluateRawFiniteNormal.Invoke(
-                            null,
-                            [settings, shape, sideUv, sites, deformations, sharpenings, springScales, texelOwners, magnet, 1.2f, config])!;
+                        Vector3 raw = FerrofluidPrimitiveDeformation.EvaluateRawFiniteNormal(
+                            settings,
+                            shape,
+                            sideUv,
+                            sites,
+                            deformations,
+                            sharpenings,
+                            springScales,
+                            texelOwners,
+                            magnet,
+                            1.2f,
+                            config,
+                            coneProfileCache);
                         if (raw.sqrMagnitude < 0.000000001f)
                         {
                             continue;
                         }
 
                         // The rendered normal must agree with the displaced surface's own gradient modulo the chart's fixed winding; a displaced-vs-analytic flip inverts it exactly on overhanging spike undersides.
-                        float winding = (float)evaluateRenderedWinding.Invoke(
-                            null,
-                            [settings, shape, sideUv, sites, deformations, sharpenings, springScales, texelOwners, magnet, 1.2f, config])!;
+                        float winding = FerrofluidPrimitiveDeformation.EvaluateRenderedWinding(
+                            settings,
+                            shape,
+                            sideUv,
+                            sites,
+                            deformations,
+                            sharpenings,
+                            springScales,
+                            texelOwners,
+                            magnet,
+                            1.2f,
+                            config,
+                            coneProfileCache);
+                        Vector3 rendered = FerrofluidPrimitiveDeformation.EvaluateRenderedNormalFromFiniteNormal(
+                            settings,
+                            shape,
+                            sideUv,
+                            sites,
+                            deformations,
+                            sharpenings,
+                            springScales,
+                            texelOwners,
+                            magnet,
+                            1.2f,
+                            config,
+                            raw,
+                            winding,
+                            coneProfileCache);
                         float alignment = Vector3.Dot(rendered, raw.normalized) * winding;
                         if (alignment < minimumNormalAlignment)
                         {

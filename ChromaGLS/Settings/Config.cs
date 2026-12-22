@@ -4,6 +4,7 @@ using IPA.Config.Stores.Attributes;
 using JetBrains.Annotations;
 
 [assembly: InternalsVisibleTo(GeneratedStore.AssemblyVisibilityTarget)]
+[assembly: InternalsVisibleTo("ChromaGLS.Tests")]
 
 namespace ChromaGLS.Settings
 {
@@ -21,8 +22,6 @@ namespace ChromaGLS.Settings
         public virtual bool FerrofluidCubeEnabled { get; set; } = false;
 
         public virtual bool FerrofluidSphereEnabled { get; set; } = false;
-
-        public virtual string IgnoredPluginUpdateVersion { get; set; } = string.Empty;
 
         public virtual bool FluidCubeEnabled { get; set; } = false;
 

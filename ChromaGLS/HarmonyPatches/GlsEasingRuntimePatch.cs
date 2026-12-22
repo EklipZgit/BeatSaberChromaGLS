@@ -105,8 +105,6 @@ namespace ChromaGLS.HarmonyPatches
             { "splineCatmullRomSmoothed", GlsSplineMath.CatmullRomSmoothedId },
         };
 
-        private static readonly Dictionary<EaseType, Func<float, float>> AdditionalNativeCurves = CreateAdditionalNativeCurves();
-
 #if !PRE_V1_37_1
         private static readonly Func<float, float>?[] NativeColorCurves = CreateNativeColorCurves();
 

@@ -31,8 +31,16 @@ namespace ChromaGLS.FerrofluidBundle
         public static void Run()
             => FerrofluidValidationRunner.Run(typeof(FerrofluidMenuLightContactValidation));
 
+        public static void RunCornerSupport()
+        {
+            Environment.SetEnvironmentVariable("FERROFLUID_MENU_LIGHT_CONTACT_CASES", "corner-support");
+            Run();
+        }
+
         private static IEnumerator RunRuntime()
         {
+            bool checkCornerSupportOnly = Environment.GetEnvironmentVariable("FERROFLUID_MENU_LIGHT_CONTACT_CASES") == "corner-support";
+            Environment.SetEnvironmentVariable("FERROFLUID_MENU_LIGHT_CONTACT_CASES", null);
             Failures.Clear();
             EngineErrors.Clear();
             CookingWarnings.Clear();
@@ -51,6 +59,13 @@ namespace ChromaGLS.FerrofluidBundle
                 Plugin = Assembly.LoadFrom(Path.Combine(repository, "ChromaGLS/bin/Release-1.44.1/net48/ChromaGLS.dll"));
                 WorldType = Plugin.GetType("ChromaGLS.Settings.FerrofluidPhysicsWorld", true)!;
                 SourceType = Plugin.GetType("ChromaGLS.Settings.MenuLightCollisionSource", true)!;
+                if (checkCornerSupportOnly)
+                {
+                    CheckSpinningCornerOnLight();
+                    Debug.Log("[FerrofluidMenuLightContactValidation] PASS: spinning corner uses grip on the raised light support.");
+                    yield break;
+                }
+
                 IEnumerator checks = RunChecks();
                 while (checks.MoveNext())
                     yield return checks.Current;
@@ -289,6 +304,98 @@ namespace ChromaGLS.FerrofluidBundle
 
             ChecksComplete = true;
             yield break;
+        }
+
+        private static void CheckSpinningCornerOnLight()
+        {
+            const BindingFlags Instance = BindingFlags.Instance | BindingFlags.NonPublic;
+            object world = NewWorld();
+            GameObject floorObject = new("Floor below the menu light") { layer = 3 };
+            Owned.Add(floorObject);
+            MoveToWorld(world, floorObject);
+            floorObject.transform.position = Vector3.down * 0.5f;
+            BoxCollider floor = floorObject.AddComponent<BoxCollider>();
+            floor.size = new Vector3(12f, 1f, 12f);
+            PhysicsMaterial floorMaterial = MaterialFor(true);
+            Owned.Add(floorMaterial);
+            floor.sharedMaterial = floorMaterial;
+
+            object light = NewDefinition("Cube", 0.02f);
+            Set(light, "Size", 6f);
+            Set(light, "Depth", 0.2f);
+            object meshes = CreateMeshes(light, 0f);
+            NewSource(meshes, true);
+            Vector3 lightTop = LightTopWorld(meshes);
+            if (lightTop.y <= 0.01f)
+                throw new InvalidOperationException("The light top must be above the enclosure floor's corner contact range.");
+
+            PhysicsMaterial material = MaterialFor(false);
+            Owned.Add(material);
+            Type bodyType = Plugin.GetType("ChromaGLS.Settings.FerrofluidGrabbable", true)!;
+            Type enclosureType = Plugin.GetType("ChromaGLS.Settings.FerrofluidGrabEnclosure", true)!;
+            object enclosure = Activator.CreateInstance(
+                enclosureType,
+                Instance,
+                null,
+                new object[] { Vector3.zero, 10f, Vector3.back * 10f, Vector3.forward, 0f },
+                null)!;
+            object ownership = Activator.CreateInstance(
+                Plugin.GetType("ChromaGLS.Settings.FerrofluidGrabOwnership", true)!,
+                nonPublic: true)!;
+
+            // The captured cube was leaning 9.75 degrees and spinning about its supporting corner.
+            GameObject cube = new("Spinning cube on a light");
+            Owned.Add(cube);
+            Quaternion rotation = new Quaternion(0.389050f, -0.058248f, 0.809536f, 0.435775f).normalized;
+            cube.transform.SetPositionAndRotation(
+                lightTop + Vector3.up * 0.395729f,
+                rotation);
+            cube.transform.localScale = Vector3.one * 0.55f;
+            Component grabbable = cube.AddComponent(bodyType);
+            Invoke(grabbable, "ConfigurePhysicsWorld", world);
+            Invoke(grabbable, "Initialize", enclosure, false, material, ownership);
+            Invoke(grabbable, "ConfigureFloorContact", floor);
+            Invoke(grabbable, "ConfigureCubeRoundness", 0.48f);
+            Rigidbody body = (Rigidbody)bodyType.GetProperty("PhysicsBody", Instance)!.GetValue(grabbable)!;
+            Collider collider = (Collider)bodyType.GetProperty("BodyCollider", Instance)!.GetValue(grabbable)!;
+            Vector3 initialTravelVelocity = new(0.027385f, 0f, -0.022070f);
+            body.linearVelocity = initialTravelVelocity - Vector3.up * 0.001084f;
+            body.angularVelocity = new Vector3(15.166740f, -178.005600f, 26.465700f);
+            Vector3 start = body.position;
+            Physics.SyncTransforms();
+            const float dt = .02f;
+            const int halfSteps = 10;
+            for (int i = 1; i <= halfSteps; i++)
+                Invoke(world, "Step", dt, dt, i * dt);
+
+            Vector3 midpoint = body.position;
+            for (int i = halfSteps + 1; i <= halfSteps * 2; i++)
+                Invoke(world, "Step", dt, dt, i * dt);
+
+            float grip = collider.sharedMaterial.dynamicFriction;
+            Vector3 travel = body.position - start;
+            Vector3 travelDirection = initialTravelVelocity.normalized;
+            float firstHalfDrift = Vector3.Dot(midpoint - start, travelDirection);
+            float secondHalfDrift = Vector3.Dot(body.position - midpoint, travelDirection);
+            float minimumHalfDrift = 0.5f * initialTravelVelocity.magnitude * halfSteps * dt;
+            float spin = body.angularVelocity.magnitude;
+            body.position = start;
+            body.rotation = rotation;
+            body.angularVelocity = Vector3.down * spin;
+            Physics.SyncTransforms();
+            Invoke(world, "Step", 0.002f, 0.002f, 0.402f);
+            float slippingGrip = collider.sharedMaterial.dynamicFriction;
+            Debug.Log($"[FerrofluidMenuLightContactValidation] spinning corner on light: aligned grip={grip:F4}, slipping grip={slippingGrip:F4}, forward drift={firstHalfDrift:F4}/{secondHalfDrift:F4} m, spin={spin:F2} rad/s");
+            cube.SetActive(false);
+            if (Mathf.Abs(grip - 0.005f) >= 0.0001f
+                || Mathf.Abs(slippingGrip - 0.04f) >= 0.0001f
+                || spin <= 175f
+                || firstHalfDrift <= minimumHalfDrift
+                || secondHalfDrift <= minimumHalfDrift
+                || Mathf.Abs(travel.y) >= 0.004f)
+            {
+                throw new InvalidOperationException($"The cube must keep drifting and spinning on the light top (aligned grip={grip:F4}, slipping grip={slippingGrip:F4}, forward drift={firstHalfDrift:F4}/{secondHalfDrift:F4} m with a minimum of {minimumHalfDrift:F4} m per half, vertical travel={travel.y:F4} m, spin={spin:F2} rad/s).");
+            }
         }
 
         // Drops the body so its support starts .3 m above the surface and returns the rebound

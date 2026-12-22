@@ -156,7 +156,15 @@ namespace ChromaGLS.Settings
                         _cameraCollision!.AdvanceSubstepPosition((i + 1f) / stepCount);
                     float subSampleTime = stepStart + (subUnscaledDt * (i + 1));
                     for (int b = 0; b < _bodyCount; b++)
+                    {
+#if FERROFLUID_TWEAKS && V1_44_1
+                        _bodies[b]!.BeginCubeReplayStep(subSampleTime, subDt);
+#endif
                         _bodies[b]!.AdvancePhysics(subDt, subSampleTime);
+#if FERROFLUID_TWEAKS && V1_44_1
+                        _bodies[b]!.CaptureCubeReplayBeforeSolve();
+#endif
+                    }
 #if FERROFLUID_TWEAKS
                     long simStartTicks = FerrofluidStutterCounters.BeginTimer();
 #endif
@@ -166,7 +174,13 @@ namespace ChromaGLS.Settings
 #endif
                     for (int b = 0; b < _bodyCount; b++)
                     {
+#if FERROFLUID_TWEAKS && V1_44_1
+                        _bodies[b]!.CaptureCubeReplayAfterSolve();
+#endif
                         _bodies[b]!.CompletePhysicsContacts();
+#if FERROFLUID_TWEAKS && V1_44_1
+                        _bodies[b]!.WriteCubeReplayStep();
+#endif
                         _bodies[b]!.CaptureCurrentPhysicsPose(subDt);
                     }
                 }

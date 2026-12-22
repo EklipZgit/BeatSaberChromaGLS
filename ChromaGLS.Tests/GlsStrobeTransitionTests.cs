@@ -20,6 +20,7 @@ internal sealed class GlsStrobeTransitionTests
     private const BindingFlags All = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
 
     private Harmony harmony = null!;
+    private Harmony? services;
     private MethodInfo setEnabled = null!;
     private Type pluginType = null!;
     private Type effectType = null!;
@@ -35,7 +36,7 @@ internal sealed class GlsStrobeTransitionTests
     private MethodInfo instructionParser = null!;
     private Type progressType = null!;
 
-    [SetUp]
+    [OneTimeSetUp]
     public void SetUp()
     {
         // The game's MonoMod detours only run on Unity Mono; other hosts crash during patch installation.
@@ -82,11 +83,21 @@ internal sealed class GlsStrobeTransitionTests
         Type distributionType = plugin.GetType("ChromaGLS.HarmonyPatches.GlsColorDistribution", true)!;
         instructionParser = distributionType.GetMethod("Parse", All)!;
         progressType = distributionType.GetNestedType("Progress", BindingFlags.Public | BindingFlags.NonPublic)!;
+
+        services = new Harmony("ChromaGLS.Tests.StrobeServices");
+        Type managerType = AccessTools.TypeByName("LightWithIdManager");
+        Type nativeTweenManager = AccessTools.TypeByName("Tweening.TweeningManager");
+        services.Patch(effectType.GetMethod("GetColor", All), prefix: new HarmonyMethod(typeof(GlsStrobeTransitionTests), nameof(GetOemColor)));
+        services.Patch(managerType.GetMethod("SetColorForId", All), prefix: new HarmonyMethod(typeof(GlsStrobeTransitionTests), nameof(CaptureColor)));
+        services.Patch(nativeTweenManager.GetMethod("ResumeTween", All), prefix: new HarmonyMethod(typeof(GlsStrobeTransitionTests), nameof(SkipResume)));
+        services.Patch(nativeTweenManager.GetMethod("KillAllTweens", All), prefix: new HarmonyMethod(typeof(GlsStrobeTransitionTests), nameof(SkipResume)));
     }
 
-    [TearDown]
+    [OneTimeTearDown]
     public void TearDown()
     {
+        services?.UnpatchSelf();
+        services = null;
         setEnabled?.Invoke(null, [false]);
         harmony?.UnpatchSelf();
         pluginType?.GetField("_instance", All)!.SetValue(null, null);
@@ -1333,17 +1344,12 @@ internal sealed class GlsStrobeTransitionTests
     // Replace only scene/native services; the plugin event patches, native handler, and FloatTween all execute normally.
     private void WithColorEffect(Action<object, object> run)
     {
-        Harmony services = new("ChromaGLS.Tests.StrobeServices");
         Type managerType = AccessTools.TypeByName("LightWithIdManager");
         Type tweenManagerType = AccessTools.TypeByName("SongTimeTweeningManager");
-        Type nativeTweenManager = AccessTools.TypeByName("Tweening.TweeningManager");
         object effect = TestHostCompat.GetUninitializedObject(effectType);
         try
         {
-            services.Patch(effectType.GetMethod("GetColor", All), prefix: new HarmonyMethod(typeof(GlsStrobeTransitionTests), nameof(GetOemColor)));
-            services.Patch(managerType.GetMethod("SetColorForId", All), prefix: new HarmonyMethod(typeof(GlsStrobeTransitionTests), nameof(CaptureColor)));
-            services.Patch(nativeTweenManager.GetMethod("ResumeTween", All), prefix: new HarmonyMethod(typeof(GlsStrobeTransitionTests), nameof(SkipResume)));
-            services.Patch(nativeTweenManager.GetMethod("KillAllTweens", All), prefix: new HarmonyMethod(typeof(GlsStrobeTransitionTests), nameof(SkipResume)));
+            capturedColor = default;
             object lightManager = TestHostCompat.GetUninitializedObject(managerType);
             // The 1.29.1 postfix resolves legacy tube-fog state through LightWithIdManager._lights;
             // an empty registry keeps the stubbed light id out of range so that lookup is a no-op.
@@ -1373,7 +1379,7 @@ internal sealed class GlsStrobeTransitionTests
             }
             finally
             {
-                services.UnpatchSelf();
+                capturedColor = default;
             }
         }
     }
