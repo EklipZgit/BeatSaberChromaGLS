@@ -29,7 +29,14 @@ namespace ChromaGLS.Updates
             _check = new Lazy<Task<AvailablePluginUpdate?>>(() => CheckAsync(fetchRelease, installedVersion, gameVersion, debugBuild));
         }
 
+        internal bool IsBannerDismissedForSession { get; private set; }
+
         public Task<AvailablePluginUpdate?> CheckOnceAsync() => _check.Value;
+
+        internal void DismissBannerForSession()
+        {
+            IsBannerDismissedForSession = true;
+        }
 
         internal static async Task<string> FetchLatestReleaseAsync()
         {
@@ -56,7 +63,7 @@ namespace ChromaGLS.Updates
             }
             catch (Exception exception)
             {
-                // This optional startup request must not interrupt the menu when offline, rate limited, or given invalid release metadata.
+                // don't crash or do anything weird if EG no internet access
                 Plugin.Log?.Warn($"[ChromaGLS] Could not check for updates: {exception.Message}");
                 return null;
             }

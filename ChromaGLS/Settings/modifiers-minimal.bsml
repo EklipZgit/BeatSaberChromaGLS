@@ -8,6 +8,7 @@
                   hover-hint='Enable a cube of ferrofluid on the floor as a fidget toy in the main menu.'/>
     <bool-setting text='Enable Ferrofluid Sphere' value='ferrofluid-sphere-enabled' apply-on-change='true'
                   hover-hint='Enable a sphere of ferrofluid on the floor as a fidget toy in the main menu.'/>
+    <primary-button id='plugin-update-button' text='Update' on-click='plugin-update-open' preferred-width='36' preferred-height='7' min-height='7' flexible-height='0' font-size='3.5' hover-hint='A newer version of ChromaGLS is available on GitHub. Click to open the releases page.'/>
   </settings-container>
   <horizontal id='ferrofluid-preview-anchor' preferred-width='1' preferred-height='1'/>
 </bg>

@@ -55,6 +55,7 @@
     <Reference Include="SemVer" HintPath="$(BeatSaberDir)\Libs\SemVer.dll" />
     <Reference Include="SiraUtil" HintPath="$(BeatSaberDir)\Plugins\SiraUtil.dll" />
     <Reference Include="SongCore" HintPath="$(BeatSaberDir)\Plugins\SongCore.dll" />
+    <Reference Include="System.IO.Compression" />
     <!-- Beat Saber 1.29.1 has no separate Tweening assembly; mirror the production project's conditional reference so that version's tests stay warning-free. -->
     <Reference Include="Tweening" Condition="Exists('$(BeatSaberDir)\Beat Saber_Data\Managed\Tweening.dll')" HintPath="$(BeatSaberDir)\Beat Saber_Data\Managed\Tweening.dll" />
     <Reference Include="UnityEngine.CoreModule" HintPath="$(BeatSaberDir)\Beat Saber_Data\Managed\UnityEngine.CoreModule.dll" />

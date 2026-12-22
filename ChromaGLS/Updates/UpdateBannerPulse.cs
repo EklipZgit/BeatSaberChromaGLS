@@ -27,6 +27,14 @@ namespace ChromaGLS.Updates
             return PulseCenter + (PulseAmplitude * Mathf.Sin(time * PulseFrequency * 2f * Mathf.PI));
         }
 
+        internal void ShowStagedBorder()
+        {
+            enabled = false;
+            Color stagedColor = new(0.18f, 0.9f, 0.35f, 1f);
+            foreach (Image border in _borders)
+                border.color = stagedColor;
+        }
+
         private void Update()
         {
             float intensity = EvaluatePulseIntensity(Time.unscaledTime);
