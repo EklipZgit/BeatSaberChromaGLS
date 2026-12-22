@@ -50,7 +50,7 @@ namespace ChromaGLS
                 StartupUpdateCheck.IsDebugBuild);
 
             // Install the config binding in the app container before the menu installer constructs the settings UI.
-            zenjector.Install<ChromaGLSAppInstaller>(Location.App, _config, _updateCheck);
+            zenjector.Install<ChromaGLSAppInstaller>(Location.App, _config, _updateCheck, new PluginUpdateInstaller(UnityGame.InstallPath));
             zenjector.Install<ChromaGLSMenuInstaller>(Location.Menu);
             zenjector.Install<ChromaGLSPlayerInstaller>(Location.Player);
         }

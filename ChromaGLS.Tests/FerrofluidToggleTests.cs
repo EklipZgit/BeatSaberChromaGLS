@@ -1506,7 +1506,8 @@ internal sealed class FerrofluidToggleTests
             if (property.Name == "Enabled"
                 || property.Name == "FerrofluidBorderEnabled"
                 || property.Name == "FerrofluidCubeEnabled"
-                || property.Name == "FerrofluidSphereEnabled")
+                || property.Name == "FerrofluidSphereEnabled"
+                || property.Name == "IgnoredPluginUpdateVersion")
             {
                 Assert.That(property.IsDefined(ignoreType, true), Is.False, $"{property.Name} must remain a persisted feature preference.");
                 continue;

@@ -19,6 +19,8 @@ namespace ChromaGLS.Settings
 
         public virtual bool FerrofluidSphereEnabled { get; set; } = false;
 
+        public virtual string IgnoredPluginUpdateVersion { get; set; } = string.Empty;
+
         [Ignore]
         public virtual bool FerrofluidSpikesEnabled { get; set; } = true;
 

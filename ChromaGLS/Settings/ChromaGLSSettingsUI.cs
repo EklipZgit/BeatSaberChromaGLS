@@ -1,5 +1,6 @@
 using BeatSaberMarkupLanguage.Attributes;
 using BeatSaberMarkupLanguage.GameplaySetup;
+using ChromaGLS.Updates;
 using JetBrains.Annotations;
 using UnityEngine;
 
@@ -16,20 +17,30 @@ namespace ChromaGLS.Settings
 
         private readonly Config _config;
         private readonly GameplaySetup _gameplaySetup;
+        private readonly StartupUpdateCheck _updateCheck;
+        private AvailablePluginUpdate? _availableUpdate;
+        private bool _disposed;
 
         [UIComponent("ferrofluid-preview-anchor")]
         private RectTransform _ferrofluidPreviewAnchor = null!;
+
+        [UIObject("plugin-update-button")]
+        private GameObject? _pluginUpdateButton;
 
         [UsedImplicitly]
 #if !V1_29_1
         private ChromaGLSSettingsUI(
             Config config,
-            GameplaySetup gameplaySetup)
+            GameplaySetup gameplaySetup,
+            StartupUpdateCheck updateCheck)
 #else
-        private ChromaGLSSettingsUI(Config config)
+        private ChromaGLSSettingsUI(
+            Config config,
+            StartupUpdateCheck updateCheck)
 #endif
         {
             _config = config;
+            _updateCheck = updateCheck;
 #if !V1_29_1
             _gameplaySetup = gameplaySetup;
 #else
@@ -42,9 +53,14 @@ namespace ChromaGLS.Settings
 #else
             _gameplaySetup.AddTab("ChromaGLS", "ChromaGLS.Settings.modifiers-minimal.bsml", this);
 #endif
+            _ = InitializePluginUpdateButtonAsync();
         }
 
 #pragma warning disable CA1822
+        internal bool PluginUpdateButtonVisible => _availableUpdate != null;
+
+        internal string PluginUpdateButtonText => _availableUpdate == null ? "Update" : $"Update ({_availableUpdate.Version})";
+
         [UsedImplicitly]
         [UIValue("enabled")]
         public bool Enabled
@@ -626,6 +642,8 @@ namespace ChromaGLS.Settings
 
         public void Dispose()
         {
+            _disposed = true;
+
             // Return the torus to SongCore when BSML destroys the settings tab.
             if (_ferrofluidPreviewAnchor != null)
             {
@@ -640,10 +658,44 @@ namespace ChromaGLS.Settings
         [UIAction("#post-parse")]
         private void HandlePostParse()
         {
+            RefreshPluginUpdateButton();
 #if FERROFLUID_TWEAKS
             FerrofluidPreviewAnchorLifecycle lifecycle = _ferrofluidPreviewAnchor.gameObject.AddComponent<FerrofluidPreviewAnchorLifecycle>();
             lifecycle.Initialize(_ferrofluidPreviewAnchor);
 #endif
+        }
+
+        private async System.Threading.Tasks.Task InitializePluginUpdateButtonAsync()
+        {
+            AvailablePluginUpdate? update = await _updateCheck.CheckOnceAsync();
+            if (_disposed)
+                return;
+
+            _availableUpdate = update;
+            RefreshPluginUpdateButton();
+        }
+
+        private void RefreshPluginUpdateButton()
+        {
+            if (_pluginUpdateButton == null)
+                return;
+
+            bool available = PluginUpdateButtonVisible;
+            _pluginUpdateButton.SetActive(available);
+            if (!available)
+                return;
+
+            TMPro.TMP_Text? label = _pluginUpdateButton.GetComponentInChildren<TMPro.TMP_Text>(true);
+            if (label != null)
+                label.text = PluginUpdateButtonText;
+        }
+
+        [UsedImplicitly]
+        [UIAction("plugin-update-open")]
+        private void OpenPluginUpdate()
+        {
+            if (_availableUpdate != null)
+                Application.OpenURL(UpdateBannerPresenter.ReleasesPageUrl);
         }
 
         // Keep tweaks across tab changes for this session without saving them to disk.

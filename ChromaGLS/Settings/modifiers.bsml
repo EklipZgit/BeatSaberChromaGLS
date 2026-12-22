@@ -123,6 +123,7 @@
                     hover-hint='Rotates which env-map region the oily reflection samples, around the horizontal axis. Default 0.'/>
     <slider-setting text='Reflection roll' value='ferrofluid-reflection-rotation-z' apply-on-change='true' min='0' max='360' increment='1'
                     hover-hint='Rotates which env-map region the oily reflection samples, around the view axis. Default 0.'/>
+    <primary-button id='plugin-update-button' text='Update' on-click='plugin-update-open' preferred-width='36' preferred-height='7' min-height='7' flexible-height='0' font-size='3.5' hover-hint='A newer version of ChromaGLS is available on GitHub. Click to open the releases page.'/>
   </settings-container>
   <horizontal id='ferrofluid-preview-anchor' preferred-width='1' preferred-height='1'/>
 </bg>
