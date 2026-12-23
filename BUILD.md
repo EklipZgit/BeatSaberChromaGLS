@@ -32,7 +32,7 @@ This stores the token unencrypted in your user configuration. Protect that file,
 
 ## Game Versions and Installation Paths
 
-Local versioned configurations exist for **1.29.1, 1.34.2, 1.37.1, 1.40.8, 1.42.1, 1.44.1, and 1.44.2**. The default build/test sweep excludes 1.44.2 because compatible dependencies are incomplete. The current GitHub Actions plugin matrix covers 1.29.1 through 1.42.1, not the 1.44.x targets.
+Local versioned configurations exist for **1.29.1, 1.34.2, 1.37.1, 1.40.8, 1.44.1, and 1.44.2**. The default build/test sweep and GitHub Actions release matrix cover **1.29.1, 1.34.2, 1.37.1, 1.40.8, and 1.44.1**, excluding 1.44.2 because compatible dependencies are incomplete.
 
 Each `BEATSABER_<version>` variable points at the installation root containing `Beat Saber.exe`, `Beat Saber_Data`, `Libs`, and `Plugins`. Dots in the version become underscores in the variable name.
 
@@ -43,12 +43,11 @@ On Windows, configure persistent user variables for the installations you have:
 [Environment]::SetEnvironmentVariable("BEATSABER_1_34_2", "C:\path\to\1.34.2", "User")
 [Environment]::SetEnvironmentVariable("BEATSABER_1_37_1", "C:\path\to\1.37.1", "User")
 [Environment]::SetEnvironmentVariable("BEATSABER_1_40_8", "C:\path\to\1.40.8", "User")
-[Environment]::SetEnvironmentVariable("BEATSABER_1_42_1", "C:\path\to\1.42.1", "User")
 [Environment]::SetEnvironmentVariable("BEATSABER_1_44_1", "C:\path\to\1.44.1", "User")
 [Environment]::SetEnvironmentVariable("BEATSABER_1_44_2", "C:\path\to\1.44.2", "User")
 ```
 
-Restart the terminal and IDE after changing persistent variables. A single-version build needs only that version's variable. The default sweep requires all six non-excluded installations.
+Restart the terminal and IDE after changing persistent variables. A single-version build needs only that version's variable. The default sweep requires all five non-excluded installations.
 
 ## Building
 
@@ -103,16 +102,24 @@ Original files and their hashes are preserved once in `<game>/.chromagls-origina
 Repeated Debug builds keep those originals. To restore the saved native player explicitly:
 
 ```powershell
-. ./BeatSaberDevelopmentPlayer.ps1
-Set-BeatSaberDevelopmentPlayer -GameDirectory $env:BEATSABER_1_44_1 -Restore
+pwsh ./Change-BeatSaberUnityPlayer.ps1 -Player Production
 ```
+
+To install the Development Player explicitly instead, run:
+
+```powershell
+pwsh ./Change-BeatSaberUnityPlayer.ps1 -Player Development
+```
+
+Both commands default to `-Version 1.44.1` and its `BEATSABER_1_44_1` path. Pass `-Version` or
+`-GameDirectory` to select another installation.
 
 The Development Build overlay or a live `Debug.isDebugBuild` observation verifies native
 debug checks after launch. A compiled Debug DLL alone does not verify those checks.
 
 ### Building from an IDE
 
-In Rider or Visual Studio, select a versioned solution configuration such as `Debug-1.40.8` or `Release-1.42.1`. Plain `Debug`/`Release` do not select a game version.
+In Rider or Visual Studio, select a versioned solution configuration such as `Debug-1.40.8` or `Release-1.44.1`. Plain `Debug`/`Release` do not select a game version.
 
 The matching `BEATSABER_*` variable is read automatically. Game-path resolution takes precedence in this order:
 
@@ -201,7 +208,7 @@ In Visual Studio, run the PowerShell test script from the terminal rather than T
 
 ### Coverage and Rendering Checks
 
-Color-distribution coverage includes chunk/per-light progress, tolerant parsing, box/event composition, independent alpha and HDR RGB, production conversion/unpack behavior, and context surviving gameplay event copies. This coverage has run against 1.29.1, 1.34.2, 1.37.1, 1.40.8, 1.42.1, and 1.44.1.
+Color-distribution coverage includes chunk/per-light progress, tolerant parsing, box/event composition, independent alpha and HDR RGB, production conversion/unpack behavior, and context surviving gameplay event copies. This coverage has run against 1.29.1, 1.34.2, 1.37.1, 1.40.8, and 1.44.1.
 
 ChroMapper has separate filter and preview tests. Run them from a checkout containing the feature:
 

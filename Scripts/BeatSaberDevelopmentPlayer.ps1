@@ -229,7 +229,7 @@ function Invoke-BeatSaberUnityPlayerChange
         [ValidateSet('Production', 'Development')]
         [string]$Player,
 
-        [ValidateSet('1.29.1', '1.34.2', '1.37.1', '1.40.8', '1.42.1', '1.44.1', '1.44.2')]
+        [ValidateSet('1.29.1', '1.34.2', '1.37.1', '1.40.8', '1.44.1', '1.44.2')]
         [string]$Version = '1.44.1',
 
         [string]$GameDirectory,

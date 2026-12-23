@@ -3,7 +3,7 @@
     <AssetBundleLoadingToolsVersion Condition="'$(_ConfigGameVersion)' == '1.34.2'">1.1.3</AssetBundleLoadingToolsVersion>
     <AssetBundleLoadingToolsVersion Condition="'$(_ConfigGameVersion)' == '1.37.1'">1.1.6</AssetBundleLoadingToolsVersion>
     <AssetBundleLoadingToolsVersion Condition="'$(_ConfigGameVersion)' == '1.40.8'">1.1.10</AssetBundleLoadingToolsVersion>
-    <AssetBundleLoadingToolsVersion Condition="'$(_ConfigGameVersion)' == '1.42.1' Or '$(_ConfigGameVersion)' == '1.44.1'">1.1.13</AssetBundleLoadingToolsVersion>
+    <AssetBundleLoadingToolsVersion Condition="'$(_ConfigGameVersion)' == '1.44.1'">1.1.13</AssetBundleLoadingToolsVersion>
     <_AssetBundleLoadingToolsCacheRoot>$(LOCALAPPDATA)</_AssetBundleLoadingToolsCacheRoot>
     <_AssetBundleLoadingToolsCacheRoot Condition="'$(_AssetBundleLoadingToolsCacheRoot)' == ''">$(MSBuildUserExtensionsPath)</_AssetBundleLoadingToolsCacheRoot>
     <AssetBundleLoadingToolsCacheDirectory Condition="'$(AssetBundleLoadingToolsCacheDirectory)' == ''">$(_AssetBundleLoadingToolsCacheRoot)/ChromaGLS/BuildDependencies/AssetBundleLoadingTools</AssetBundleLoadingToolsCacheDirectory>

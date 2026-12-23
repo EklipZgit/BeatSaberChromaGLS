@@ -18,7 +18,7 @@
 | BeatSaberMarkupLanguage (BSML) | `1.5.9` |
 | SiraUtil | `3.0.5` |
 
-Build targets with working local dependencies are 1.29.1, 1.34.2, 1.37.1, 1.40.8, 1.42.1, and 1.44.1. Check the release's actual assets for available downloads. The 1.44.2 target is not ready for normal use because compatible dependencies are incomplete.
+Build targets with working local dependencies are 1.29.1, 1.34.2, 1.37.1, 1.40.8, and 1.44.1. Check the release's actual assets for available downloads. The 1.44.2 target is not ready for normal use because compatible dependencies are incomplete.
 
 ChromaGLS works alongside Chroma and Heck; it does not require replacing their DLLs. BeatToTheFuture supplies V4-to-V3 compatibility for newer maps.
 

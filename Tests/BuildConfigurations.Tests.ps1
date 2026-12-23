@@ -71,7 +71,7 @@ $scenarios = @(
     @{ Arguments = @{ Release = $true; FerrofluidTweaks = $true }; Configuration = 'Debug'; Deploy = $true; Tweaks = $true },
     @{ Arguments = @{ Debug = $true; NoDeploy = $true }; Configuration = 'Debug'; Deploy = $false; Tweaks = $false }
 )
-foreach ($gameVersion in @('1.29.1', '1.34.2', '1.37.1', '1.40.8', '1.42.1', '1.44.1'))
+foreach ($gameVersion in @('1.29.1', '1.34.2', '1.37.1', '1.40.8', '1.44.1'))
 {
     foreach ($scenario in $scenarios)
     {
@@ -128,7 +128,7 @@ $matrixConfigurations = @($matrixBuildInvocations | ForEach-Object {
     $configurationIndex = [Array]::IndexOf($buildArguments, '-c')
     $buildArguments[$configurationIndex + 1]
 })
-if ($matrixConfigurations.Count -ne 6)
+if ($matrixConfigurations.Count -ne 5)
 {
     throw 'The ferrofluid build did not retain the full default plugin matrix.'
 }

@@ -34,7 +34,7 @@
     Build and test the Debug configuration with the ferrofluid tweak features enabled.
 #>
 param(
-    [ValidateSet("1.29.1", "1.34.2", "1.37.1", "1.40.8", "1.42.1", "1.44.1", "1.44.2")]
+    [ValidateSet("1.29.1", "1.34.2", "1.37.1", "1.40.8", "1.44.1", "1.44.2")]
     [string]$Version = $null,
 
     [string]$MonoPath = $null,
@@ -53,7 +53,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
 $BuildScript = Join-Path $PSScriptRoot "BuildAllVersions.ps1"
-$SupportedVersions = @("1.29.1", "1.34.2", "1.37.1", "1.40.8", "1.42.1", "1.44.1", "1.44.2")
+$SupportedVersions = @("1.29.1", "1.34.2", "1.37.1", "1.40.8", "1.44.1", "1.44.2")
 $VersionsToTest = if ($Version) {
     @($Version)
 }

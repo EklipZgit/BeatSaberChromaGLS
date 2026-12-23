@@ -1,0 +1,13 @@
+{
+  "id": "ChromaGLSLiveTests",
+  "name": "ChromaGLS Live Tests",
+  "author": "ChromaGLS",
+  "version": "0.1.0",
+  "gameVersion": "1.44.1",
+  "description": "Opt-in live ferrofluid physics regressions",
+  "dependsOn": {
+    "BSIPA": "^4.3.0",
+    "BeatSaberMarkupLanguage": ">=1.0.0",
+    "ChromaGLS": ">=1.0.0"
+  }
+}

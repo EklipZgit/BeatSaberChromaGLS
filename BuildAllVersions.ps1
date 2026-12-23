@@ -46,7 +46,7 @@
 
 #>
 param(
-    [ValidateSet("1.29.1", "1.34.2", "1.37.1", "1.40.8", "1.42.1", "1.44.1", "1.44.2")]
+    [ValidateSet("1.29.1", "1.34.2", "1.37.1", "1.40.8", "1.44.1", "1.44.2")]
     [string]$Version = $null,
 
     [switch]$Release,
@@ -94,7 +94,7 @@ if ($Release -and $FerrofluidTweaks)
 {
     Write-Host 'Ferrofluid tweaks require Debug; ignoring -Release.' -ForegroundColor Yellow
 }
-$SupportedVersions = @("1.29.1", "1.34.2", "1.37.1", "1.40.8", "1.42.1", "1.44.1", "1.44.2")
+$SupportedVersions = @("1.29.1", "1.34.2", "1.37.1", "1.40.8", "1.44.1", "1.44.2")
 # $SupportedVersions = @("1.29.1", "1.40.8")
 $SlnFile = Join-Path $PSScriptRoot "ChromaGLS.Managed.slnf"
 

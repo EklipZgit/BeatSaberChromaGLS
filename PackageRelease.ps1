@@ -19,9 +19,9 @@ PDBs, or any other DLLs to the generated archives.
 Builds an archive for every supported game version.
 
 .EXAMPLE
-    .\PackageRelease.ps1 -Version 1.0.0 -GameVersion 1.42.1
+    .\PackageRelease.ps1 -Version 1.0.0 -GameVersion 1.44.1
 
-Builds only the Beat Saber 1.42.1 archive.
+Builds only the Beat Saber 1.44.1 archive.
 #>
 param(
     [Parameter(Mandatory)]
