@@ -31,6 +31,18 @@ function Restore-PluginFile([string]$Backup, [string]$Destination) {
     Remove-Item -LiteralPath $Backup
 }
 
+function Remove-LiveTestCompanion([string]$GameRoot) {
+    foreach ($relativeDirectory in @('Plugins', 'IPA/Pending/Plugins')) {
+        $directory = Join-Path $GameRoot $relativeDirectory
+        if (!(Test-Path -LiteralPath $directory -PathType Container)) {
+            continue
+        }
+        foreach ($file in @(Get-ChildItem -LiteralPath $directory -Filter 'ChromaGLS.LiveTests.*' -File -ErrorAction SilentlyContinue)) {
+            Remove-Item -LiteralPath $file.FullName -Force
+        }
+    }
+}
+
 Push-Location -LiteralPath $PSScriptRoot
 try {
     $plugin = $installed
@@ -53,6 +65,7 @@ try {
         throw 'Close the current Beat Saber session before launching live tests.'
     }
     if ($InstallMenu) {
+        Remove-LiveTestCompanion $game
         Copy-Item -LiteralPath './ChromaGLS.LiveTests/bin/Release/net48/ChromaGLS.LiveTests.dll' -Destination $addon -Force
         Write-Host 'Installed the Ferrofluid scenarios mod-menu button. Start Beat Saber to use it.'
         return
@@ -66,9 +79,7 @@ try {
     $output = (New-Item -ItemType Directory -Path $OutputDirectory).FullName
     $result = Join-Path $output 'result.tsv'
     $backup = Join-Path $output 'original-ChromaGLS.dll'
-    $addonBackup = Join-Path $output 'original-ChromaGLS.LiveTests.dll'
     $gameProcess = $null
-    $installedCompanion = $false
     $restorePlugin = $false
     try {
         if (!$UseInstalledPlugin) {
@@ -76,10 +87,7 @@ try {
             $restorePlugin = $true
             Copy-Item -LiteralPath $plugin -Destination $installed -Force
         }
-        if (Test-Path -LiteralPath $addon) {
-            Copy-Item -LiteralPath $addon -Destination $addonBackup
-        }
-        $installedCompanion = $true
+        Remove-LiveTestCompanion $game
         Copy-Item -LiteralPath './ChromaGLS.LiveTests/bin/Release/net48/ChromaGLS.LiveTests.dll' -Destination $addon -Force
         Write-Host "Live results directory $output"
         $launch = @{
@@ -105,7 +113,7 @@ try {
         }
         $rows = @(Import-Csv -LiteralPath $result -Delimiter ([char]9))
         $rows | Format-Table -AutoSize
-        $expectedRows = 12
+        $expectedRows = 26
         if ($MenuSmoke) {
             $expectedRows = 2
             if (!(Test-Path -LiteralPath (Join-Path $output 'menu-smoke.txt') -PathType Leaf)) {
@@ -122,12 +130,7 @@ try {
             $gameProcess.WaitForExit()
         }
         try {
-            if (Test-Path -LiteralPath $addonBackup) {
-                Restore-PluginFile $addonBackup $addon
-            }
-            elseif ($installedCompanion -and (Test-Path -LiteralPath $addon)) {
-                Remove-Item -LiteralPath $addon
-            }
+            Remove-LiveTestCompanion $game
         }
         finally {
             if ($restorePlugin) {

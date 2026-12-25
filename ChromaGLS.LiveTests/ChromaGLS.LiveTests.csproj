@@ -13,6 +13,7 @@
     <Reference Include="ChromaGLS" HintPath="$(ChromaGLSDll)" Publicize="true" />
     <Reference Include="IPA.Loader" HintPath="$(Managed)/IPA.Loader.dll" />
     <Reference Include="BSML" HintPath="$(BeatSaberDir)/Plugins/BSML.dll" />
+    <Reference Include="HMLib" HintPath="$(Managed)/HMLib.dll" Publicize="true" />
     <Reference Include="HMUI" HintPath="$(Managed)/HMUI.dll" />
     <Reference Include="BeatSaber.ViewSystem" HintPath="$(Managed)/BeatSaber.ViewSystem.dll" />
     <Reference Include="Main" HintPath="$(Managed)/Main.dll" />
@@ -20,6 +21,7 @@
     <Reference Include="UnityEngine.UI" HintPath="$(Managed)/UnityEngine.UI.dll" />
     <Reference Include="UnityEngine.CoreModule" HintPath="$(Managed)/UnityEngine.CoreModule.dll" />
     <Reference Include="UnityEngine.PhysicsModule" HintPath="$(Managed)/UnityEngine.PhysicsModule.dll" />
+    <Reference Include="VRUI" HintPath="$(Managed)/VRUI.dll" />
     <Reference Include="0Harmony" HintPath="$(BeatSaberDir)/Libs/0Harmony.dll" />
     <PackageReference Include="BepInEx.AssemblyPublicizer.MSBuild" Version="0.4.3" PrivateAssets="all" />
     <EmbeddedResource Include="manifest.json" LogicalName="ChromaGLS.LiveTests.manifest.json" />

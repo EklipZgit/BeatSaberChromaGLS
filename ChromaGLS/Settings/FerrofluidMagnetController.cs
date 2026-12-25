@@ -374,12 +374,12 @@ namespace ChromaGLS.Settings
 
         // One owned beam serves both dual-grab aiming and proximity fade, so the two never
         // double-draw and Beat Saber's own laser pointers stay untouched.
-        internal void UpdateSecondaryPointer(float leftTrigger, float rightTrigger, Vector4[] targets, int targetCount)
+        internal RaycastResult UpdateSecondaryPointer(float leftTrigger, float rightTrigger, Vector4[] targets, int targetCount)
         {
             if (!_hasControllers || !_vrPointer!.isActiveAndEnabled || !_eventSystem!.isActiveAndEnabled)
             {
                 HideSecondaryPointer();
-                return;
+                return default;
             }
 
             VRController selected = GetSelectedController(_vrPointer);
@@ -387,7 +387,7 @@ namespace ChromaGLS.Settings
             if (!other.active)
             {
                 HideSecondaryPointer();
-                return;
+                return default;
             }
 
             Transform pointer = ResolveVirtualPointerTransform(other);
@@ -396,11 +396,12 @@ namespace ChromaGLS.Settings
             if (opacity <= 0.0001f)
             {
                 HideSecondaryPointer();
-                return;
+                return default;
             }
 
+            bool hit = TryGetPointerState(other, out _, out RaycastResult hovering) && hovering.distance > 0f;
             if (!EnsureSecondaryBeam())
-                return;
+                return hovering;
 
             if (_secondaryBeamParent != pointer)
             {
@@ -409,10 +410,7 @@ namespace ChromaGLS.Settings
                 _secondaryBeamParent = pointer;
             }
 
-            float length = _vrPointer._defaultLaserPointerLength;
-            bool hit = TryGetPointerState(other, out _, out RaycastResult hovering) && hovering.distance > 0f;
-            if (hit)
-                length = hovering.distance;
+            float length = hit ? hovering.distance : _vrPointer._defaultLaserPointerLength;
 
             _secondaryBeamRoot!.transform.localPosition = new Vector3(0f, 0f, length * 0.5f);
             _secondaryBeamRoot.transform.localScale = new Vector3(_vrPointer._laserPointerWidth, _vrPointer._laserPointerWidth, length);
@@ -421,6 +419,8 @@ namespace ChromaGLS.Settings
             _secondaryBeamRenderer!.SetPropertyBlock(_secondaryBeamBlock);
             if (!_secondaryBeamRoot.activeSelf)
                 _secondaryBeamRoot.SetActive(true);
+
+            return hovering;
         }
 
         internal void HideSecondaryPointer()

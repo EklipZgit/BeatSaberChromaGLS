@@ -93,6 +93,15 @@ namespace ChromaGLS.Settings
             return latest.Position;
         }
 
+        internal void BlendToward(Vector3 target, float fraction)
+        {
+            for (int i = 0; i < _count; i += 1)
+            {
+                ref Vector3 position = ref _samples[(_start + i) % Capacity].Position;
+                position = Vector3.LerpUnclamped(position, target, fraction);
+            }
+        }
+
         internal void Translate(Vector3 delta)
         {
             for (int i = 0; i < _count; i += 1)

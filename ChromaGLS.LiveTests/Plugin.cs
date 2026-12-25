@@ -58,7 +58,7 @@ namespace ChromaGLS.LiveTests
 
     internal enum Scenario
     {
-        All, CenteredDrop, OffCornerDrop, Tilted3, Tilted9, HeldSlow, HeldFast, FloorRoll, WallRoll, CornerGrip,
+        All, CenteredDrop, OffCornerDrop, Tilted3, Tilted9, HeldSlow, HeldFast, FloorRoll, WallRoll, CornerGrip, GrabReposition, FastThrow, SphereWall, SecondaryMagnet, GripRecovery, HeldSweepContact,
     }
 
     [HarmonyPatch(typeof(FerrofluidGrabbable), nameof(FerrofluidGrabbable.SnapFloorContact))]
@@ -80,6 +80,33 @@ namespace ChromaGLS.LiveTests
     {
         private static void Postfix(FerrofluidGrabbable __instance, float stepSeconds)
             => LiveSuite.Active?.RecordAxis(__instance, stepSeconds);
+    }
+
+    [HarmonyPatch(typeof(VRController), nameof(VRController.triggerValue), MethodType.Getter)]
+    internal static class VirtualThrowTrigger
+    {
+        private static bool Prefix(VRController __instance, ref float __result)
+        {
+            LiveSuite suite = LiveSuite.Active;
+            if (suite == null || !suite.IsThrowController(__instance))
+                return true;
+
+            __result = suite.ThrowTriggerReleased ? 0f : 1f;
+            return false;
+        }
+    }
+
+    [HarmonyPatch(typeof(VRController), nameof(VRController.thumbstick), MethodType.Getter)]
+    internal static class VirtualThrowStick
+    {
+        private static bool Prefix(VRController __instance, ref Vector2 __result)
+        {
+            if (LiveSuite.Active?.IsThrowController(__instance) != true)
+                return true;
+
+            __result = Vector2.zero;
+            return false;
+        }
     }
 
     [DefaultExecutionOrder(31000)]
@@ -106,10 +133,22 @@ namespace ChromaGLS.LiveTests
         private bool failed;
         private bool spinRequested;
         private string phase;
+        private FerrofluidGrabbable wallSphere;
+        private SphereWallRun sphereWallRun;
+        private SecondaryMagnetProbe magnetProbe;
+        private readonly StringBuilder sphereWallTrace = new StringBuilder("case,t,dt,x,y,z,vx,vy,vz,wx,wy,wz,gap\n");
         private Scenario? requested;
         private float startAfter;
         private AxisMotion sweepMotion;
         private float sweepTime;
+        private VRController throwController;
+        private bool throwReleaseMeasured;
+        private Vector3 previousThrowPosition;
+        private float previousThrowTime;
+
+        internal bool ThrowTriggerReleased { get; private set; }
+
+        internal bool IsThrowController(VRController controller) => controller == throwController;
 
         internal static LiveSuite Active { get; private set; }
         private string Output { get; set; }
@@ -131,6 +170,7 @@ namespace ChromaGLS.LiveTests
 
         private void Update()
         {
+            magnetProbe?.Aim();
             if (cases != null || !requested.HasValue || Time.unscaledTime < startAfter)
                 return;
 
@@ -191,6 +231,31 @@ namespace ChromaGLS.LiveTests
             {
                 Finish(ex);
             }
+        }
+
+        private void LateUpdate()
+        {
+            magnetProbe?.Sample();
+            if (throwController == null || throwReleaseMeasured)
+                return;
+
+            if (!ThrowTriggerReleased)
+            {
+                previousThrowPosition = cube.transform.position;
+                previousThrowTime = Time.unscaledTime;
+                hand.position += Vector3.right * 0.55f;
+                ThrowTriggerReleased = true;
+                return;
+            }
+
+            Vector3 travel = cube.transform.position - previousThrowPosition;
+            float frameTime = Time.unscaledTime - previousThrowTime;
+            Vector3 expected = travel / frameTime;
+            Vector3 released = body.GetPointVelocity(body.position);
+            float velocityError = Vector3.Distance(released, expected);
+            Check(phase, !cube.IsHeld && travel.x >= 0.22f && velocityError <= 0.1f,
+                $"held={cube.IsHeld}, last-frame travel={travel.x:F3} m in {frameTime * 1000f:F2} ms, expected={expected.x:F2} m/s, released={released.x:F2} m/s, velocity error={velocityError:F3} m/s");
+            throwReleaseMeasured = true;
         }
 
         private IEnumerator RunCases()
@@ -362,6 +427,133 @@ namespace ChromaGLS.LiveTests
                 cube.Release();
             }
 
+            if (Includes(Scenario.GrabReposition))
+            {
+                phase = "Progressive grab correction";
+                StringBuilder corrections = new StringBuilder();
+                float physicsCurveError = 0f;
+                float renderCurveError = 0f;
+                foreach ((float gap, float fraction) in new[]
+                {
+                    (0.10f, 0f), (0.11f, 1f / 90f), (0.24f, 14f / 90f), (0.26f, 16f / 90f),
+                    (0.55f, 0.5f), (0.99f, 89f / 90f), (1f, 1f),
+                })
+                {
+                    BeginGrab(localTip, 1.0f);
+                    yield return null;
+
+                    Vector3 pivot = GetPivot();
+                    Vector3 expectedPivot = pivot + (Vector3.right * (gap * fraction));
+                    cube.RenderPhysicsPose(1f);
+                    hand.position = pivot + (Vector3.right * gap);
+                    cube.SampleGrabTarget(Time.unscaledDeltaTime, Time.unscaledTime);
+                    Vector3 correctedPivot = GetPivot();
+                    physicsCurveError = Mathf.Max(physicsCurveError, Vector3.Distance(correctedPivot, expectedPivot));
+                    renderCurveError = Mathf.Max(renderCurveError, Vector3.Distance(cube.transform.TransformPoint(localTip), expectedPivot));
+                    float actualFraction = (correctedPivot.x - pivot.x) / gap;
+                    corrections.Append(FormattableString.Invariant($"{gap * 100f:F0} cm={actualFraction:P1}, "));
+                    cube.Release();
+                }
+
+                Check(phase, physicsCurveError <= 0.0005f && renderCurveError <= 0.0005f,
+                    $"{corrections}max same-sample error: physics={physicsCurveError * 1000f:F2} mm, render={renderCurveError * 1000f:F2} mm");
+
+                phase = "Immediate grab reposition";
+                BeginGrab(localTip, 1.0f);
+                for (float t = 0; t < 0.25f; t += Time.fixedDeltaTime)
+                    yield return null;
+
+                Vector3 start = hand.position;
+                float physicsError = 0f;
+                float renderError = 0f;
+                float spinChange = 0f;
+                float velocityChange = 0f;
+                body.angularVelocity = Vector3.up * spin15;
+                foreach (Vector3 offset in new[] { Vector3.right, Vector3.forward, Vector3.left, Vector3.back })
+                {
+                    hand.position = start + (offset * 1.5f);
+                    Vector3 spin = body.angularVelocity;
+                    Vector3 velocity = body.linearVelocity;
+                    cube.SampleGrabTarget(Time.unscaledDeltaTime, Time.unscaledTime);
+                    physicsError = Mathf.Max(physicsError, Vector3.Distance(GetPivot(), hand.position));
+                    renderError = Mathf.Max(renderError, Vector3.Distance(cube.transform.TransformPoint(localTip), hand.position));
+                    cube.RenderPhysicsPose(0.5f);
+                    renderError = Mathf.Max(renderError, Vector3.Distance(cube.transform.TransformPoint(localTip), hand.position));
+                    spinChange = Mathf.Max(spinChange, (body.angularVelocity - spin).magnitude);
+                    velocityChange = Mathf.Max(velocityChange, (body.linearVelocity - velocity).magnitude);
+                    yield return null;
+                }
+
+                Vector3 beforeRelease = body.linearVelocity;
+                cube.Release();
+                float releaseChange = (body.linearVelocity - beforeRelease).magnitude;
+                Check(phase, physicsError <= 0.005f && renderError <= 0.005f && spinChange <= 0.02f
+                    && velocityChange <= 0.02f && releaseChange <= 0.02f,
+                    $"max same-sample physics error={physicsError:F3} m, rendered error={renderError:F3} m, spin change={spinChange:F3} rad/s, speed change={velocityChange:F3} m/s, release change={releaseChange:F3} m/s");
+            }
+
+            if (Includes(Scenario.FastThrow))
+            {
+                phase = "Fast throw";
+                BeginGrab(localTip, 1.0f);
+                for (float t = 0; t < 0.25f; t += Time.fixedDeltaTime)
+                    yield return null;
+
+                const float speed = 8f;
+                const float ramp = 0.16f;
+                Vector3 start = hand.position - (Vector3.right * 0.8f);
+                hand.position = start;
+                for (float t = 0; t < 0.3f; t += Time.fixedDeltaTime)
+                    yield return null;
+                float maximumError = 0f;
+                for (float t = Time.fixedDeltaTime; t <= ramp + 0.12f; t += Time.fixedDeltaTime)
+                {
+                    float distance = t < ramp ? speed * t * t / (2f * ramp) : speed * (t - (ramp * 0.5f));
+                    hand.position = start + (Vector3.right * distance);
+                    yield return null;
+                    if (t >= ramp)
+                        maximumError = Mathf.Max(maximumError, Vector3.Distance(GetPivot(), hand.position));
+                }
+
+                cube.ReleaseFromTrigger();
+                yield return null;
+                float releaseSpeed = body.linearVelocity.x;
+                Check(phase, floorHits == 0 && wallHits == 0 && maximumError <= 0.08f
+                    && releaseSpeed >= speed * 0.8f && releaseSpeed <= speed * 1.2f,
+                    $"input speed={speed:F1} m/s, release speed={releaseSpeed:F2} m/s, max hand error={maximumError:F3} m, floor hits={floorHits}, wall hits={wallHits}");
+
+                phase = "Trigger release frame";
+                BeginGrab(localTip, 1.0f);
+                for (float t = 0; t < 0.25f; t += Time.fixedDeltaTime)
+                    yield return null;
+
+                hand.gameObject.SetActive(false);
+                throwController = hand.gameObject.AddComponent<VRController>();
+                throwController.enabled = false;
+                throwController._viewAnchorTransform = hand;
+                hand.gameObject.SetActive(true);
+                ThrowTriggerReleased = false;
+                throwReleaseMeasured = false;
+                var manager = Object.FindAnyObjectByType<FerrofluidEnvironmentObjects.FerrofluidEnvironmentManager>();
+                if (!manager._grabOwnership.TryAcquire(throwController, cube))
+                    throw new InvalidOperationException("The virtual release controller could not claim the menu cube.");
+
+                try
+                {
+                    while (!throwReleaseMeasured)
+                        yield return null;
+                }
+                finally
+                {
+                    if (manager != null)
+                        manager._grabOwnership.ReleaseTarget(cube);
+                    if (cube != null && cube.IsHeld)
+                        cube.Release();
+                    Object.Destroy(throwController);
+                    throwController = null;
+                }
+            }
+
             for (int wall = 0; wall < 2; wall++)
             {
                 if (!Includes(wall == 0 ? Scenario.FloorRoll : Scenario.WallRoll))
@@ -393,6 +585,54 @@ namespace ChromaGLS.LiveTests
                 int contacts = wall == 0 ? floorHits : wallHits;
                 Check(phase, contacts > 0 && maximumTip > 45f && maximumRollSpeed > 1f,
                     $"slide=6 m/s, target contact samples={contacts}, max tip={maximumTip:F1} deg, max roll={maximumRollSpeed:F2} rad/s");
+            }
+
+            if (Includes(Scenario.GripRecovery))
+            {
+                using IEnumerator<float> recovery = RunGripRecoveryChecks();
+                while (recovery.MoveNext())
+                    yield return null;
+            }
+
+            if (Includes(Scenario.HeldSweepContact))
+            {
+                using IEnumerator<float> sweep = RunHeldSweepContact();
+                while (sweep.MoveNext())
+                    yield return null;
+            }
+
+            if (Includes(Scenario.SphereWall))
+            {
+                IEnumerator checks = RunSphereWallCases();
+                while (checks.MoveNext())
+                    yield return null;
+            }
+
+            if (Includes(Scenario.SecondaryMagnet))
+            {
+                phase = "Secondary virtual pointer magnet";
+                Place(floorCenter, Quaternion.identity, 2.5f, Vector3.zero, Vector3.zero);
+                var manager = Object.FindAnyObjectByType<FerrofluidEnvironmentObjects.FerrofluidEnvironmentManager>();
+                magnetProbe = new SecondaryMagnetProbe(
+                    manager._grabInput,
+                    cube.GetComponent<FerrofluidPrimitiveEffect>(),
+                    cube._enclosure.RearNormal);
+                try
+                {
+                    for (float time = 0f; time < 0.45f; time += Time.fixedDeltaTime)
+                    {
+                        body.AddForce(Vector3.up * FerrofluidGrabPhysics.GravityMagnitude, ForceMode.Acceleration);
+                        yield return null;
+                    }
+
+                    Check(phase, magnetProbe.Hits > 0 && magnetProbe.Strength > 0.75f && magnetProbe.Error < 0.05f,
+                        $"ray hits={magnetProbe.Hits}, secondary field strength={magnetProbe.Strength:F3}, field-to-hit distance={magnetProbe.Error:F3} m");
+                }
+                finally
+                {
+                    magnetProbe.Restore();
+                    magnetProbe = null;
+                }
             }
 
             if (!Includes(Scenario.CornerGrip))
@@ -443,10 +683,341 @@ namespace ChromaGLS.LiveTests
             }
         }
 
+        private IEnumerator<float> RunGripRecoveryChecks()
+        {
+            Transform secondHand = new GameObject("Live test second grip").transform;
+            secondHand.SetParent(transform);
+            try
+            {
+                Vector3 oppositeTip = new Vector3(-localTip.x, localTip.y, localTip.z);
+                foreach (bool promote in new[] { false, true })
+                {
+                    phase = promote ? "Promoted grip recovery" : "Primary grip recovery";
+                    BeginGrab(localTip, 1.2f);
+                    for (float time = 0f; time < 0.12f; time += Time.fixedDeltaTime)
+                        yield return time;
+
+                    secondHand.position = cube.transform.TransformPoint(oppositeTip);
+                    cube.Acquire(secondHand, secondHand.position);
+                    Vector3 primaryTarget = cube._grabOffset;
+                    Vector3 secondaryTarget = secondHand.InverseTransformPoint(cube.transform.TransformPoint(oppositeTip));
+                    secondHand.position += (secondHand.position - hand.position).normalized * 0.45f;
+                    for (float time = 0f; time < 0.25f; time += Time.fixedDeltaTime)
+                        yield return time;
+
+                    Vector3 original = promote ? secondaryTarget : primaryTarget;
+                    Vector3 velocity = body.linearVelocity;
+                    Vector3 spin = body.angularVelocity;
+                    cube.ReleaseGrip(promote ? hand : secondHand);
+                    float imposedKick = (body.linearVelocity - velocity).magnitude + (body.angularVelocity - spin).magnitude;
+                    float initial = Vector3.Distance(cube._grabOffset, original);
+                    for (float time = 0f; time < 0.05f; time += Time.fixedDeltaTime)
+                        yield return time;
+                    float early = Vector3.Distance(cube._grabOffset, original);
+                    for (float time = 0f; time < 0.24f; time += Time.fixedDeltaTime)
+                        yield return time;
+
+                    float settled = Vector3.Distance(cube._grabOffset, original);
+                    Vector3 grabbed = cube.transform.TransformPoint(promote ? oppositeTip : localTip);
+                    Vector3 cursor = (promote ? secondHand : hand).TransformPoint(original);
+                    float gripError = Vector3.Distance(grabbed, cursor);
+                    Check(phase, initial > 0.12f && early >= initial * 0.65f && settled < 0.007f
+                        && gripError < 0.08f && imposedKick < 0.001f,
+                        $"local offset initially={initial:F3} m, early={early:F3} m, settled={settled:F3} m, actual grip error={gripError:F3} m, release impulse={imposedKick:F3}");
+                    cube.Release();
+                }
+
+                phase = "Fast spinning acquisition recovery";
+                Place(floorCenter, Quaternion.identity, 1.5f, Vector3.zero, Vector3.zero);
+                yield return 0f;
+                cube.RenderPhysicsPose(1f);
+                hand.position = cube.transform.TransformPoint(localTip);
+                body.rotation = Quaternion.AngleAxis(80f, Vector3.up);
+                Vector3 angularVelocity = Vector3.up * (15f * 2f * Mathf.PI);
+                body.angularVelocity = angularVelocity;
+                cube.Acquire(hand, hand.position);
+                float offset = cube._grabOffset.magnitude;
+                float spinChange = (body.angularVelocity - angularVelocity).magnitude;
+                for (float time = 0f; time < 0.30f; time += Time.fixedDeltaTime)
+                    yield return time;
+
+                Check(phase, offset > 0.1f && cube._grabOffset.magnitude < 0.007f && spinChange < 0.01f,
+                    $"initial offset={offset:F3} m, settled offset={cube._grabOffset.magnitude:F3} m, acquisition spin change={spinChange:F3} rad/s");
+                cube.Release();
+            }
+            finally
+            {
+                if (cube != null && cube.IsHeld)
+                    cube.Release();
+                Object.Destroy(secondHand.gameObject);
+            }
+        }
+
+        private IEnumerator<float> RunHeldSweepContact()
+        {
+            FerrofluidGrabbable sphere = FindMenuSphere();
+            Rigidbody struck = sphere.PhysicsBody;
+            Vector3 originalPosition = struck.position;
+            Quaternion originalRotation = struck.rotation;
+            Vector3 originalVelocity = struck.linearVelocity;
+            Vector3 originalSpin = struck.angularVelocity;
+            bool originalColliderEnabled = sphere.BodyCollider.enabled;
+            try
+            {
+                Vector3 top = new Vector3(0f, localTip.y, 0f);
+                foreach (bool grounded in new[] { false, true })
+                {
+                    phase = grounded ? "Held sweep into a grounded sphere" : "Held sweep contact and spike inertia";
+                    Place(floorCenter + (Vector3.left * 1.05f), Quaternion.identity, grounded ? 0.002f : 1.1f, Vector3.zero, Vector3.zero);
+                    yield return 0f;
+                    cube.RenderPhysicsPose(1f);
+                    hand.position = cube.transform.TransformPoint(top);
+                    cube.AcquirePivot(hand, top);
+                    Vector3 start = body.position;
+                    float radius = sphere.GrabShape.Radius;
+                    float separation = grounded ? cube.GrabShape.HalfExtents.x + radius + 0.05f : 1.0f;
+                    Vector3 targetStart = start + (Vector3.right * separation);
+                    if (grounded)
+                        targetStart.y = floorY + radius;
+
+                    struck.position = targetStart;
+                    struck.rotation = Quaternion.identity;
+                    struck.linearVelocity = Vector3.zero;
+                    struck.angularVelocity = Vector3.zero;
+                    struck.WakeUp();
+                    sphere.BodyCollider.enabled = true;
+                    cube.TryTakeSurfaceImpulse(out _, out _);
+                    // Use both a complete crossing and a partial correction against a resting body.
+                    hand.position += Vector3.right * (grounded ? 0.43f : 2.1f);
+                    float sampleInterval = Time.fixedDeltaTime;
+                    cube.SampleGrabTarget(sampleInterval, cube._grabSampleTime + sampleInterval);
+                    float travel = body.position.x - start.x;
+                    float expectedSpeed = travel / sampleInterval;
+                    yield return 0f;
+                    float spikeSpeed = cube.SurfaceBodyVelocity.x;
+                    cube.TryTakeSurfaceImpulse(out Vector3 fluidKick, out _);
+                    float targetSpeed = struck.linearVelocity.x;
+                    Check(phase, travel > (grounded ? 0.14f : 2.0f) && targetSpeed >= expectedSpeed * 0.80f
+                        && targetSpeed <= expectedSpeed * 1.15f && spikeSpeed > 0.5f && fluidKick.x < -0.25f,
+                        $"source travel={travel:F3} m, sweep speed={expectedSpeed:F2} m/s, sphere speed={targetSpeed:F2} m/s, fluid motion={spikeSpeed:F2} m/s, fluid kick={fluidKick.x:F2} m/s");
+                    cube.Release();
+                }
+            }
+            finally
+            {
+                if (cube.IsHeld)
+                    cube.Release();
+                sphere.BodyCollider.enabled = originalColliderEnabled;
+                struck.position = originalPosition;
+                struck.rotation = originalRotation;
+                struck.linearVelocity = originalVelocity;
+                struck.angularVelocity = originalSpin;
+            }
+        }
+
+        private FerrofluidGrabbable FindMenuSphere()
+        {
+            foreach (FerrofluidGrabbable candidate in Object.FindObjectsByType<FerrofluidGrabbable>(FindObjectsSortMode.None))
+            {
+                if (candidate._world == cube._world && candidate.name == "ChromaGLS Ferrofluid Sphere")
+                    return candidate;
+            }
+
+            throw new InvalidOperationException("Enable the menu ferrofluid sphere for the live sphere scenarios.");
+        }
+
+        private sealed class SecondaryMagnetProbe
+        {
+            private readonly FerrofluidMagnetController input;
+            private readonly FerrofluidPrimitiveEffect effect;
+            private readonly VRController controller;
+            private readonly Transform pointer;
+            private readonly Quaternion aimRotation;
+            private Pose savedPose;
+            private bool posed;
+
+            internal SecondaryMagnetProbe(FerrofluidMagnetController input, FerrofluidPrimitiveEffect effect, Vector3 aim)
+            {
+                this.input = input;
+                this.effect = effect;
+                VRController selected = FerrofluidMagnetController.GetSelectedController(input._vrPointer);
+                controller = selected == input.LeftController ? input.RightController : input.LeftController;
+                pointer = FerrofluidMagnetController.GetAttachTransform(controller);
+                aimRotation = Quaternion.LookRotation(aim, Vector3.up);
+            }
+
+            internal int Hits;
+            internal float Strength;
+            internal float Error;
+
+            internal void Aim()
+            {
+                savedPose = new Pose(pointer.position, pointer.rotation);
+                posed = true;
+                Vector3 position = effect.transform.position + (aimRotation * new Vector3(0.09f, 0f, -1.25f));
+                pointer.SetPositionAndRotation(position, aimRotation);
+            }
+
+            internal void Sample()
+            {
+                try
+                {
+                    if (!posed || !input.TryGetPointerState(controller, out _, out var hit) || hit.gameObject != effect.gameObject)
+                        return;
+
+                    Hits++;
+                    Material material = effect._simulation._surfaceMaterial;
+                    Strength = material.GetFloat("_SecondaryMagneticFieldStrength");
+                    Vector3 field = material.GetVector("_SecondaryMagneticFieldPosition");
+                    Error = Vector3.Distance(field, hit.worldPosition);
+                }
+                finally
+                {
+                    Restore();
+                }
+            }
+
+            internal void Restore()
+            {
+                if (!posed)
+                    return;
+
+                pointer.SetPositionAndRotation(savedPose.position, savedPose.rotation);
+                posed = false;
+            }
+        }
+
+        private IEnumerator RunSphereWallCases()
+        {
+            wallSphere = FindMenuSphere();
+
+            Rigidbody sphereBody = wallSphere.PhysicsBody;
+            Vector3 savedPosition = sphereBody.position;
+            Quaternion savedRotation = sphereBody.rotation;
+            Vector3 savedVelocity = sphereBody.linearVelocity;
+            Vector3 savedSpin = sphereBody.angularVelocity;
+            bool colliderEnabled = wallSphere.BodyCollider.enabled;
+            wallSphere.BodyCollider.enabled = true;
+            cube.BodyCollider.enabled = false;
+            try
+            {
+                float radius = wallSphere._grabShape.Radius;
+                var enclosure = wallSphere._enclosure;
+                foreach ((string label, float radialSpeed, float sideSpeed, float extraRoll, float yaw, float wallLoad, float angle) in new[]
+                {
+                    ("Sphere slow wall roll", 0.22f, 0f, 0f, 0f, 0f, 11f),
+                    ("Sphere slow oblique wall roll", 0.09f, 0.45f, 0f, 0f, 0f, 11f),
+                    ("Sphere spinning wall bump", 0.22f, 0f, 40f, 80f, 0f, 11f),
+                    ("Sphere spinning oblique wall bump", 0.09f, 0.45f, 0f, -120f, 0.7f, 89f),
+                })
+                {
+                    phase = label;
+                    Vector3 outward = Quaternion.AngleAxis(angle, Vector3.up) * enclosure.RearNormal;
+                    Vector3 tangent = Vector3.Cross(Vector3.up, outward);
+                    Vector3 position = floorCenter + (outward * (enclosure.Radius - radius - 0.004f));
+                    position.y = enclosure.FloorY + radius;
+                    Vector3 velocity = (outward * radialSpeed) + (tangent * sideSpeed);
+                    Vector3 spin = (Vector3.Cross(Vector3.up, velocity) / radius)
+                        + (tangent * extraRoll) + (Vector3.up * yaw);
+                    sphereBody.position = position;
+                    sphereBody.rotation = Quaternion.identity;
+                    sphereBody.linearVelocity = velocity;
+                    sphereBody.angularVelocity = spin;
+                    sphereBody.WakeUp();
+                    sphereWallRun = new SphereWallRun(enclosure, radius, position, velocity);
+                    for (float time = 0f; time < 0.6f; time += Time.fixedDeltaTime)
+                    {
+                        if (wallLoad > 0f)
+                            sphereBody.AddForce(outward * wallLoad, ForceMode.Acceleration);
+                        yield return null;
+                    }
+
+                    SphereWallRun result = sphereWallRun;
+                    sphereWallRun = null;
+                    Check(phase, result.FloorContacts > 0 && result.WallContacts > 0
+                        && result.Penetration <= 0.003f && result.PositionCorrection <= 0.008f
+                        && result.InitialRebound <= 0.13f && result.InitialSideKick <= 0.085f,
+                        $"floor/wall contacts={result.FloorContacts}/{result.WallContacts}, penetration={result.Penetration * 1000f:F2} mm, position correction={result.PositionCorrection * 1000f:F2} mm, initial rebound={result.InitialRebound:F3} m/s, sideways kick={result.InitialSideKick:F3} m/s, peak speed={result.PeakSpeed:F2} m/s");
+                }
+            }
+            finally
+            {
+                sphereWallRun = null;
+                wallSphere.BodyCollider.enabled = colliderEnabled;
+                cube.BodyCollider.enabled = true;
+                sphereBody.position = savedPosition;
+                sphereBody.rotation = savedRotation;
+                sphereBody.linearVelocity = savedVelocity;
+                sphereBody.angularVelocity = savedSpin;
+                wallSphere = null;
+            }
+        }
+
+        private sealed class SphereWallRun
+        {
+            private readonly FerrofluidGrabEnclosure enclosure;
+            private readonly float radius;
+            private Vector3 previousPosition;
+            private Vector3 previousVelocity;
+            private float elapsed;
+            private float firstWallTime = float.PositiveInfinity;
+
+            internal SphereWallRun(FerrofluidGrabEnclosure enclosure, float radius, Vector3 position, Vector3 velocity)
+            {
+                this.enclosure = enclosure;
+                this.radius = radius;
+                previousPosition = position;
+                previousVelocity = velocity;
+            }
+
+            internal int WallContacts;
+            internal int FloorContacts;
+            internal float Penetration;
+            internal float PositionCorrection;
+            internal float PeakSpeed;
+            internal float InitialRebound;
+            internal float InitialSideKick;
+
+            internal void Sample(string label, Rigidbody sphere, float dt, StringBuilder trace)
+            {
+                Vector3 position = sphere.position;
+                Vector3 velocity = sphere.linearVelocity;
+                FerrofluidGrabPhysics.EvaluateSphereEnclosureWallContact(enclosure, position, radius, out _, out Vector3 inward, out float gap);
+                Vector3 correction = position - previousPosition - ((previousVelocity + velocity) * (0.5f * dt));
+                Penetration = Mathf.Max(Penetration, -gap);
+                PositionCorrection = Mathf.Max(PositionCorrection, correction.magnitude);
+                PeakSpeed = Mathf.Max(PeakSpeed, velocity.magnitude);
+                elapsed += dt;
+                if (WallContacts > 0)
+                {
+                    firstWallTime = Mathf.Min(firstWallTime, elapsed);
+                    if (elapsed - firstWallTime <= 0.05f)
+                    {
+                        Vector3 tangent = Vector3.Cross(Vector3.up, inward);
+                        InitialRebound = Mathf.Max(InitialRebound, Vector3.Dot(velocity, inward));
+                        InitialSideKick = Mathf.Max(InitialSideKick, Mathf.Abs(Vector3.Dot(velocity - previousVelocity, tangent)));
+                    }
+                }
+
+                if (trace != null)
+                {
+                    Vector3 spin = sphere.angularVelocity;
+                    trace.AppendLine(FormattableString.Invariant(
+                        $"{label},{elapsed:R},{dt:R},{position.x:R},{position.y:R},{position.z:R},{velocity.x:R},{velocity.y:R},{velocity.z:R},{spin.x:R},{spin.y:R},{spin.z:R},{gap:R}"));
+                }
+
+                previousPosition = position;
+                previousVelocity = velocity;
+            }
+        }
+
         private bool Includes(Scenario scenario) => requested == Scenario.All || requested == scenario;
 
         internal void RecordAxis(FerrofluidGrabbable grabbable, float dt)
         {
+            if (sphereWallRun != null && grabbable == wallSphere)
+                sphereWallRun.Sample(phase, grabbable.PhysicsBody, dt, Output != null ? sphereWallTrace : null);
+
             if (grabbable != cube || sweepMotion == null)
                 return;
             Vector3 spin = body.angularVelocity;
@@ -455,6 +1026,9 @@ namespace ChromaGLS.LiveTests
             if (Output != null)
                 axisTrace.AppendLine(FormattableString.Invariant($"{phase},{sweepTime:R},{dt:R},{spin.x:R},{spin.y:R},{spin.z:R}"));
         }
+
+        private Vector3 GetPivot()
+            => body.position + (body.rotation * Vector3.Scale(localTip, body.transform.lossyScale));
 
         private void BeginGrab(Vector3 localAnchor, float clearance = 0.25f)
         {
@@ -516,9 +1090,19 @@ namespace ChromaGLS.LiveTests
 
         internal void RecordContact(FerrofluidGrabbable grabbable, Collision collision)
         {
+            int id = collision.collider.GetInstanceID();
+            if (sphereWallRun != null && grabbable == wallSphere)
+            {
+                if (id == floorId)
+                    sphereWallRun.FloorContacts += collision.contactCount;
+                else if (id == wallId)
+                    sphereWallRun.WallContacts += collision.contactCount;
+
+                return;
+            }
+
             if (grabbable != cube || phase == null)
                 return;
-            int id = collision.collider.GetInstanceID();
             for (int i = 0; i < collision.contactCount; i++)
             {
                 ContactPoint contact = collision.GetContact(i);
@@ -608,6 +1192,7 @@ namespace ChromaGLS.LiveTests
                 return;
             }
             File.WriteAllText(Path.Combine(Output, "physics.csv"), trace.ToString());
+            File.WriteAllText(Path.Combine(Output, "sphere-wall.csv"), sphereWallTrace.ToString());
             File.WriteAllText(Path.Combine(Output, "sweep-axis.csv"), axisTrace.ToString());
             File.WriteAllText(Path.Combine(Output, "result.tsv"), results.ToString());
             enabled = false;

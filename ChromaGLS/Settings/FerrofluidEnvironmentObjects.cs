@@ -817,6 +817,7 @@ namespace ChromaGLS.Settings
             private FerrofluidPrimitiveEffect? _sphere;
             private FerrofluidPrimitiveEffect? _fluidCube;
             private FerrofluidPrimitiveEffect? _fluidSphere;
+            private FerrofluidPrimitiveEffect? _secondaryMagnetTarget;
             private bool _cubeCreationFailed;
             private bool _sphereCreationFailed;
             private bool _fluidCubeCreationFailed;
@@ -1098,21 +1099,20 @@ namespace ChromaGLS.Settings
                 GatherSecondaryPointerTarget(_sphere, ref targetCount);
                 GatherSecondaryPointerTarget(_fluidCube, ref targetCount);
                 GatherSecondaryPointerTarget(_fluidSphere, ref targetCount);
-                _grabInput.UpdateSecondaryPointer(leftTrigger, rightTrigger, _secondaryPointerTargets, targetCount);
+                RaycastResult secondaryHit = _grabInput.UpdateSecondaryPointer(leftTrigger, rightTrigger, _secondaryPointerTargets, targetCount);
+                FerrofluidPrimitiveEffect? secondaryTarget = (secondaryHit.module as FerrofluidPrimitiveRaycaster)?.Effect;
+                if (_secondaryMagnetTarget != null && _secondaryMagnetTarget != secondaryTarget)
+                    _secondaryMagnetTarget.SecondaryPointerTarget = null;
+
+                _secondaryMagnetTarget = secondaryTarget;
+                if (secondaryTarget != null)
+                    secondaryTarget.SecondaryPointerTarget = secondaryHit.worldPosition;
+
                 ApplyMagnetHeightAmplification(_cube != null ? _cube.Grabbable : null, hovered, controller, trigger);
                 ApplyMagnetHeightAmplification(_sphere != null ? _sphere.Grabbable : null, hovered, controller, trigger);
                 ApplyMagnetHeightAmplification(_fluidCube != null ? _fluidCube.Grabbable : null, hovered, controller, trigger);
                 ApplyMagnetHeightAmplification(_fluidSphere != null ? _fluidSphere.Grabbable : null, hovered, controller, trigger);
                 float sampleTime = Time.unscaledTime;
-                ReleaseDroppedGrip(_cube != null ? _cube.Grabbable : null);
-                ReleaseDroppedGrip(_sphere != null ? _sphere.Grabbable : null);
-                ReleaseDroppedGrip(_fluidCube != null ? _fluidCube.Grabbable : null);
-                ReleaseDroppedGrip(_fluidSphere != null ? _fluidSphere.Grabbable : null);
-                Vector3 playerRight = _grabInput.EvaluatePlayerRight();
-                ApplyControllerInput(_cube != null ? _cube.Grabbable : null, hovered, controller, playerRight);
-                ApplyControllerInput(_sphere != null ? _sphere.Grabbable : null, hovered, controller, playerRight);
-                ApplyControllerInput(_fluidCube != null ? _fluidCube.Grabbable : null, hovered, controller, playerRight);
-                ApplyControllerInput(_fluidSphere != null ? _fluidSphere.Grabbable : null, hovered, controller, playerRight);
                 if (_cube != null && _cube.Grabbable != null)
                     _cube.Grabbable.SampleGrabTarget(Time.unscaledDeltaTime, sampleTime);
 
@@ -1122,6 +1122,16 @@ namespace ChromaGLS.Settings
                     _fluidCube.Grabbable.SampleGrabTarget(Time.unscaledDeltaTime, sampleTime);
                 if (_fluidSphere != null && _fluidSphere.Grabbable != null)
                     _fluidSphere.Grabbable.SampleGrabTarget(Time.unscaledDeltaTime, sampleTime);
+
+                ReleaseDroppedGrip(_cube != null ? _cube.Grabbable : null);
+                ReleaseDroppedGrip(_sphere != null ? _sphere.Grabbable : null);
+                ReleaseDroppedGrip(_fluidCube != null ? _fluidCube.Grabbable : null);
+                ReleaseDroppedGrip(_fluidSphere != null ? _fluidSphere.Grabbable : null);
+                Vector3 playerRight = _grabInput.EvaluatePlayerRight();
+                ApplyControllerInput(_cube != null ? _cube.Grabbable : null, hovered, controller, playerRight);
+                ApplyControllerInput(_sphere != null ? _sphere.Grabbable : null, hovered, controller, playerRight);
+                ApplyControllerInput(_fluidCube != null ? _fluidCube.Grabbable : null, hovered, controller, playerRight);
+                ApplyControllerInput(_fluidSphere != null ? _fluidSphere.Grabbable : null, hovered, controller, playerRight);
             }
 
             // The acquisition decision one hand's trigger crossing makes against its own hovered
@@ -1222,11 +1232,15 @@ namespace ChromaGLS.Settings
                     && (!primary.active || FerrofluidGrabPhysics.ShouldReleaseGrab(primary.triggerValue));
                 bool releaseSecondary = secondary != null
                     && (!secondary.active || FerrofluidGrabPhysics.ShouldReleaseGrab(secondary.triggerValue));
-                if (releasePrimary && releaseSecondary)
+                if (releasePrimary && (secondary == null || releaseSecondary))
                 {
-                    // Neither grip survives, so do not promote or rebase one just to release it.
+                    // A disconnected hand drops the object with its existing physics velocity.
                     _grabOwnership.ReleaseTarget(grabbable);
-                    grabbable.Release();
+                    if (primary!.active || (secondary != null && secondary.active))
+                        grabbable.ReleaseFromTrigger();
+                    else
+                        grabbable.Release();
+
                     return;
                 }
 
@@ -1578,6 +1592,8 @@ namespace ChromaGLS.Settings
 
         internal FerrofluidGrabbable? Grabbable { get; set; }
 
+        internal Vector3? SecondaryPointerTarget { get; set; }
+
         internal float OuterSphereRadius => Grabbable != null
             ? Grabbable.BoundingRadius
             : _shape == FerrofluidSurfaceShape.Sphere
@@ -1752,7 +1768,9 @@ namespace ChromaGLS.Settings
             float strengthBlend = 1f - Mathf.Exp(-deltaTime / 0.1f);
             _magneticFieldStrength = Mathf.Lerp(_magneticFieldStrength, hasRay ? targetStrength : 0f, strengthBlend);
 
-            bool hasHand = _magnetController.TryGetInactiveHandPosition(out Vector3 handTarget);
+            bool hasSecondaryAim = SecondaryPointerTarget.HasValue;
+            Vector3 handTarget = SecondaryPointerTarget.GetValueOrDefault();
+            bool hasHand = hasSecondaryAim || _magnetController.TryGetInactiveHandPosition(out handTarget);
             if (hasHand)
             {
                 if (!_hasHand)
@@ -1766,7 +1784,9 @@ namespace ChromaGLS.Settings
 
             Vector3 handMagnetPosition = _handPosition;
             float handTargetStrength = 0f;
-            if (_hasHand)
+            if (hasSecondaryAim)
+                MapPointer(_handPosition, out _, out handTargetStrength, out handMagnetPosition);
+            else if (_hasHand)
                 MapHand(_handPosition, out handTargetStrength, out handMagnetPosition);
 
             _handStrength = Mathf.Lerp(_handStrength, hasHand ? handTargetStrength : 0f, strengthBlend);

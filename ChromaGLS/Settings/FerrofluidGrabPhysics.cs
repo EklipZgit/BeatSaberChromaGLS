@@ -922,18 +922,6 @@ namespace ChromaGLS.Settings
             return Vector3.Cross(lever, force);
         }
 
-        internal static Vector3 EvaluateGrabPointVelocity(Vector3 velocity, Vector3 gap, float deltaTime)
-        {
-            float distance = gap.magnitude;
-            if (distance == 0f)
-                return Vector3.zero;
-
-            Vector3 direction = gap / distance;
-            float forwardSpeed = Mathf.Max(0f, Vector3.Dot(velocity, direction));
-            float speed = Mathf.Min(distance / deltaTime, forwardSpeed + (MaximumGrabAcceleration * deltaTime));
-            return direction * speed;
-        }
-
         internal static void CaptureGrabOffset(
             Vector3 attachPosition,
             Quaternion attachRotation,

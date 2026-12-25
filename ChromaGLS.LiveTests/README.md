@@ -6,7 +6,7 @@ From the BeatSaberChromaGLS root, close Beat Saber and run:
 pwsh ./RunLiveGameTests.ps1
 ```
 
-The runner builds Release-1.44.1, loads it alongside a separate BSIPA test DLL, and starts the actual game in FPFC. It verifies that the game reports 1.44.1, waits for the enabled menu ferrofluid cube to spawn, and drives the game's own rigidbody, grab joint, floor, and enclosure wall. Enable ChromaGLS and its ferrofluid cube in the selected install beforehand. The game exits after the checks or at the runner's timeout. The runner removes its companion and restores the original ChromaGLS DLL by hash. It leaves the selected native player in place.
+The runner builds Release-1.44.1, loads it alongside a separate BSIPA test DLL, and starts the actual game in FPFC. It verifies that the game reports 1.44.1, waits for the enabled menu ferrofluid cube to spawn, and drives the game's own rigidbody, grab joint, floor, and enclosure wall. Enable ChromaGLS, the ferrofluid cube, and the ferrofluid sphere in the selected install beforehand. The game exits after the checks or at the runner's timeout. When finished, the runner unconditionally removes `ChromaGLS.LiveTests.*` from both `Plugins` and `IPA/Pending/Plugins`, and restores the original ChromaGLS DLL by hash. It leaves the selected native player in place.
 
 `-UseInstalledPlugin` checks the exact installed DLL, including a Debug/tweaks build. `-BuildOnly` compiles without opening the game. `-GameDirectory` overrides `BEATSABER_1_44_1`. This suite is separate from `RunAllTests.ps1` and the Editor tests.
 
@@ -16,9 +16,9 @@ For interactive replays, install the companion while Beat Saber is closed:
 pwsh ./RunLiveGameTests.ps1 -InstallMenu -UseInstalledPlugin
 ```
 
-Start Beat Saber and open **Ferrofluid scenarios** in the main mod menu. Choose a scenario to close the panel and run it on the live menu cube. Each button uses the same setup as the automated suite. Enable the ferrofluid cube first. Remove `ChromaGLS.LiveTests.dll` from the game's `Plugins` folder while the game is closed to remove the menu. A subsequent automated run temporarily swaps the companion and restores an installed copy afterward.
+Start Beat Saber and open **Ferrofluid scenarios** in the main mod menu. Choose a scenario to close the panel and run it on the live menu cube. Each button uses the same setup as the automated suite. Enable the ferrofluid cube first. Remove `ChromaGLS.LiveTests.dll` from the game's `Plugins` folder while the game is closed to remove the menu. A subsequent automated run temporarily installs the companion and unconditionally removes `ChromaGLS.LiveTests.*` from both `Plugins` and `IPA/Pending/Plugins` when finished.
 
-The held scenarios use the production joint and stick torque, then let the native scene advance between measurements. The tilted drops seed 3° and 9° release poses with zero horizontal speed. The wall setup supplies inward acceleration and offsets gravity so a downward fall cannot count as rolling in the direction of the slide. The companion temporarily isolates the test cube, production floor, and production wall from the other toys, menu props, and FPFC head. It records physics state at fixed ticks and real collision points close to the surface.
+The held lateral sweeps use the production joint and stick torque, then let the native scene advance between measurements. The tilted drops seed 3° and 9° release poses with zero horizontal speed. The wall setup supplies inward acceleration and offsets gravity so a downward fall cannot count as rolling in the direction of the slide. The companion temporarily isolates the test cube, production floor, and production wall from the other toys, menu props, and FPFC head. It records physics state at fixed ticks and real collision points close to the surface.
 
 | Scenario | What the assertion checks |
 |---|---|
@@ -26,6 +26,10 @@ The held scenarios use the production joint and stick torque, then let the nativ
 | Grab 1 cm off the corner | The hanging cube develops an off-diagonal spin in air. Floor contact reduces the alignment error and late tip excursion while spin continues. |
 | 3° and 9° tilted releases at 20 RPS | Each heading sweeps coherently at a plausible fraction of the fast-top prediction. Each ground tip travels centimeters in both windows and changes direction. |
 | Held 15 RPS lateral sweeps | The actual grab joint follows slow and fast side-to-side motion. It stays airborne and the axis stays within the reference's deflection, turn-rate, and total travel limits. |
+| Grab reposition | The physical and visible grab points close a rising fraction of the gap from 10 cm to 1 m. Large right-angle jumps reach the target immediately while the spinning body retains both velocities. |
+| Fast throw | The grab follows an accelerated 8 m/s sweep. A virtual controller then moves and drops its trigger in a single frame. The game must apply the held position update and launch at the measured frame-to-frame velocity. |
+| Grip recovery | Both release orders and a fast spinning acquisition return the grabbed point to the cursor over about a quarter second. Dropping one hand keeps the cube's immediate motion. |
+| Held sweep contact | A held cube crosses a free sphere between physics samples and sweeps into a sphere on the floor. The sphere receives the sweep speed and the cube's surface receives a backward impulse. |
 | Flat slide at 6 m/s | On the floor and on the loaded wall, the cube develops roll speed and tips past 45° before hitting the other support. These are gameplay expectations for the current materials. |
 | Corner grip setting | The production contact-configuration path receives two slider values, and both effective corner friction and horizontal response are measured. BSML interaction requires a separate UI check. |
 

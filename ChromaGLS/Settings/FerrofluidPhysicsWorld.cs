@@ -14,6 +14,7 @@ namespace ChromaGLS.Settings
         private readonly Scene _scene;
         private readonly PhysicsScene _physicsScene;
         private readonly FerrofluidGrabbable?[] _bodies = new FerrofluidGrabbable?[MaximumBodyCount];
+        private readonly RaycastHit[] _grabSweepHits = new RaycastHit[32];
         private readonly List<PhysicsRaycasterWithCache> _trackedRaycasters = new(4);
         private int _bodyCount;
         private bool _disposed;
@@ -108,6 +109,43 @@ namespace ChromaGLS.Settings
             _noteContacts = contacts;
         }
 
+        internal void TransferGrabSweep(
+            FerrofluidGrabbable source,
+            Vector3 start,
+            Vector3 displacement,
+            Vector3 velocity,
+            float frameSeconds)
+        {
+            if (_bodyCount < 2)
+                return;
+
+            float distance = displacement.magnitude;
+            Vector3 direction = displacement / distance;
+            FerrofluidGrabShape shape = source.GrabShape;
+            const int mask = 1 << FerrofluidGrabPhysics.EnclosureLayer;
+            int hits = shape.IsSphere
+                ? _physicsScene.SphereCast(start, shape.Radius, direction, _grabSweepHits, distance, mask, QueryTriggerInteraction.Ignore)
+                : _physicsScene.BoxCast(start, shape.HalfExtents, direction, _grabSweepHits, source.PhysicsBody.rotation, distance, mask, QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < hits; i++)
+            {
+                RaycastHit hit = _grabSweepHits[i];
+                Collider collider = hit.collider;
+                if (hit.distance <= 0f || collider.attachedRigidbody == null || collider == source.BodyCollider)
+                    continue;
+
+                for (int b = 0; b < _bodyCount; b++)
+                {
+                    FerrofluidGrabbable target = _bodies[b]!;
+                    if (target.BodyCollider != collider)
+                        continue;
+
+                    float remainingSeconds = frameSeconds * (1f - (hit.distance / distance));
+                    target.ApplyGrabSweepContact(hit.point, -hit.normal, velocity, remainingSeconds);
+                    break;
+                }
+            }
+        }
+
         internal void Step(float deltaTime, float unscaledDeltaTime, float sampleTime)
         {
             if (_bodyCount == 0)
@@ -157,11 +195,11 @@ namespace ChromaGLS.Settings
                     float subSampleTime = stepStart + (subUnscaledDt * (i + 1));
                     for (int b = 0; b < _bodyCount; b++)
                     {
-#if FERROFLUID_TWEAKS && V1_44_1
+#if FERROFLUID_CUBE_REPLAY && FERROFLUID_TWEAKS && V1_44_1
                         _bodies[b]!.BeginCubeReplayStep(subSampleTime, subDt);
 #endif
                         _bodies[b]!.AdvancePhysics(subDt, subSampleTime);
-#if FERROFLUID_TWEAKS && V1_44_1
+#if FERROFLUID_CUBE_REPLAY && FERROFLUID_TWEAKS && V1_44_1
                         _bodies[b]!.CaptureCubeReplayBeforeSolve();
 #endif
                     }
@@ -174,11 +212,11 @@ namespace ChromaGLS.Settings
 #endif
                     for (int b = 0; b < _bodyCount; b++)
                     {
-#if FERROFLUID_TWEAKS && V1_44_1
+#if FERROFLUID_CUBE_REPLAY && FERROFLUID_TWEAKS && V1_44_1
                         _bodies[b]!.CaptureCubeReplayAfterSolve();
 #endif
                         _bodies[b]!.CompletePhysicsContacts();
-#if FERROFLUID_TWEAKS && V1_44_1
+#if FERROFLUID_CUBE_REPLAY && FERROFLUID_TWEAKS && V1_44_1
                         _bodies[b]!.WriteCubeReplayStep();
 #endif
                         _bodies[b]!.CaptureCurrentPhysicsPose(subDt);

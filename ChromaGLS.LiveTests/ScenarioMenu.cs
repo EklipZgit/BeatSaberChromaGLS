@@ -145,6 +145,14 @@ namespace ChromaGLS.LiveTests
     <button text='Floor slide' on-click='floor' preferred-width='47'/>
     <button text='Wall slide' on-click='wall' preferred-width='47'/>
   </horizontal>
+  <horizontal spacing='4'>
+    <button text='Grab reposition' on-click='grab-reposition' preferred-width='47'/>
+    <button text='Fast throw' on-click='fast-throw' preferred-width='47'/>
+  </horizontal>
+  <horizontal spacing='4'>
+    <button text='Grip recovery' on-click='grip-recovery' preferred-width='47'/>
+    <button text='Held sweep contact' on-click='held-sweep-contact' preferred-width='47'/>
+  </horizontal>
   <button text='Corner grip comparison' on-click='grip' preferred-width='55'/>
 </vertical>", gameObject, this);
         }
@@ -157,6 +165,10 @@ namespace ChromaGLS.LiveTests
         [UIAction("held-fast")] private void HeldFast() => Flow.Run(Scenario.HeldFast);
         [UIAction("floor")] private void Floor() => Flow.Run(Scenario.FloorRoll);
         [UIAction("wall")] private void Wall() => Flow.Run(Scenario.WallRoll);
+        [UIAction("grab-reposition")] private void GrabReposition() => Flow.Run(Scenario.GrabReposition);
+        [UIAction("fast-throw")] private void FastThrow() => Flow.Run(Scenario.FastThrow);
+        [UIAction("grip-recovery")] private void GripRecovery() => Flow.Run(Scenario.GripRecovery);
+        [UIAction("held-sweep-contact")] private void HeldSweepContact() => Flow.Run(Scenario.HeldSweepContact);
         [UIAction("grip")] private void Grip() => Flow.Run(Scenario.CornerGrip);
     }
 }

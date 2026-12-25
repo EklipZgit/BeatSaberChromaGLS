@@ -11,26 +11,6 @@ namespace ChromaGLS.Tests;
 internal sealed class FerrofluidGrabTests
 {
     [Test]
-    public void GrabPointVelocityRejectsConflictingMomentumAndCannotOvershoot()
-    {
-        MethodInfo follow = GetGrabMethod("EvaluateGrabPointVelocity");
-        (Vector3 Velocity, Vector3 Gap, Vector3 Expected)[] cases =
-        [
-            (new(0f, 3f, 2f), Vector3.right, new(4f, 0f, 0f)),
-            (new(3f, 5f, 0f), Vector3.right, new(7f, 0f, 0f)),
-            (new(-100f, 2f, 0f), Vector3.right, new(4f, 0f, 0f)),
-            (new(100f, 2f, 0f), Vector3.right * 0.01f, new(0.5f, 0f, 0f)),
-            (new(4f, 5f, 6f), Vector3.zero, Vector3.zero),
-            (new(7f, 0f, 0f), Vector3.up * 0.0000001f, Vector3.up * 0.000005f),
-        ];
-        foreach ((Vector3 velocity, Vector3 gap, Vector3 expected) in cases)
-        {
-            Vector3 actual = (Vector3)follow.Invoke(null, [velocity, gap, 0.02f])!;
-            Assert.That(Vector3.Distance(actual, expected), Is.LessThan(0.000001f));
-        }
-    }
-
-    [Test]
     public void CalculateGrabTargetInterpolatesRecordedHistoryAndForecastsOneFrame()
     {
         Assembly plugin = Assembly.Load("ChromaGLS");

@@ -1,4 +1,4 @@
-#if FERROFLUID_TWEAKS && V1_44_1
+#if FERROFLUID_CUBE_REPLAY && FERROFLUID_TWEAKS && V1_44_1
 using System.Text;
 using UnityEngine;
 

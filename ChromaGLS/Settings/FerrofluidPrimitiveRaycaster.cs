@@ -10,6 +10,8 @@ namespace ChromaGLS.Settings
 
         public override Camera? eventCamera => null;
 
+        internal FerrofluidPrimitiveEffect Effect => _effect;
+
         public override void Raycast(PointerEventData eventData, List<RaycastResult> resultAppendList)
         {
             Vector3 origin = eventData.pointerCurrentRaycast.worldPosition;

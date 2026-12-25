@@ -5,6 +5,10 @@ namespace ChromaGLS.Settings
     internal sealed partial class FerrofluidGrabbable
     {
         private const float SecondaryGripFrequency = 6f;
+        private const float GrabRecoverySeconds = 0.25f;
+
+        private GripRecovery _primaryGripRecovery;
+        private GripRecovery _secondaryGripRecovery;
 
         private Transform? _secondaryAttachTransform;
         private Vector3 _secondaryBodyAnchor;
@@ -40,6 +44,7 @@ namespace ChromaGLS.Settings
             // Both desired grips share the existing drive's tracking error on acquisition.
             Vector3 desiredPoint = actualPoint + (_previousPivotTarget - primaryPoint);
             _secondaryGrabOffset = attachTransform.InverseTransformPoint(desiredPoint);
+            _secondaryGripRecovery.Begin(_secondaryGrabOffset - attachTransform.InverseTransformPoint(worldGrabPoint));
             _secondarySmoothedTarget = desiredPoint;
             _secondaryPreviousTarget = desiredPoint;
             _secondaryRawTarget = desiredPoint;
@@ -58,6 +63,7 @@ namespace ChromaGLS.Settings
         private void ClearSecondaryGrip()
         {
             _secondaryAttachTransform = null;
+            _secondaryGripRecovery = default;
             _secondaryDepthInput = 0f;
             _secondaryDepthHeldTime = 0f;
             _sharedPrimaryOffset = Vector3.zero;
@@ -71,6 +77,7 @@ namespace ChromaGLS.Settings
         {
             if (ReferenceEquals(attachTransform, _secondaryAttachTransform))
             {
+                _primaryGripRecovery.Add(_attachTransform!.InverseTransformVector(_sharedPrimaryOffset));
                 TranslatePrimaryGrabTarget(_sharedPrimaryOffset);
                 ClearSecondaryGrip();
                 return;
@@ -85,8 +92,10 @@ namespace ChromaGLS.Settings
                 return;
             }
 
-            TranslateSecondaryGrabTarget(_sharedSecondaryOffset);
             Transform promotedAttach = _secondaryAttachTransform;
+            _secondaryGripRecovery.Add(promotedAttach.InverseTransformVector(_sharedSecondaryOffset));
+            TranslateSecondaryGrabTarget(_sharedSecondaryOffset);
+            GripRecovery recovery = _secondaryGripRecovery;
             Vector3 localAnchor = _secondaryBodyAnchor;
             Vector3 grabOffset = _secondaryGrabOffset;
             Vector3 smoothedTarget = _secondarySmoothedTarget;
@@ -104,10 +113,13 @@ namespace ChromaGLS.Settings
             FerrofluidGrabTargetHistory previousHistory = _grabHistory;
             Vector3 heldSurfaceVelocity = _heldSurfaceVelocity;
             Vector3 heldSurfaceAngularVelocity = _heldSurfaceAngularVelocity;
+            Vector3 heldPositionCorrection = _heldPositionCorrection;
             bool heldSurfaceMotionValid = _heldSurfaceMotionValid;
             ClearSecondaryGrip();
             Release();
             AcquirePivot(promotedAttach, localAnchor);
+            _primaryGripRecovery = recovery;
+            _heldPositionCorrection = heldPositionCorrection;
             if (heldSurfaceMotionValid)
             {
                 _heldSurfaceVelocity = heldSurfaceVelocity;
@@ -139,11 +151,23 @@ namespace ChromaGLS.Settings
             _previousPivotTargetVelocity = previousPivotTargetVelocity;
         }
 
-        private void SampleSecondaryGrabTarget(float deltaTime, float sampleTime)
+        private void SampleSecondaryGrabTarget(
+            Vector3 rawTarget,
+            Vector3 driveOffset,
+            float rebase,
+            float deltaTime,
+            float sampleTime)
         {
-            _secondaryRawTarget = _secondaryAttachTransform!.TransformPoint(_secondaryGrabOffset);
+            _secondaryRawTarget = rawTarget;
+            Vector3 driveTarget = rawTarget + driveOffset;
+            if (rebase > 0f)
+            {
+                _secondarySmoothedTarget = Vector3.LerpUnclamped(_secondarySmoothedTarget, driveTarget, rebase);
+                _secondaryHistory.BlendToward(driveTarget, rebase);
+            }
+
             _secondaryPreviousTarget = _secondarySmoothedTarget;
-            _secondarySmoothedTarget = FerrofluidGrabPhysics.TrackGrabTarget(_secondaryPreviousTarget, _secondaryRawTarget, deltaTime);
+            _secondarySmoothedTarget = FerrofluidGrabPhysics.TrackGrabTarget(_secondaryPreviousTarget, driveTarget, deltaTime);
             _secondarySampleTime = sampleTime;
             _secondarySampleDeltaTime = deltaTime;
             _secondaryHistory.Record(_secondaryPreviousTarget, _secondarySmoothedTarget, sampleTime, deltaTime);
@@ -173,6 +197,17 @@ namespace ChromaGLS.Settings
                 return;
 
             TranslateSecondaryGrabTarget(forward * delta);
+        }
+
+        private void AdvanceGripRecovery(float deltaTime)
+        {
+            Vector3 primary = _primaryGripRecovery.Advance(deltaTime);
+            if (primary != Vector3.zero)
+                TranslatePrimaryGrabTarget(_attachTransform!.TransformVector(primary));
+
+            Vector3 secondary = _secondaryGripRecovery.Advance(deltaTime);
+            if (secondary != Vector3.zero)
+                TranslateSecondaryGrabTarget(_secondaryAttachTransform!.TransformVector(secondary));
         }
 
         private void TranslatePrimaryGrabTarget(Vector3 worldShift)
@@ -230,6 +265,38 @@ namespace ChromaGLS.Settings
                 SecondaryGripFrequency);
             if (torque != Vector3.zero)
                 _body.AddTorque(torque, ForceMode.Force);
+        }
+
+        private struct GripRecovery
+        {
+            private Vector3 _offset;
+            private float _progress;
+
+            internal void Begin(Vector3 offset)
+            {
+                _offset = offset;
+                _progress = 0f;
+            }
+
+            internal void Add(Vector3 offset)
+            {
+                if (offset != Vector3.zero)
+                    Begin((_offset * (1f - Mathf.SmoothStep(0f, 1f, _progress))) + offset);
+            }
+
+            internal Vector3 Advance(float deltaTime)
+            {
+                if (_offset == Vector3.zero)
+                    return Vector3.zero;
+
+                float previous = Mathf.SmoothStep(0f, 1f, _progress);
+                _progress = Mathf.Min(1f, _progress + (deltaTime / GrabRecoverySeconds));
+                Vector3 shift = _offset * (previous - Mathf.SmoothStep(0f, 1f, _progress));
+                if (_progress >= 1f)
+                    _offset = Vector3.zero;
+
+                return shift;
+            }
         }
     }
 }

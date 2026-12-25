@@ -14,6 +14,11 @@ namespace ChromaGLS.Settings
     // and swings freely under gravity, release with retained motion, and the shared menu enclosure.
     internal sealed partial class FerrofluidGrabbable : MonoBehaviour
     {
+        private const float GrabCorrectionStartDistance = 0.10f;
+        private const float GrabCorrectionFullDistance = 1f;
+        private const float GrabDriveJumpStartDistance = 0.20f;
+        private const float GrabDriveJumpFullDistance = 0.25f;
+        private const float SharedRepositionTolerance = 0.05f;
         private const float HeldSwingDampingRatio = 0.225f;
         private const float CubeFaceSettlingMaximumSpeed = 1.5f;
         private const float CubeFrictionContactGap = 0.002f;
@@ -49,11 +54,13 @@ namespace ChromaGLS.Settings
         private Quaternion _freeInertiaRotation;
         private Vector3 _previousPivotTarget;
         private Vector3 _previousPivotTargetVelocity;
-        private Vector3 _grabAnchorVelocity;
         private Vector3 _grabOffset;
         private Vector3 _smoothedGrabPosition;
         private Vector3 _previousGrabTarget;
         private Vector3 _rawGrabTarget;
+        private Vector3 _previousGrabFramePosition;
+        private Vector3 _grabFramePosition;
+        private float _grabFrameDuration;
         private float _grabSampleTime;
         private float _grabSampleDeltaTime;
         private FerrofluidGrabTargetHistory _grabHistory = new FerrofluidGrabTargetHistory();
@@ -127,6 +134,7 @@ namespace ChromaGLS.Settings
         private Vector3 _renderedCubeLinearKick;
         private Vector3 _renderedCubeAngularKick;
         private Vector3 _heldSurfaceTurn;
+        private Vector3 _heldPositionCorrection;
         private Vector3 _heldSurfaceVelocity;
         private Vector3 _heldSurfaceAngularVelocity;
         private bool _heldSurfaceMotionValid;
@@ -175,6 +183,8 @@ namespace ChromaGLS.Settings
         internal Rigidbody PhysicsBody => _body;
 
         internal Collider? BodyCollider => _bodyCollider;
+
+        internal FerrofluidGrabShape GrabShape => _grabShape;
 
         internal bool OwnsColliderGameObject(GameObject candidate)
             => ReferenceEquals(candidate, _colliderObject);
@@ -314,7 +324,9 @@ namespace ChromaGLS.Settings
 
             // A held joint can briefly fight floor contact or another grip. Use the displacement
             // over the resolved step to distinguish a real swing from opposing solver impulses.
-            Vector3 velocity = (_physicsPoseHistory[_physicsPoseHistory.Count - 1].Position - _physicsPoseHistory[0].Position) / stepSeconds;
+            Vector3 travel = _physicsPoseHistory[_physicsPoseHistory.Count - 1].Position - _physicsPoseHistory[0].Position;
+            Vector3 velocity = (travel + _heldPositionCorrection) / stepSeconds;
+            _heldPositionCorrection = Vector3.zero;
             Vector3 angularVelocity = _heldSurfaceTurn / stepSeconds;
             if (!_heldSurfaceMotionValid)
             {
@@ -435,14 +447,126 @@ namespace ChromaGLS.Settings
             if (_attachTransform == null || _spinTestPhase != SpinPhase.Idle)
                 return;
 
+            Vector3 previousRawTarget = _rawGrabTarget;
             _rawGrabTarget = _attachTransform.TransformPoint(_grabOffset);
+            Vector3 bodyScale = _body.transform.lossyScale;
+            Vector3 localAnchor = Vector3.Scale(_bodyAnchor, bodyScale);
+            Quaternion rotation = _body.rotation;
+            Vector3 bodyPosition = _body.position;
+            Vector3 pivot = bodyPosition + (rotation * localAnchor);
+            Vector3 gap = _rawGrabTarget - pivot;
+            float correction = gap.sqrMagnitude > GrabCorrectionStartDistance * GrabCorrectionStartDistance
+                ? Mathf.InverseLerp(GrabCorrectionStartDistance, GrabCorrectionFullDistance, gap.magnitude)
+                : 0f;
+            Transform? secondary = _secondaryAttachTransform;
+            Vector3 secondaryTarget = Vector3.zero;
+            if (secondary != null)
+            {
+                secondaryTarget = secondary.TransformPoint(_secondaryGrabOffset);
+                if (correction > 0f)
+                {
+                    // Correct shared translation without pulling two conflicting grip targets through the joint.
+                    Vector3 lever = rotation * Vector3.Scale(_secondaryBodyAnchor - _bodyAnchor, bodyScale);
+                    Vector3 gapDifference = secondaryTarget - (_rawGrabTarget + lever);
+                    correction *= 1f - Mathf.Clamp01(gapDifference.magnitude / SharedRepositionTolerance);
+                }
+            }
+
+            Vector3 driveTarget = _rawGrabTarget;
+            float rebase = 0f;
+            if (correction > 0f)
+            {
+                // Keep regular hand motion in the joint. A large pointer jump and any gap
+                // it leaves from an earlier sample close through the position correction.
+                float jump = Vector3.Distance(_rawGrabTarget, previousRawTarget);
+                float previousGap = Vector3.Distance(previousRawTarget, pivot);
+                float jumpFraction = Mathf.InverseLerp(
+                    GrabDriveJumpStartDistance,
+                    GrabDriveJumpFullDistance,
+                    Mathf.Max(jump, previousGap));
+                Vector3 correctedPivot = CorrectGrabPosition(bodyPosition, rotation, localAnchor, gap, correction, sampleTime - _grabSampleTime);
+                rebase = Mathf.SmoothStep(0f, 1f, jumpFraction);
+                driveTarget = Vector3.LerpUnclamped(_rawGrabTarget, correctedPivot, rebase);
+                if (rebase > 0f)
+                {
+                    _previousPivotTarget = Vector3.LerpUnclamped(_previousPivotTarget, driveTarget, rebase);
+                    _previousPivotTargetVelocity *= 1f - rebase;
+                    _smoothedGrabPosition = Vector3.LerpUnclamped(_smoothedGrabPosition, driveTarget, rebase);
+                    _grabHistory.BlendToward(driveTarget, rebase);
+                }
+            }
+
+            if (secondary != null)
+                SampleSecondaryGrabTarget(secondaryTarget, driveTarget - _rawGrabTarget, rebase, deltaTime, sampleTime);
+
             _previousGrabTarget = _smoothedGrabPosition;
-            _smoothedGrabPosition = FerrofluidGrabPhysics.TrackGrabTarget(_previousGrabTarget, _rawGrabTarget, deltaTime);
+            _smoothedGrabPosition = FerrofluidGrabPhysics.TrackGrabTarget(_previousGrabTarget, driveTarget, deltaTime);
+            if (sampleTime > _grabSampleTime)
+            {
+                _previousGrabFramePosition = _grabFramePosition;
+                _grabFrameDuration = sampleTime - _grabSampleTime;
+            }
+
+            _grabFramePosition = transform.position;
             _grabSampleTime = sampleTime;
             _grabSampleDeltaTime = deltaTime;
             _grabHistory.Record(_previousGrabTarget, _smoothedGrabPosition, sampleTime, deltaTime);
-            if (_secondaryAttachTransform != null)
-                SampleSecondaryGrabTarget(deltaTime, sampleTime);
+        }
+
+        private Vector3 CorrectGrabPosition(
+            Vector3 bodyPosition,
+            Quaternion rotation,
+            Vector3 localAnchor,
+            Vector3 gap,
+            float correction,
+            float frameSeconds)
+        {
+            Vector3 position = FerrofluidGrabPhysics.ClampEnclosurePosition(
+                _enclosure,
+                _grabShape,
+                bodyPosition + (gap * correction),
+                rotation);
+            Vector3 shift = position - bodyPosition;
+            Vector3 pivot = position + (rotation * localAnchor);
+
+            Vector3 renderedPosition = CorrectRenderPosition(transform.position, transform.rotation);
+            if (_world != null && frameSeconds > 0f && shift != Vector3.zero)
+            {
+                // The joint skips this distance. Sweep the collider before moving either end.
+                Vector3 swingVelocity = (renderedPosition - _grabFramePosition) / frameSeconds;
+                _world.TransferGrabSweep(this, bodyPosition, shift, swingVelocity, frameSeconds);
+            }
+
+            _body.position = position;
+            _anchorBody.position = Vector3.LerpUnclamped(_anchorBody.position + shift, pivot, correction);
+
+            if (_world == null)
+                return pivot;
+
+            // The stored poses move with the grip, so the fluid needs the skipped travel separately.
+            _heldPositionCorrection += shift;
+
+            // The render driver already ran this frame. Shift the visible grip and the poses
+            // it interpolates, closing their remaining gap to the physical pivot as well.
+            transform.position = renderedPosition;
+            for (int i = 0; i < _physicsPoseHistory.Count; i++)
+            {
+                PhysicsRenderPose pose = _physicsPoseHistory[i];
+                pose.Position = CorrectRenderPosition(pose.Position, pose.Rotation);
+                _physicsPoseHistory[i] = pose;
+            }
+
+            if (_hasRenderPosePredecessor)
+            {
+                _renderPosePredecessor.Position = CorrectRenderPosition(
+                    _renderPosePredecessor.Position,
+                    _renderPosePredecessor.Rotation);
+            }
+
+            return pivot;
+
+            Vector3 CorrectRenderPosition(Vector3 from, Quaternion orientation)
+                => Vector3.LerpUnclamped(from + shift, pivot - (orientation * localAnchor), correction);
         }
 
         // Fixed substeps can precede the latest hand sample, so read the recorded trajectory
@@ -882,7 +1006,7 @@ namespace ChromaGLS.Settings
         // Resolve owned-floor rebound and projection together after all supports are known.
         private void SnapFloorContact(Collision collision, bool isStay)
         {
-#if FERROFLUID_TWEAKS && V1_44_1
+#if FERROFLUID_CUBE_REPLAY && FERROFLUID_TWEAKS && V1_44_1
             CaptureCubeReplayContact(collision, isStay);
 #endif
             bool held = _attachTransform != null;
@@ -1138,6 +1262,7 @@ namespace ChromaGLS.Settings
             {
                 StopSpinTest();
                 AcquirePivot(attachTransform, transform.InverseTransformPoint(worldGrabPoint));
+                _primaryGripRecovery.Begin(_grabOffset - attachTransform.InverseTransformPoint(worldGrabPoint));
                 return;
             }
 
@@ -1167,12 +1292,15 @@ namespace ChromaGLS.Settings
             _freeInertiaRotation = _body.inertiaTensorRotation;
             _previousPivotTarget = actualPivot;
             _previousPivotTargetVelocity = Vector3.zero;
-            _grabAnchorVelocity = Vector3.zero;
             _hasRenderPosePredecessor = false;
             _grabOffset = attachTransform.InverseTransformPoint(actualPivot);
+            _primaryGripRecovery = default;
             _smoothedGrabPosition = actualPivot;
             _previousGrabTarget = actualPivot;
             _rawGrabTarget = actualPivot;
+            _grabFramePosition = transform.position;
+            _previousGrabFramePosition = _grabFramePosition;
+            _grabFrameDuration = 0f;
             _grabSampleTime = Time.unscaledTime;
             _grabSampleDeltaTime = 0f;
             _grabHistory.Clear();
@@ -1257,9 +1385,23 @@ namespace ChromaGLS.Settings
                 _body.angularVelocity = Vector3.zero;
         }
 
-        // Release only disables the grip drives; the body keeps its physical momentum.
+        // SampleGrabTarget has applied this frame's position correction. The displayed
+        // motion includes that displacement even when the solver's velocity is zero.
+        internal void ReleaseFromTrigger()
+        {
+            if (_grabFrameDuration > 0f)
+            {
+                Vector3 velocity = (_grabFramePosition - _previousGrabFramePosition) / _grabFrameDuration;
+                _body.velocity += velocity - BodyVelocity;
+            }
+
+            Release();
+        }
+
         internal void Release()
         {
+            _primaryGripRecovery = default;
+            _heldPositionCorrection = Vector3.zero;
             _heldSurfaceMotionValid = false;
             _heldSurfaceVelocity = Vector3.zero;
             _heldSurfaceAngularVelocity = Vector3.zero;
@@ -1272,10 +1414,61 @@ namespace ChromaGLS.Settings
             if (_attachTransform == null)
                 return;
 
+            _grabFrameDuration = 0f;
             ClearPivotDrives();
             _attachTransform = null;
             if (_world == null)
                 _body.interpolation = RigidbodyInterpolation.Interpolate;
+        }
+
+        internal void ApplyGrabSweepContact(Vector3 point, Vector3 normal, Vector3 swingVelocity, float remainingSeconds)
+        {
+            float closing = Vector3.Dot(swingVelocity - _body.GetPointVelocity(point), normal);
+            if (closing <= 0f)
+                return;
+
+            Vector3 arm = Vector3.Cross(point - _body.worldCenterOfMass, normal);
+            Vector3 inertia = _body.inertiaTensor;
+            Vector3 angularPerImpulse = FerrofluidGrabPhysics.EvaluateInertiaTorque(
+                arm,
+                _body.rotation,
+                _body.inertiaTensorRotation,
+                new Vector3(1f / inertia.x, 1f / inertia.y, 1f / inertia.z));
+            float inverseMass = 1f / _body.mass;
+            float impulse = closing / (inverseMass + Vector3.Dot(arm, angularPerImpulse));
+            Vector3 velocityChange = normal * (impulse * inverseMass);
+            _body.velocity += velocityChange;
+            _body.angularVelocity = Vector3.ClampMagnitude(_body.angularVelocity + (angularPerImpulse * impulse), _body.maxAngularVelocity);
+
+            if (IsHeld)
+                return;
+
+            // Continue through the unused part of the sweep so a struck body does not start
+            // the next physics step behind the hand that just passed through it.
+            Vector3 from = _body.position;
+            Quaternion rotation = _body.rotation;
+            Vector3 destination = FerrofluidGrabPhysics.ClampEnclosurePosition(
+                _enclosure,
+                _grabShape,
+                from + (velocityChange * remainingSeconds),
+                rotation);
+            Vector3 displacement = destination - from;
+            float length = displacement.magnitude;
+            if (length <= 0f)
+                return;
+
+            Vector3 direction = displacement / length;
+            if (_body.SweepTest(direction, out RaycastHit obstruction, length, QueryTriggerInteraction.Ignore))
+                displacement = direction * obstruction.distance;
+
+            _body.position = from + displacement;
+            transform.position += displacement;
+            for (int i = 0; i < _physicsPoseHistory.Count; i++)
+            {
+                PhysicsRenderPose pose = _physicsPoseHistory[i];
+                pose.Position += displacement;
+                _physicsPoseHistory[i] = pose;
+            }
         }
 
         private void ClearPivotDrives()
@@ -1314,18 +1507,7 @@ namespace ChromaGLS.Settings
             _previousPivotTarget = desired;
             _previousPivotTargetVelocity = targetVelocity;
 
-            Vector3 pivot = _body.position + grabOffset;
-            Vector3 anchor = _anchorBody.position;
-
-            // The stiff joint needs force to hold a fast orbit. Bound the anchor's catch-up
-            // motion so a jump in the pointer target cannot spend that force on a shove.
-            _grabAnchorVelocity = FerrofluidGrabPhysics.EvaluateGrabPointVelocity(
-                _grabAnchorVelocity,
-                targetPivot - anchor,
-                deltaTime);
-            Vector3 nextAnchor = anchor + (_grabAnchorVelocity * deltaTime);
-            BrakeGripSlip(pivot, nextAnchor - pivot, _grabAnchorVelocity, deltaTime);
-            _anchorBody.MovePosition(nextAnchor);
+            _anchorBody.MovePosition(targetPivot);
         }
 
         private Vector3 ClampGrabPivot(Vector3 desired, Vector3 grabOffset)
@@ -1351,28 +1533,6 @@ namespace ChromaGLS.Settings
             _joint.xDrive = drive;
             _joint.yDrive = drive;
             _joint.zDrive = drive;
-        }
-
-        private void BrakeGripSlip(Vector3 pivot, Vector3 gap, Vector3 targetVelocity, float deltaTime)
-        {
-            Vector3 relativeVelocity = _body.GetPointVelocity(pivot) - targetVelocity;
-            Vector3 slip = Vector3.ProjectOnPlane(relativeVelocity, gap);
-            float speed = slip.magnitude;
-            if (speed < .05f)
-                return;
-
-            // Brake across the spring line at the grabbed point, not by damping the body's spin.
-            Vector3 direction = slip / speed;
-            Vector3 angularAxis = Vector3.Cross(pivot - _body.worldCenterOfMass, direction);
-            Vector3 localAxis = Quaternion.Inverse(_body.rotation * _freeInertiaRotation) * angularAxis;
-            float inverseEffectiveMass = (1f / _body.mass)
-                + ((localAxis.x * localAxis.x) / _freeInertiaTensor.x)
-                + ((localAxis.y * localAxis.y) / _freeInertiaTensor.y)
-                + ((localAxis.z * localAxis.z) / _freeInertiaTensor.z);
-            float impulse = Mathf.Min(
-                speed * (1f - Mathf.Exp(-80f * deltaTime)) / inverseEffectiveMass,
-                _body.mass * FerrofluidGrabPhysics.MaximumGrabAcceleration * deltaTime);
-            _body.AddForceAtPosition(-direction * impulse, pivot, ForceMode.Impulse);
         }
 
         private void FixedUpdate()
@@ -1407,6 +1567,7 @@ namespace ChromaGLS.Settings
             {
                 AdvanceGrabDepth(deltaTime);
                 AdvanceSecondaryGrabDepth(deltaTime);
+                AdvanceGripRecovery(deltaTime);
             }
 
             if (_attachTransform != null)
@@ -1738,7 +1899,7 @@ namespace ChromaGLS.Settings
         // the pose so the rotation helper can resolve spins over a half turn per substep.
         private struct PhysicsRenderPose
         {
-            internal readonly Vector3 Position;
+            internal Vector3 Position;
             internal readonly Quaternion Rotation;
             internal readonly Vector3 AngularVelocity;
             internal readonly Vector3 LinearVelocity;
