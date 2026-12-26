@@ -15,7 +15,8 @@ namespace ChromaGLS.Settings
         private const float FluidRippleMaximumAmplitude = 0.009f;
         private const float FluidRippleMinimumContactSpeed = 0.12f;
         private const float FluidRippleFullContactSpeed = 2.2f;
-        private const float FluidGroundSpinContactSpeed = 0.43f;
+        private const float FluidGroundSpinRippleAmplitude = 0.0021f;
+        private const float FluidGroundSpinInitialSpread = 0.5f;
         private const float FluidGroundSpinRippleLifetimeSeconds = 1.1f;
         private const float FluidWakeSpeedFraction = 0.12f;
 
@@ -66,24 +67,24 @@ namespace ChromaGLS.Settings
 
             if (startsRipple || groundSpin)
             {
-                float speed = groundSpin ? FluidGroundSpinContactSpeed : Mathf.Sqrt(impactSquared);
+                float speed = groundSpin ? 0f : Mathf.Sqrt(impactSquared);
                 Vector3 direction = Quaternion.Inverse(rotation) * (groundSpin ? groundSpinDirection : kick / speed);
-                float amplitude = Mathf.Min(FluidRippleMaximumAmplitude, 0.004f * (speed - minimumSpeed));
+                float amplitude = groundSpin ? FluidGroundSpinRippleAmplitude : Mathf.Min(FluidRippleMaximumAmplitude, 0.004f * (speed - minimumSpeed));
                 float inverseWidthScale = 1f;
-                fromContact |= groundSpin;
-                if (fromContact)
+                if (fromContact && !groundSpin)
                 {
                     float strength = Mathf.Pow(Mathf.InverseLerp(FluidRippleMinimumContactSpeed, FluidRippleFullContactSpeed, speed), 1.35f);
                     amplitude = FluidRippleMaximumAmplitude * strength;
                     inverseWidthScale = 1f / Mathf.Lerp(1.5f, 1f, strength);
                 }
 
+                fromContact |= groundSpin;
                 if (_latestFluidRipple.IsActive && _latestFluidRipple.Age < 0.036f
                     && _latestFluidRipple.FromContact == fromContact
                     && _latestFluidRipple.GroundSpin == groundSpin
                     && Vector3.Dot(_latestFluidRipple.Direction, direction) > 0.8f)
                 {
-                    // Several solver samples can describe one contact. Keep its strongest approach.
+                    // HELL YEA BROTHERRRRRRRRRRRRR
                     if (!fromContact)
                     {
                         _latestFluidRipple.Amplitude = Mathf.Min(FluidRippleMaximumAmplitude, _latestFluidRipple.Amplitude + amplitude);
@@ -233,7 +234,8 @@ namespace ChromaGLS.Settings
                     return Vector4.zero;
 
                 float progress = Age / Lifetime;
-                float width = Mathf.Lerp(1f, FluidRippleMaximumWidthScale * inverseWidth, progress);
+                float spread = GroundSpin ? Mathf.Lerp(FluidGroundSpinInitialSpread, 1f, progress) : progress;
+                float width = Mathf.Lerp(1f, FluidRippleMaximumWidthScale * inverseWidth, spread);
                 inverseWidth /= width;
 
                 // Spread the crest's height over its wider profile before tapering the residual motion.

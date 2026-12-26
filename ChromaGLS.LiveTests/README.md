@@ -30,6 +30,7 @@ The held lateral sweeps use the production joint and stick torque, then let the 
 | Fast throw | The grab follows an accelerated 8 m/s sweep. A virtual controller then moves and drops its trigger in a single frame. The game must apply the held position update and launch at the measured frame-to-frame velocity. |
 | Grip recovery | Both release orders and a fast spinning acquisition return the grabbed point to the cursor over about a quarter second. Dropping one hand keeps the cube's immediate motion. |
 | Held sweep contact | A held cube crosses a free sphere between physics samples and sweeps into a sphere on the floor. The sphere receives the sweep speed and the cube's surface receives a backward impulse. |
+| Plain fluid ripples | Real floor and wall impacts excite waves on both smooth fluid toys, and steady spin drives a moving wake. The fluid path carries no particle height map. |
 | Flat slide at 6 m/s | On the floor and on the loaded wall, the cube develops roll speed and tips past 45° before hitting the other support. These are gameplay expectations for the current materials. |
 | Corner grip setting | The production contact-configuration path receives two slider values, and both effective corner friction and horizontal response are measured. BSML interaction requires a separate UI check. |
 

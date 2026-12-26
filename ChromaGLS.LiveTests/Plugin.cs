@@ -786,6 +786,7 @@ namespace ChromaGLS.LiveTests
                         float minimumTurns = float.PositiveInfinity;
                         float maximumTurns = 0f;
                         float peakSpinRipple = 0f;
+                        float minimumSpinRippleWidth = float.PositiveInfinity;
                         for (float t = 0f; t < 0.90f; t += Time.fixedDeltaTime)
                         {
                             yield return t;
@@ -800,14 +801,15 @@ namespace ChromaGLS.LiveTests
                             maximumTurns = Mathf.Max(maximumTurns, period);
                             lastRippleTurns = turns;
                             peakSpinRipple = Mathf.Max(peakSpinRipple, ripple.w);
+                            minimumSpinRippleWidth = Mathf.Min(minimumSpinRippleWidth, 0.096f / material.GetVector("_FluidRippleWidths").x);
                         }
 
                         Check(phase, softFloorWave > 0.00025f && softFloorWave < floorWave * 0.35f
                             && softFloorWidth > floorWidth * 1.15f && floorWave > 0.009f && wallWave > 0.004f && wake > 0.001f
                             && airRipples == 0 && spinRipples >= 3 && minimumTurns >= 3f && maximumTurns <= 5f
-                            && peakSpinRipple is > 0.0005f and < 0.002f
+                            && peakSpinRipple is > 0.0005f and < 0.002f && minimumSpinRippleWidth is > 0.26f and < 0.34f
                             && material.IsKeywordEnabled("FERROFLUID_DENSITY_ONLY") && effect._simulation._heightMap == null,
-                            $"soft/hard floor waves={softFloorWave * 1000f:F2}/{floorWave * 1000f:F2} mm, widths={softFloorWidth * 100f:F1}/{floorWidth * 100f:F1} cm, wall wave={wallWave * 1000f:F2} mm, spin wake={wake * 1000f:F2} mm, spin waves={spinRipples} ground/{airRipples} air, {minimumTurns:F2}–{maximumTurns:F2} turns per wave, peak={peakSpinRipple * 1000f:F2} mm");
+                            $"soft/hard floor waves={softFloorWave * 1000f:F2}/{floorWave * 1000f:F2} mm, widths={softFloorWidth * 100f:F1}/{floorWidth * 100f:F1} cm, wall wave={wallWave * 1000f:F2} mm, spin wake={wake * 1000f:F2} mm, spin waves={spinRipples} ground/{airRipples} air, {minimumTurns:F2}–{maximumTurns:F2} turns per wave, peak={peakSpinRipple * 1000f:F2} mm and width={minimumSpinRippleWidth * 100f:F1} cm");
 
                         void ResetBody(Vector3 position, Vector3 velocity)
                         {

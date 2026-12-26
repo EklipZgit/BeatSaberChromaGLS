@@ -78,7 +78,7 @@ namespace ChromaGLS.FerrofluidBundle
                             float time = 0f;
                             float spinRate = 20f * 2f * Mathf.PI;
                             body.angularVelocity = Vector3.up * spinRate;
-                            List<Vector2> airborne = Observe(55);
+                            List<Vector3> airborne = Observe(55);
 
                             Quaternion groundPose = shape == "Sphere"
                                 ? Quaternion.identity
@@ -90,7 +90,7 @@ namespace ChromaGLS.FerrofluidBundle
                             body.rotation = groundPose;
                             body.linearVelocity = Vector3.zero;
                             body.angularVelocity = Vector3.up * spinRate;
-                            List<Vector2> grounded = Observe(115);
+                            List<Vector3> grounded = Observe(115);
                             if (airborne.Count != 0 || grounded.Count < 3 || grounded[0].x is < 3.7f or > 4.4f)
                                 failures.Add($"{shape}: expected a light wave every four grounded turns, got {grounded.Count} ground and {airborne.Count} air waves.");
 
@@ -98,16 +98,17 @@ namespace ChromaGLS.FerrofluidBundle
                             {
                                 float turns = grounded[i].x - (i > 0 ? grounded[i - 1].x : 0f);
                                 float height = grounded[i].y;
-                                string message = $"{shape}: wave after {turns:F2} turns, crest={height * 1000f:F2} mm";
-                                if (turns is < 3.7f or > 4.4f || height is < 0.0005f or > 0.002f)
+                                float width = grounded[i].z;
+                                string message = $"{shape}: wave after {turns:F2} turns, crest={height * 1000f:F2} mm, width={width * 100f:F1} cm";
+                                if (turns is < 3.7f or > 4.4f || height is < 0.0005f or > 0.002f || width is < 0.26f or > 0.33f)
                                     failures.Add(message);
                                 else
                                     Debug.Log($"[GroundSpinRippleValidation] {message}");
                             }
 
-                            List<Vector2> Observe(int steps)
+                            List<Vector3> Observe(int steps)
                             {
-                                var pulses = new List<Vector2>();
+                                var pulses = new List<Vector3>();
                                 float turns = 0f;
                                 for (int i = 0; i < steps; i++)
                                 {
@@ -121,7 +122,10 @@ namespace ChromaGLS.FerrofluidBundle
 
                                     fluid.Invoke("AdvancePrimitiveSimulation", StepSeconds);
                                     if (spin != Vector3.zero)
-                                        pulses.Add(new Vector2(turns, surface.GetVector("_FluidRippleA").w));
+                                    {
+                                        float width = 0.096f / surface.GetVector("_FluidRippleWidths").x;
+                                        pulses.Add(new Vector3(turns, surface.GetVector("_FluidRippleA").w, width));
+                                    }
                                 }
 
                                 return pulses;
