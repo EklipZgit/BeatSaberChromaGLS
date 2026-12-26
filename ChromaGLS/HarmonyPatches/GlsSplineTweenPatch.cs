@@ -84,8 +84,11 @@ namespace ChromaGLS.HarmonyPatches
             LightRotationGroupEffect.InitData initData,
             BeatmapCallbacksController beatmapCallbacksController)
         {
-            ((GlsFloatTween)__instance._rotationTween).SetScalarPath(
-                GlsScalarPath.Rotation(initData, beatmapCallbacksController));
+            // Axis Unlock skips the stock constructor and owns its per-axis tweens.
+            if (__instance._rotationTween is GlsFloatTween tween)
+            {
+                tween.SetScalarPath(GlsScalarPath.Rotation(initData, beatmapCallbacksController));
+            }
         }
     }
 

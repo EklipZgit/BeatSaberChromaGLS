@@ -76,6 +76,8 @@ internal sealed class GlsAxisUnlockTests
     {
         Type rotationPatch = Assembly.Load("ChromaGLS").GetType("ChromaGLS.HarmonyPatches.GlsRotationAxisPatch", true)!;
         _harmony.CreateClassProcessor(rotationPatch.GetNestedType("RotationEffectPatch", BindingFlags.NonPublic)!).Patch();
+        Type splinePatch = rotationPatch.Assembly.GetType("ChromaGLS.HarmonyPatches.GlsSplineTweenRotationPatch", true)!;
+        _harmony.CreateClassProcessor(splinePatch).Patch();
         _harmony.Patch(AccessTools.PropertySetter(typeof(Transform), nameof(Transform.localRotation)),
             prefix: new HarmonyMethod(typeof(GlsAxisUnlockTests), nameof(CaptureRotation)));
         _harmony.Patch(AccessTools.DeclaredMethod(typeof(Quaternion), nameof(Quaternion.AngleAxis)),
