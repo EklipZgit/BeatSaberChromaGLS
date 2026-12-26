@@ -255,10 +255,17 @@ namespace ChromaGLS.Settings
 
             public void Dispose()
             {
-                _collider.enabled = false;
-                _collider.sharedMesh = null;
-                UnityEngine.Object.Destroy(_mesh);
-                UnityEngine.Object.Destroy(_root);
+                // The physics scene can destroy the collider before the menu manager shuts down.
+                if (_collider != null)
+                {
+                    _collider.enabled = false;
+                    _collider.sharedMesh = null;
+                }
+
+                if (_mesh != null)
+                    UnityEngine.Object.Destroy(_mesh);
+                if (_root != null)
+                    UnityEngine.Object.Destroy(_root);
             }
         }
     }
