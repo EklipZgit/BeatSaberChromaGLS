@@ -8,7 +8,6 @@ on:
     paths:
       - .github/workflows/build.yml
       - ChromaGLS/**
-      - ChromaGLS.Tests/**
       - Ferrofluid.Unity/**
       - BuildAllVersions.ps1
       - BuildFerrofluidBundle.ps1
@@ -26,11 +25,18 @@ jobs:
   build_bundle:
     name: Build ferrofluid bundle
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 240
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Cache compiled ferrofluid bundle
+        id: bundle-cache
+        uses: actions/cache@v4
+        with:
+          path: ChromaGLS/Settings/ferrofluid-windows.bundle
+          key: ferrofluid-bundle-windows-v1-${{ runner.os }}-${{ hashFiles('Ferrofluid.Unity/Assets/**', 'Ferrofluid.Unity/SourceTextures/**', 'Ferrofluid.Unity/Packages/**', 'Ferrofluid.Unity/ProjectSettings/**') }}
       - name: Check Unity credentials
+        if: steps.bundle-cache.outputs.cache-hit != 'true'
         shell: pwsh
         env:
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
@@ -44,17 +50,20 @@ jobs:
             }
           }
       - name: Check XR packages
+        if: steps.bundle-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           . ./Scripts/AssertFerrofluidProjectDependencies.ps1
           Assert-FerrofluidXrPackages -ProjectPath ./Ferrofluid.Unity
       - name: Cache Unity imports
+        if: steps.bundle-cache.outputs.cache-hit != 'true'
         uses: actions/cache@v4
         with:
           path: Ferrofluid.Unity/Library
           key: ferrofluid-windows-${{ runner.os }}-${{ hashFiles('Ferrofluid.Unity/Assets/**', 'Ferrofluid.Unity/SourceTextures/**', 'Ferrofluid.Unity/Packages/**', 'Ferrofluid.Unity/ProjectSettings/ProjectVersion.txt', 'Ferrofluid.Unity/ProjectSettings/ProjectSettings.asset') }}
           restore-keys: ferrofluid-windows-${{ runner.os }}-
       - name: Compile ferrofluid shaders and textures
+        if: steps.bundle-cache.outputs.cache-hit != 'true'
         uses: game-ci/unity-builder@v6.0.0
         env:
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
