@@ -113,7 +113,7 @@ try {
         }
         $rows = @(Import-Csv -LiteralPath $result -Delimiter ([char]9))
         $rows | Format-Table -AutoSize
-        $expectedRows = 26
+        $expectedRows = 28
         if ($MenuSmoke) {
             $expectedRows = 2
             if (!(Test-Path -LiteralPath (Join-Path $output 'menu-smoke.txt') -PathType Leaf)) {

@@ -21,7 +21,9 @@ namespace ChromaGLS.Settings
         private const float SharedRepositionTolerance = 0.05f;
         private const float HeldSwingDampingRatio = 0.225f;
         private const float CubeFaceSettlingMaximumSpeed = 1.5f;
-        private const float CubeFrictionContactGap = 0.002f;
+        private const float SupportContactGap = 0.002f;
+        private const float GroundSpinRippleRadians = 8f * Mathf.PI;
+        private const float GroundSpinRippleMinimumSpeed = 2f * Mathf.PI;
         private const float MaximumCubeCornerFriction = 0.05f;
         private const float MaximumCubeCornerSlidingGripMultiplier = 8f;
         private const float MaximumAngularSpeed = FerrofluidGrabPhysics.MaximumAngularSpeed;
@@ -131,6 +133,12 @@ namespace ChromaGLS.Settings
         private Vector3 _surfaceLinearKick;
         private float _surfaceFluidGravity;
         private Vector3 _surfaceAngularKick;
+        private Vector3 _queuedRippleContact;
+        private Vector3 _groundSpinSupportNormal;
+        private Vector3 _queuedGroundSpinRipple;
+        private float _groundSpinRippleAngle;
+        private bool _rippleContactThisStep;
+        private bool _carriedRippleContact;
         private Vector3 _renderedCubeLinearKick;
         private Vector3 _renderedCubeAngularKick;
         private Vector3 _heldSurfaceTurn;
@@ -146,6 +154,8 @@ namespace ChromaGLS.Settings
         }
 
         internal bool IsHeld => _attachTransform != null;
+
+        internal bool TrackRippleContacts { get; set; }
 
         internal float BoundingRadius => _grabShape.BoundingRadius;
 
@@ -250,6 +260,9 @@ namespace ChromaGLS.Settings
 
         internal void CapturePreviousPhysicsPose()
         {
+            // A cube can still publish the last part of its contact kick as the render interval advances.
+            _carriedRippleContact |= !_grabShape.IsSphere && _rippleContactThisStep;
+            _rippleContactThisStep = false;
             PhysicsRenderPose previous = _physicsPoseHistory[_physicsPoseHistory.Count - 1];
             if (_world != null && !_grabShape.IsSphere)
             {
@@ -276,6 +289,9 @@ namespace ChromaGLS.Settings
         internal void CaptureCurrentPhysicsPose(float stepSeconds)
         {
             PhysicsRenderPose current = new(_body);
+            if (TrackRippleContacts)
+                AdvanceGroundSpinRipple(current.AngularVelocity, stepSeconds);
+
             PhysicsRenderPose previous = _physicsPoseHistory[_physicsPoseHistory.Count - 1];
             if (UseHeldSurfaceMotion)
             {
@@ -358,6 +374,26 @@ namespace ChromaGLS.Settings
             _surfaceLinearKick = Vector3.zero;
             _surfaceAngularKick = Vector3.zero;
             return _world != null;
+        }
+
+        internal Vector3? TakeRippleContact()
+        {
+            Vector3 contact = _queuedRippleContact;
+            bool touched = _rippleContactThisStep || _carriedRippleContact || contact != Vector3.zero;
+            _queuedRippleContact = Vector3.zero;
+            _carriedRippleContact = false;
+
+            // Passive bodies get their waves from measured contacts. A rendered free-fall
+            // velocity sample can otherwise launch a full-height wave before the floor is hit.
+            bool driven = UseHeldSurfaceMotion || _forceStick.sqrMagnitude > 0f;
+            return touched || !driven ? contact : null;
+        }
+
+        internal Vector3 TakeGroundSpinRipple()
+        {
+            Vector3 direction = _queuedGroundSpinRipple;
+            _queuedGroundSpinRipple = Vector3.zero;
+            return direction;
         }
 
         internal void RenderPhysicsPose(float alpha)
@@ -1009,6 +1045,9 @@ namespace ChromaGLS.Settings
 #if FERROFLUID_CUBE_REPLAY && FERROFLUID_TWEAKS && V1_44_1
             CaptureCubeReplayContact(collision, isStay);
 #endif
+            if (TrackRippleContacts && collision.impulse.sqrMagnitude > 0f)
+                SampleRippleContact(collision, isStay);
+
             bool held = _attachTransform != null;
             if (_spinTestPhase != SpinPhase.Idle || (_grabShape.IsSphere && (held || !_floorAssistanceEnabled)))
                 return;
@@ -1038,7 +1077,7 @@ namespace ChromaGLS.Settings
 
                 // Speculative contacts can be above an adjacent surface. Only a nearby upward
                 // contact sets the support height for cube face and corner grip on the next step.
-                if (contact.separation <= CubeFrictionContactGap)
+                if (contact.separation <= SupportContactGap)
                     _cubeSupportY = Mathf.Max(_cubeSupportY, contact.point.y);
             }
 
@@ -1063,6 +1102,56 @@ namespace ChromaGLS.Settings
             }
 
             ResolveFloorContact(isStay);
+        }
+
+        private void SampleRippleContact(Collision collision, bool isStay)
+        {
+            float approach = isStay ? 0.35f : 0f;
+            Vector3 impact = Vector3.zero;
+            Vector3 relativeVelocity = collision.relativeVelocity;
+            for (int index = 0; index < collision.contactCount; index++)
+            {
+                ContactPoint contact = collision.GetContact(index);
+                Vector3 normal = contact.normal;
+                if (normal.y > Mathf.Max(0.7f, _groundSpinSupportNormal.y) && contact.separation <= SupportContactGap)
+                    _groundSpinSupportNormal = normal;
+
+                float normalSpeed = Vector3.Dot(relativeVelocity, normal);
+                if (normalSpeed <= approach)
+                    continue;
+
+                approach = normalSpeed;
+                impact = -normal * approach;
+            }
+
+            RecordRippleContact(impact);
+        }
+
+        private void AdvanceGroundSpinRipple(Vector3 angularVelocity, float stepSeconds)
+        {
+            float speedSquared = angularVelocity.sqrMagnitude;
+            if (speedSquared < GroundSpinRippleMinimumSpeed * GroundSpinRippleMinimumSpeed)
+            {
+                _groundSpinRippleAngle = 0f;
+                return;
+            }
+
+            if (_groundSpinSupportNormal == Vector3.zero)
+                return;
+
+            _groundSpinRippleAngle += Mathf.Sqrt(speedSquared) * stepSeconds;
+            if (_groundSpinRippleAngle < GroundSpinRippleRadians)
+                return;
+
+            _groundSpinRippleAngle -= GroundSpinRippleRadians;
+            _queuedGroundSpinRipple = -_groundSpinSupportNormal;
+        }
+
+        private void RecordRippleContact(Vector3 impact)
+        {
+            _rippleContactThisStep = true;
+            if (impact.sqrMagnitude > _queuedRippleContact.sqrMagnitude)
+                _queuedRippleContact = impact;
         }
 
         private bool RestoreSphereRebound(Collider supportCollider)
@@ -1427,6 +1516,9 @@ namespace ChromaGLS.Settings
             if (closing <= 0f)
                 return;
 
+            if (TrackRippleContacts)
+                RecordRippleContact(-normal * closing);
+
             Vector3 arm = Vector3.Cross(point - _body.worldCenterOfMass, normal);
             Vector3 inertia = _body.inertiaTensor;
             Vector3 angularPerImpulse = FerrofluidGrabPhysics.EvaluateInertiaTorque(
@@ -1546,6 +1638,7 @@ namespace ChromaGLS.Settings
         internal void AdvancePhysics(float deltaTime, float sampleTime)
         {
             _physicsDeltaTime = deltaTime;
+            _groundSpinSupportNormal = Vector3.zero;
 #if !V1_29_1
             _contactDeltaTime = deltaTime;
 #endif
@@ -1615,6 +1708,12 @@ namespace ChromaGLS.Settings
                     _wallLockAngleDegrees,
                     out position,
                     out velocity);
+                if (TrackRippleContacts && velocity != originVelocity)
+                {
+                    Vector3 outward = (originVelocity - velocity).normalized;
+                    RecordRippleContact(outward * Mathf.Max(0f, Vector3.Dot(originVelocity, outward)));
+                }
+
                 if (position != _body.position)
                     _body.position = position;
 

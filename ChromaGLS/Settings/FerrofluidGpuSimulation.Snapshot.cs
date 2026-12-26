@@ -34,13 +34,13 @@ namespace ChromaGLS.Settings
             "_MagnetHeightAmplification", "_BulgeAmplification", "_BulgeFieldStrength", "_BulgeSecondaryFieldStrength",
             "_MagnetHeightDeadZoneRadius", "_MagnetHeightStrengthCap",
             "_PrimitiveSpikeHeightRadius", "_PrimitiveSpikeTiltRadius", "_SurfaceSmoothingWidth",
-            "_MeshPositionResolution",
+            "_MeshPositionResolution", "_FluidRippleHistoryCount",
         };
 
         private static readonly string[] SurfaceDeclaredVectorSnapshotProperties =
         {
             "_FerrofluidBaseColor", "_FerrofluidReflectionStrengths", "_FluidSpinDeformation", "_TorusReflectionShadow",
-            "_SpikeImpulseResponse",
+            "_SpikeImpulseResponse", "_FluidRippleA", "_FluidRippleB", "_FluidRippleFronts", "_FluidRippleWidths", "_FluidSpinWake",
         };
 
         private static readonly string[] SurfaceDeclaredTextureSnapshotProperties =
@@ -79,6 +79,12 @@ namespace ChromaGLS.Settings
             [Shader.PropertyToID("_FadeAlpha")] = "_FadeAlpha",
             [Shader.PropertyToID("_FerrofluidObjectToWorld")] = "_FerrofluidObjectToWorld",
             [Shader.PropertyToID("_FluidSpinDeformation")] = "_FluidSpinDeformation",
+            [Shader.PropertyToID("_FluidRippleA")] = "_FluidRippleA",
+            [Shader.PropertyToID("_FluidRippleB")] = "_FluidRippleB",
+            [Shader.PropertyToID("_FluidRippleFronts")] = "_FluidRippleFronts",
+            [Shader.PropertyToID("_FluidRippleWidths")] = "_FluidRippleWidths",
+            [Shader.PropertyToID("_FluidRippleHistoryCount")] = "_FluidRippleHistoryCount",
+            [Shader.PropertyToID("_FluidSpinWake")] = "_FluidSpinWake",
             [Shader.PropertyToID("_EnvironmentTex")] = "_EnvironmentTex",
             [Shader.PropertyToID("_ThinFilmTex")] = "_ThinFilmTex",
             [Shader.PropertyToID("_ThinFilmScale")] = "_ThinFilmScale",
@@ -234,6 +240,16 @@ namespace ChromaGLS.Settings
             FerrofluidTorusChartGeometry? torusChart,
             Func<Vector3, Vector3>? localToRenderedBasis = null)
         {
+            JObject surfaceUniforms = DumpAppliedUniforms(_surfaceUniforms);
+            if (_fluidRippleHistoryCount != 0)
+            {
+                var values = new JArray();
+                for (int i = 0; i < 2 * _fluidRippleHistoryCount; i++)
+                    values.Add(FerrofluidSnapshotData.ToToken(_fluidRippleHistoryUniforms![i]));
+
+                surfaceUniforms["vectorArrays"] = new JObject { ["_FluidRippleHistory"] = values };
+            }
+
             var snapshot = new JObject
             {
                 ["shape"] = _shape.ToString(),
@@ -250,7 +266,7 @@ namespace ChromaGLS.Settings
                 ["appliedUniforms"] = new JObject
                 {
                     ["simulationMaterial"] = DumpAppliedUniforms(_simulationUniforms),
-                    ["surfaceMaterial"] = DumpAppliedUniforms(_surfaceUniforms),
+                    ["surfaceMaterial"] = surfaceUniforms,
                 },
                 ["simulationMaterial"] = _simulationMaterial != null
                     ? DumpMaterial(

@@ -199,7 +199,7 @@ namespace ChromaGLS.Settings
             // corner. Giving that predictive contact friction can turn the cube before it lands.
             for (int c = 0; c < pair.contactCount; c++)
             {
-                if (pair.GetSeparation(c) <= CubeFrictionContactGap)
+                if (pair.GetSeparation(c) <= SupportContactGap)
                     continue;
 
                 pair.SetStaticFriction(c, 0f);

@@ -1311,6 +1311,7 @@ namespace ChromaGLS.Settings
 
                 effect.InitializeFloorShadow(_enclosure.FloorY, _shadowLightDirection);
                 FerrofluidGrabbable grabbable = effect.gameObject.AddComponent<FerrofluidGrabbable>();
+                grabbable.TrackRippleContacts = effect.IsSmoothFluid;
                 if (_physicsWorld != null)
                     grabbable.ConfigurePhysicsWorld(_physicsWorld);
                 grabbable.Initialize(
@@ -1592,6 +1593,8 @@ namespace ChromaGLS.Settings
 
         internal FerrofluidGrabbable? Grabbable { get; set; }
 
+        internal bool IsSmoothFluid => !_simulation!.SupportsSpikePresentation;
+
         internal Vector3? SecondaryPointerTarget { get; set; }
 
         internal float OuterSphereRadius => Grabbable != null
@@ -1796,6 +1799,11 @@ namespace ChromaGLS.Settings
             {
                 _simulation!.SetPrimitiveFluidGravity(Grabbable.SurfaceFluidGravity);
                 _simulation.RecordPrimitivePhysicsImpulse(linearKick, angularKick);
+                if (Grabbable.TrackRippleContacts)
+                {
+                    _simulation.RecordFluidContact(Grabbable.TakeRippleContact());
+                    _simulation.RecordGroundSpinRipple(Grabbable.TakeGroundSpinRipple());
+                }
             }
 
             _simulation!.UpdatePrimitiveFrame(

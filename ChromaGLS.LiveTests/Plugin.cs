@@ -635,6 +635,13 @@ namespace ChromaGLS.LiveTests
                 }
             }
 
+            if (requested == Scenario.All)
+            {
+                using IEnumerator<float> rippleChecks = RunFluidRippleChecks();
+                while (rippleChecks.MoveNext())
+                    yield return null;
+            }
+
             if (!Includes(Scenario.CornerGrip))
                 yield break;
             phase = "Corner grip response";
@@ -680,6 +687,178 @@ namespace ChromaGLS.LiveTests
             finally
             {
                 cube.ConfigureContactPhysics(current);
+            }
+        }
+
+        private IEnumerator<float> RunFluidRippleChecks()
+        {
+            var manager = Object.FindAnyObjectByType<FerrofluidEnvironmentObjects.FerrofluidEnvironmentManager>();
+            bool cubeCollider = cube.BodyCollider.enabled;
+            cube.BodyCollider.enabled = false;
+            try
+            {
+                foreach (bool isSphere in new[] { false, true })
+                {
+                    phase = isSphere ? "Fluid sphere ripples and spin wake" : "Fluid cube ripples and spin wake";
+                    bool wasEnabled = isSphere ? FerrofluidEnvironmentObjects._fluidSphereEnabled : FerrofluidEnvironmentObjects._fluidCubeEnabled;
+                    if (isSphere)
+                        FerrofluidEnvironmentObjects.SetFluidSphereEnabled(true);
+                    else
+                        FerrofluidEnvironmentObjects.SetFluidCubeEnabled(true);
+
+                    FerrofluidPrimitiveEffect effect = isSphere ? manager._fluidSphere : manager._fluidCube;
+                    FerrofluidGrabbable grabbable = effect.Grabbable;
+                    Rigidbody liquid = grabbable.PhysicsBody;
+                    bool colliderEnabled = grabbable.BodyCollider.enabled;
+                    Vector3 originalPosition = liquid.position;
+                    Quaternion originalRotation = liquid.rotation;
+                    Vector3 originalVelocity = liquid.linearVelocity;
+                    Vector3 originalSpin = liquid.angularVelocity;
+                    grabbable.BodyCollider.enabled = true;
+                    try
+                    {
+                        Material material = effect._simulation.SurfaceMaterial;
+                        var enclosure = grabbable._enclosure;
+                        Vector3 outward = enclosure.RearNormal;
+                        FerrofluidGrabShape shape = grabbable.GrabShape;
+                        float floorExtent = FerrofluidGrabPhysics.EvaluateSupportExtent(shape, Quaternion.identity, Vector3.down);
+                        ResetBody(floorCenter + Vector3.up * (floorExtent + 0.012f), Vector3.zero);
+                        float softFloorWave = 0f;
+                        float softFloorWidth = 0f;
+                        for (float t = 0f; t < 0.24f; t += Time.fixedDeltaTime)
+                        {
+                            yield return t;
+                            (float amplitude, float width) = ImpactProfile(Vector3.down);
+                            if (amplitude <= softFloorWave)
+                                continue;
+
+                            softFloorWave = amplitude;
+                            softFloorWidth = width;
+                        }
+
+                        ResetBody(floorCenter + Vector3.up * (floorExtent + 0.20f), Vector3.down * 1.4f);
+                        float floorWave = 0f;
+                        float floorWidth = 0f;
+                        for (float t = 0f; t < 0.32f; t += Time.fixedDeltaTime)
+                        {
+                            yield return t;
+                            (float amplitude, float width) = ImpactProfile(Vector3.down);
+                            if (amplitude <= floorWave)
+                                continue;
+
+                            floorWave = amplitude;
+                            floorWidth = width;
+                        }
+
+                        float wallExtent = FerrofluidGrabPhysics.EvaluateSupportExtent(shape, Quaternion.identity, outward);
+                        Vector3 besideWall = floorCenter + (outward * (enclosure.Radius - wallExtent - 0.07f)) + (Vector3.up * 1.5f);
+                        ResetBody(besideWall, outward * 1.8f);
+                        float wallWave = 0f;
+                        for (float t = 0f; t < 0.28f; t += Time.fixedDeltaTime)
+                        {
+                            yield return t;
+                            wallWave = Mathf.Max(wallWave, ImpactProfile(outward).Amplitude);
+                        }
+
+                        ResetBody(floorCenter + Vector3.up * 3.2f, Vector3.zero);
+                        const float spin = 20f * 2f * Mathf.PI;
+                        liquid.angularVelocity = Vector3.up * spin;
+                        Vector2 previousCrest = CrestSample();
+                        float wake = 0f;
+                        int airRipples = 0;
+                        for (float t = 0f; t < 0.42f; t += Time.fixedDeltaTime)
+                        {
+                            yield return t;
+                            wake = Mathf.Max(wake, material.GetVector("_FluidSpinWake").w);
+                            if (TakeNewCrest(ref previousCrest, out _))
+                                airRipples++;
+                        }
+
+                        Quaternion groundPose = isSphere ? Quaternion.identity : Upright;
+                        float extent = FerrofluidGrabPhysics.EvaluateSupportExtent(shape, groundPose, Vector3.down);
+                        ResetBody(floorCenter + Vector3.up * extent, Vector3.zero);
+                        liquid.rotation = groundPose;
+                        liquid.angularVelocity = Vector3.up * spin;
+                        previousCrest = CrestSample();
+                        int spinRipples = 0;
+                        float turns = 0f;
+                        float lastRippleTurns = 0f;
+                        float minimumTurns = float.PositiveInfinity;
+                        float maximumTurns = 0f;
+                        float peakSpinRipple = 0f;
+                        for (float t = 0f; t < 0.90f; t += Time.fixedDeltaTime)
+                        {
+                            yield return t;
+                            turns += liquid.angularVelocity.magnitude * (Time.fixedDeltaTime / (2f * Mathf.PI));
+                            if (!TakeNewCrest(ref previousCrest, out Vector4 ripple)
+                                || Vector3.Dot(effect.transform.TransformDirection(ripple), Vector3.down) < 0.85f)
+                                continue;
+
+                            spinRipples++;
+                            float period = turns - lastRippleTurns;
+                            minimumTurns = Mathf.Min(minimumTurns, period);
+                            maximumTurns = Mathf.Max(maximumTurns, period);
+                            lastRippleTurns = turns;
+                            peakSpinRipple = Mathf.Max(peakSpinRipple, ripple.w);
+                        }
+
+                        Check(phase, softFloorWave > 0.00025f && softFloorWave < floorWave * 0.35f
+                            && softFloorWidth > floorWidth * 1.15f && floorWave > 0.009f && wallWave > 0.004f && wake > 0.001f
+                            && airRipples == 0 && spinRipples >= 3 && minimumTurns >= 3f && maximumTurns <= 5f
+                            && peakSpinRipple is > 0.0005f and < 0.002f
+                            && material.IsKeywordEnabled("FERROFLUID_DENSITY_ONLY") && effect._simulation._heightMap == null,
+                            $"soft/hard floor waves={softFloorWave * 1000f:F2}/{floorWave * 1000f:F2} mm, widths={softFloorWidth * 100f:F1}/{floorWidth * 100f:F1} cm, wall wave={wallWave * 1000f:F2} mm, spin wake={wake * 1000f:F2} mm, spin waves={spinRipples} ground/{airRipples} air, {minimumTurns:F2}–{maximumTurns:F2} turns per wave, peak={peakSpinRipple * 1000f:F2} mm");
+
+                        void ResetBody(Vector3 position, Vector3 velocity)
+                        {
+                            liquid.position = position;
+                            liquid.rotation = Quaternion.identity;
+                            liquid.linearVelocity = velocity;
+                            liquid.angularVelocity = Vector3.zero;
+                            liquid.WakeUp();
+                        }
+
+                        (float Amplitude, float Width) ImpactProfile(Vector3 direction)
+                        {
+                            Vector4 recent = material.GetVector("_FluidRippleA");
+                            Vector4 older = material.GetVector("_FluidRippleB");
+                            float recentAmplitude = recent.w * Mathf.Max(0f, Vector3.Dot(effect.transform.TransformDirection(recent), direction));
+                            float olderAmplitude = older.w * Mathf.Max(0f, Vector3.Dot(effect.transform.TransformDirection(older), direction));
+                            Vector4 inverseWidthScales = material.GetVector("_FluidRippleWidths");
+                            float amplitude = Mathf.Max(recentAmplitude, olderAmplitude);
+                            float inverseWidth = recentAmplitude >= olderAmplitude ? inverseWidthScales.x : inverseWidthScales.y;
+                            return (amplitude, amplitude > 0f ? 0.096f / inverseWidth : 0f);
+                        }
+
+                        Vector2 CrestSample()
+                            => new Vector2(material.GetVector("_FluidRippleFronts").x, material.GetVector("_FluidRippleA").w);
+
+                        bool TakeNewCrest(ref Vector2 previous, out Vector4 ripple)
+                        {
+                            ripple = material.GetVector("_FluidRippleA");
+                            float front = material.GetVector("_FluidRippleFronts").x;
+                            bool emitted = ripple.w > 0f && (previous.y <= 0f || front < previous.x);
+                            previous = new Vector2(front, ripple.w);
+                            return emitted;
+                        }
+                    }
+                    finally
+                    {
+                        grabbable.BodyCollider.enabled = colliderEnabled;
+                        liquid.position = originalPosition;
+                        liquid.rotation = originalRotation;
+                        liquid.linearVelocity = originalVelocity;
+                        liquid.angularVelocity = originalSpin;
+                        if (isSphere)
+                            FerrofluidEnvironmentObjects.SetFluidSphereEnabled(wasEnabled);
+                        else
+                            FerrofluidEnvironmentObjects.SetFluidCubeEnabled(wasEnabled);
+                    }
+                }
+            }
+            finally
+            {
+                cube.BodyCollider.enabled = cubeCollider;
             }
         }
 

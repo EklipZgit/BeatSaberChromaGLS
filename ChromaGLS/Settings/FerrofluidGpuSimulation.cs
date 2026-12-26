@@ -352,6 +352,8 @@ namespace ChromaGLS.Settings
                 _fieldRows = 0;
                 _particleCount = 0;
                 _particleTextureSize = 0;
+                _fluidRippleHistory = new FluidRipple[FluidRippleHistoryCapacity];
+                _fluidRippleHistoryUniforms = new Vector4[2 * FluidRippleHistoryCapacity];
             }
 
             _surfaceMaterial = new Material(resources.SurfaceShader)
@@ -1561,10 +1563,15 @@ namespace ChromaGLS.Settings
             }
         }
 
-        // Plain fluid runs no particle simulation. Only the analytic spin deformation and the
-        // support bulge springs advance, on the same fixed schedule as the spiked path.
         private void AdvanceFluidSimulation(float elapsedSeconds)
         {
+            Transform rendererTransform = _renderer.transform;
+            Quaternion rotationNow = rendererTransform.rotation;
+            float uniformScale = rendererTransform.lossyScale.x;
+
+            // Impacts can render immediately while the support springs wait for their next fixed step.
+            AdvanceFluidImpactRipples(rotationNow, uniformScale, elapsedSeconds);
+
             (int tickCount, float _, float remainder) = FerrofluidSimulationTiming.CalculateStepSchedule(
                 _simulationAccumulator,
                 elapsedSeconds,
@@ -1577,9 +1584,6 @@ namespace ChromaGLS.Settings
                 return;
             }
 
-            Transform rendererTransform = _renderer.transform;
-            Quaternion rotationNow = rendererTransform.rotation;
-            float uniformScale = rendererTransform.lossyScale.x;
             float motionSeconds = _primitiveMotionElapsedSeconds + elapsedSeconds;
             _primitiveMotionElapsedSeconds = 0f;
             float tickSeconds = Mathf.Min(motionSeconds / tickCount, FerrofluidSimulationTiming.IntervalSeconds);
@@ -1600,10 +1604,10 @@ namespace ChromaGLS.Settings
                 AdvanceSurfaceSprings(tickMilliseconds);
             }
 
+            AdvanceFluidWake(rotationNow, uniformScale, tickSeconds * tickCount);
             _previousPrimitiveRotation = rotationNow;
             _previousPrimitiveLinearVelocity = _pendingPrimitiveLinearVelocity;
             _previousPrimitiveAngularVelocity = _pendingPrimitiveAngularVelocity;
-            _pendingLinearKick = Vector3.zero;
             _pendingAngularKick = Vector3.zero;
         }
 

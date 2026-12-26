@@ -39,6 +39,12 @@ Shader "ChromaGLS/FerrofluidSurface"
         [HideInInspector] _BulgeFieldStrength ("Bulge Field Strength", Float) = 0
         [HideInInspector] _BulgeSecondaryFieldStrength ("Bulge Secondary Field Strength", Float) = 0
         [HideInInspector] _FluidSpinDeformation ("Fluid Spin Deformation", Vector) = (0, 1, 0, 0)
+        [HideInInspector] _FluidRippleA ("Fluid Ripple A", Vector) = (0, 0, 0, 0)
+        [HideInInspector] _FluidRippleB ("Fluid Ripple B", Vector) = (0, 0, 0, 0)
+        [HideInInspector] _FluidRippleFronts ("Fluid Ripple Fronts", Vector) = (0, 0, 0, 0)
+        [HideInInspector] _FluidRippleWidths ("Fluid Ripple Widths", Vector) = (1, 1, 0, 0)
+        [HideInInspector] _FluidRippleHistoryCount ("Fluid Ripple History Count", Float) = 0
+        [HideInInspector] _FluidSpinWake ("Fluid Spin Wake", Vector) = (0, 0, 0, 0)
         [HideInInspector] _RestPositionTex ("Rest Position", 2D) = "white" {}
         [HideInInspector] _DensityPressureTex ("Density Pressure", 2D) = "white" {}
         [HideInInspector] _SurfaceNormalTex ("Surface Normal Cache", 2D) = "black" {}
@@ -287,6 +293,13 @@ Shader "ChromaGLS/FerrofluidSurface"
         float _BulgeSecondaryFieldStrength;
         // Plain fluid analytic spin: xyz = object-local unit axis, w = world-space amplitude.
         float4 _FluidSpinDeformation;
+        float4 _FluidRippleA;
+        float4 _FluidRippleB;
+        float4 _FluidRippleFronts;
+        float4 _FluidRippleWidths;
+        float _FluidRippleHistoryCount;
+        float4 _FluidRippleHistory[32];
+        float4 _FluidSpinWake;
         // Rotate primitive UV folds away from the player-facing sides.
         float2 _PrimitiveYawCosSin;
         // Body motion in the primitive local frame, uploaded per simulation microstep.
@@ -1443,35 +1456,142 @@ Shader "ChromaGLS/FerrofluidSurface"
             return lerp(0.25552, 1.0 / 6.0, r * r * (0.4 + (0.6 * r)));
         }
 
-        float FerrofluidFluidSpinHeight(float3 position)
+        float4 FerrofluidImpactShudder(float3 radial, float4 pulse, float front, float cosine)
         {
-            float amplitude = _FluidSpinDeformation.w;
-            if (amplitude == 0.0)
+            float decay = saturate(1.0 - front / 0.52);
+            [branch]
+            if (decay == 0.0)
                 return 0.0;
-            float3 axis = _FluidSpinDeformation.xyz;
-            float axial = dot(position, axis);
-            float rPerpSquared = max(dot(position, position) - (axial * axial), 0.0);
-            return amplitude * ((rPerpSquared / FerrofluidFluidSpinMeanRPerpSquared()) - 1.0);
+
+            // Two broad modes move independently of the crest and fade toward the contact patch.
+            const float3 obliqueAxis = float3(0.48, -0.64, 0.6);
+            float oblique = dot(radial, obliqueAxis);
+            float axialWeight, obliqueWeight;
+            sincos(front * 17.0 + 0.65, axialWeight, obliqueWeight);
+            float axial = 0.5 * (3.0 * cosine * cosine - 1.0);
+            float sideways = oblique * (2.5 * oblique * oblique - 1.5);
+            float height = axialWeight * axial + obliqueWeight * sideways;
+            float3 slope = (3.0 * axialWeight * cosine) * pulse.xyz
+                + (obliqueWeight * (7.5 * oblique * oblique - 1.5)) * obliqueAxis;
+            float awayFromContact = 0.5 * (1.0 - cosine);
+            return (0.38 * pulse.w * decay * decay) * float4(
+                awayFromContact * slope - (0.5 * height) * pulse.xyz, awayFromContact * height);
         }
 
-        void FerrofluidFluidSpinDerivatives(float3 position, float3 baseDu, float3 baseDv, out float density, out float densityDu, out float densityDv)
+        float2 FerrofluidRippleProfile(float d)
         {
-            float amplitude = _FluidSpinDeformation.w;
-            if (amplitude == 0.0)
+            float squared = d * d;
+            [branch]
+            if (squared >= 1.0)
+                return 0.0;
+
+            float envelope = 1.0 - squared;
+            float height = envelope * envelope * (1.0 - 3.0 * squared);
+            float slope = d * envelope * (5.0 - 9.0 * squared);
+            return float2(slope, height);
+        }
+
+        float2 FerrofluidImpactCrests(float offset, float spacing, float inverseSpacing, float inverseHalfWidth)
+        {
+            // A spreading crest can overlap its neighbors. Tight crests only need the nearest profile.
+            float betweenCrests = spacing * inverseHalfWidth;
+            [branch]
+            if (betweenCrests < 2.0)
             {
-                density = 0.0;
-                densityDu = 0.0;
-                densityDv = 0.0;
-                return;
+                float d = offset * inverseHalfWidth;
+                return FerrofluidRippleProfile(d)
+                    + 0.5 * FerrofluidRippleProfile(d + betweenCrests)
+                    + 0.25 * FerrofluidRippleProfile(d + 2.0 * betweenCrests);
             }
+
+            float ring = clamp(floor(0.5 - offset * inverseSpacing), 0.0, 2.0);
+            return exp2(-ring) * FerrofluidRippleProfile(inverseHalfWidth * (offset + ring * spacing));
+        }
+
+        float2 FerrofluidImpactOrbit(float arc, float front, float spacing, float inverseSpacing, float inverseHalfWidth)
+        {
+            // Each lap reaches a point on the outward and return legs. Select the lap nearest
+            // the middle crest and exclude negative laps so no crests appear before launch.
+            float2 paths = float2(arc, 2.0 - arc);
+            float2 laps = max(0.0, floor(0.5 * (front - spacing + 1.0 - paths)));
+            float2 offsets = paths + 2.0 * laps - front;
+            float2 outward = FerrofluidImpactCrests(offsets.x, spacing, inverseSpacing, inverseHalfWidth);
+            float2 returning = FerrofluidImpactCrests(offsets.y, spacing, inverseSpacing, inverseHalfWidth);
+            return float2(outward.x - returning.x, outward.y + returning.y);
+        }
+
+        float4 FerrofluidImpactWave(float3 radial, float4 pulse, float front, float inverseWidthScale)
+        {
+            [branch]
+            if (pulse.w == 0.0)
+                return 0.0;
+
+            const float inversePi = 0.31830988618;
+            float cosine = clamp(dot(radial, pulse.xyz), -1.0, 1.0);
+            float4 shudder = FerrofluidImpactShudder(radial, pulse, front, cosine);
+            float arc = acos(cosine) * inversePi;
+            float spacing = _FluidRippleFronts.z;
+            float inverseSpacing = _FluidRippleFronts.w;
+            // Strong impacts and airborne motion use 9.6 cm wide crests at 15 cm spacing.
+            float inverseHalfWidth = inverseSpacing * (inverseWidthScale / 0.32);
+            float2 impact = FerrofluidImpactOrbit(arc, front, spacing, inverseSpacing, inverseHalfWidth);
+            // The opposite pole is the remainder of the same half circumference.
+            float2 opposite = 0.65 * FerrofluidImpactOrbit(1.0 - arc, front, spacing, inverseSpacing, inverseHalfWidth);
+            float arcDerivative = 2.0 * inversePi * rsqrt(max(1.0 - cosine * cosine, 0.000001));
+            float slope = (impact.x - opposite.x) * inverseHalfWidth * arcDerivative;
+            return shudder + pulse.w * float4(pulse.xyz * slope, impact.y + opposite.y);
+        }
+
+        // xyz is the gradient with respect to object position, w is world-space height.
+        float4 FerrofluidFluidSurface(float3 position)
+        {
             float3 axis = _FluidSpinDeformation.xyz;
-            float invMean = 1.0 / FerrofluidFluidSpinMeanRPerpSquared();
-            float axial = dot(position, axis);
-            float rPerpSquared = max(dot(position, position) - (axial * axial), 0.0);
-            density = amplitude * ((rPerpSquared * invMean) - 1.0);
-            float slopeScale = 2.0 * amplitude * invMean;
-            densityDu = slopeScale * (dot(position, baseDu) - (axial * dot(baseDu, axis)));
-            densityDv = slopeScale * (dot(position, baseDv) - (axial * dot(baseDv, axis)));
+            float spinAmplitude = _FluidSpinDeformation.w;
+            float4 surface = 0.0;
+            [branch]
+            if (spinAmplitude > 0.0)
+            {
+                float axial = dot(position, axis);
+                float square = max(dot(position, position) - axial * axial, 0.0);
+                float inverseMean = 1.0 / FerrofluidFluidSpinMeanRPerpSquared();
+                surface = float4(2.0 * spinAmplitude * inverseMean * (position - axial * axis),
+                    spinAmplitude * (square * inverseMean - 1.0));
+            }
+
+            [branch]
+            if (_FluidRippleA.w == 0.0 && _FluidRippleB.w == 0.0 && _FluidRippleHistoryCount == 0.0 && _FluidSpinWake.w == 0.0)
+                return surface;
+
+            float invRadius = rsqrt(dot(position, position));
+            float3 radial = position * invRadius;
+            // Heights are signed, so a crest can reinforce another crest or cancel a trough.
+            float4 wave = FerrofluidImpactWave(radial, _FluidRippleA, _FluidRippleFronts.x, _FluidRippleWidths.x)
+                + FerrofluidImpactWave(radial, _FluidRippleB, _FluidRippleFronts.y, _FluidRippleWidths.y);
+            [loop]
+            for (int i = 0; i < (int)_FluidRippleHistoryCount; i++)
+            {
+                float2 phaseAndWidth = _FluidRippleHistory[2 * i + 1].xy;
+                wave += FerrofluidImpactWave(radial, _FluidRippleHistory[2 * i], phaseAndWidth.x, phaseAndWidth.y);
+            }
+
+            [branch]
+            if (_FluidSpinWake.w != 0.0)
+            {
+                float3 crest = _FluidSpinWake.xyz;
+                float3 across = cross(axis, crest);
+                float x = dot(radial, crest);
+                float y = dot(radial, across);
+                float z = dot(radial, axis);
+                float lobes = x * x - y * y;
+                float latitude = 1.0 - 5.0 * z * z;
+                wave += _FluidSpinWake.w * float4(
+                    2.0 * latitude * (x * crest - y * across) - (10.0 * z * lobes) * axis,
+                    lobes * latitude);
+            }
+
+            surface.xyz += invRadius * (wave.xyz - radial * dot(radial, wave.xyz));
+            surface.w += wave.w;
+            return surface;
         }
 
         // Support follows the queried surface point, not the spike owning a height-map texel.
@@ -1573,8 +1693,7 @@ Shader "ChromaGLS/FerrofluidSurface"
             float3 worldSurfaceNormal = RenderedWorldDirection(basePosition, baseNormal, unity_ObjectToWorld);
             float bulgeHeight = FerrofluidSupportBulge(worldBasePosition, worldSurfaceNormal);
         #if defined(FERROFLUID_DENSITY_ONLY)
-            float spinHeight = FerrofluidFluidSpinHeight(basePosition);
-            return worldBasePosition + (worldSurfaceNormal * (bulgeHeight + spinHeight));
+            return worldBasePosition + (worldSurfaceNormal * (bulgeHeight + FerrofluidFluidSurface(basePosition).w));
         #else
             int width = (int)(shadow && _ShadowSmoothingWidth > 0.0 ? _ShadowSmoothingWidth : _SurfaceSmoothingWidth);
         #if defined(FERROFLUID_PRIMITIVE_ATLAS)
@@ -1640,7 +1759,8 @@ Shader "ChromaGLS/FerrofluidSurface"
         #endif
         #if defined(FERROFLUID_DENSITY_ONLY)
             FerrofluidSurfaceField field = (FerrofluidSurfaceField)0;
-            field.density = FerrofluidFluidSpinHeight(analyticBasePosition);
+            float4 fluidSurface = FerrofluidFluidSurface(analyticBasePosition);
+            field.density = fluidSurface.w;
         #elif defined(FERROFLUID_PRIMITIVE_ATLAS)
             FerrofluidSurfaceField field = EvaluatePrimitiveField((int)_SurfaceSmoothingWidth, radial, tangent, bitangent);
         #else
@@ -1691,7 +1811,8 @@ Shader "ChromaGLS/FerrofluidSurface"
                 }
 
             #if defined(FERROFLUID_DENSITY_ONLY)
-                FerrofluidFluidSpinDerivatives(analyticBasePosition, baseDu, baseDv, field.density, field.densityDu, field.densityDv);
+                field.densityDu = dot(fluidSurface.xyz, baseDu);
+                field.densityDv = dot(fluidSurface.xyz, baseDv);
             #endif
                 float support = bulgeHeight + field.density;
                 float3 surfaceDu = mul(objectToWorld, baseDu + (normalDu * support * inverseScale))
@@ -1771,8 +1892,8 @@ Shader "ChromaGLS/FerrofluidSurface"
             float bulgeNextCross = FerrofluidSupportBulge(worldBaseNextCross, worldNormalNextCross);
             float bulgePreviousCross = FerrofluidSupportBulge(worldBasePreviousCross, worldNormalPreviousCross);
             #if defined(FERROFLUID_DENSITY_ONLY)
-            field.densityDu = (FerrofluidFluidSpinHeight(baseNextPerimeter) - FerrofluidFluidSpinHeight(basePreviousPerimeter)) / derivativeSpan.x;
-            field.densityDv = (FerrofluidFluidSpinHeight(baseNextCross) - FerrofluidFluidSpinHeight(basePreviousCross)) / derivativeSpan.y;
+            field.densityDu = (FerrofluidFluidSurface(baseNextPerimeter).w - FerrofluidFluidSurface(basePreviousPerimeter).w) / derivativeSpan.x;
+            field.densityDv = (FerrofluidFluidSurface(baseNextCross).w - FerrofluidFluidSurface(basePreviousCross).w) / derivativeSpan.y;
             #endif
             float bulgeDu = (bulgeNextPerimeter - bulgePreviousPerimeter) / derivativeSpan.x;
             float bulgeDv = (bulgeNextCross - bulgePreviousCross) / derivativeSpan.y;

@@ -24,6 +24,438 @@ namespace ChromaGLS.FerrofluidBundle
         public static void RunPerformance()
             => FerrofluidValidationRunner.Run(typeof(PerformanceValidation));
 
+        public static void RunRipples()
+            => FerrofluidValidationRunner.Run(typeof(RippleValidation));
+
+        public static void RunGroundSpinRipples()
+            => FerrofluidValidationRunner.Run(typeof(GroundSpinRippleValidation));
+
+        private static class GroundSpinRippleValidation
+        {
+            private const BindingFlags Instance = BindingFlags.Instance | BindingFlags.NonPublic;
+            private const float StepSeconds = 1f / 120f;
+
+            private static void RunRuntime()
+            {
+                object config = FerrofluidValidationRuntime.CreateConfig();
+                Assembly plugin = config.GetType().Assembly;
+                Type worldType = plugin.GetType("ChromaGLS.Settings.FerrofluidPhysicsWorld", true)!;
+                Type bodyType = plugin.GetType("ChromaGLS.Settings.FerrofluidGrabbable", true)!;
+                Type enclosureType = plugin.GetType("ChromaGLS.Settings.FerrofluidGrabEnclosure", true)!;
+                Type grabPhysicsType = plugin.GetType("ChromaGLS.Settings.FerrofluidGrabPhysics", true)!;
+                using IDisposable world = (IDisposable)Activator.CreateInstance(worldType, nonPublic: true)!;
+                object enclosure = Activator.CreateInstance(enclosureType, Instance, null,
+                    new object[] { Vector3.zero, 5f, Vector3.back * 5f, Vector3.forward, 0f }, null)!;
+                var floor = new GameObject("Ground spin ripple validation floor");
+                var material = new PhysicsMaterial("Ground spin ripple validation material");
+                try
+                {
+                    BoxCollider floorCollider = floor.AddComponent<BoxCollider>();
+                    floorCollider.center = Vector3.down * 0.1f;
+                    floorCollider.size = new Vector3(8f, 0.2f, 8f);
+                    floorCollider.sharedMaterial = material;
+                    worldType.GetMethod("MoveRootToScene", Instance)!.Invoke(world, new object[] { floor });
+                    MethodInfo step = worldType.GetMethod("Step", Instance)!;
+                    MethodInfo takeImpact = bodyType.GetMethod("TakeRippleContact", Instance)!;
+                    MethodInfo? takeSpin = bodyType.GetMethod("TakeGroundSpinRipple", Instance);
+                    var failures = new List<string>();
+                    foreach (string shape in new[] { "RoundedCube", "Sphere" })
+                    {
+                        using var fluid = new FerrofluidValidationRuntime(shape, config, spikesAllowed: false);
+                        var root = new GameObject("Ground spin ripple validation toy");
+                        try
+                        {
+                            root.transform.localScale = Vector3.one * 0.55f;
+                            ((MeshRenderer)fluid.Get("_renderer")).transform.localScale = root.transform.localScale;
+                            root.transform.position = Vector3.up * 3f;
+                            var toy = root.AddComponent(bodyType);
+                            bodyType.GetMethod("ConfigurePhysicsWorld", Instance)!.Invoke(toy, new object[] { world });
+                            bodyType.GetMethod("Initialize", Instance)!.Invoke(toy, new[] { enclosure, shape == "Sphere", material, null });
+                            bodyType.GetMethod("ConfigureFloorContact", Instance)!.Invoke(toy, new object[] { floorCollider });
+                            bodyType.GetProperty("TrackRippleContacts", Instance)!.SetValue(toy, true);
+                            Rigidbody body = (Rigidbody)bodyType.GetProperty("PhysicsBody", Instance)!.GetValue(toy)!;
+                            Material surface = (Material)fluid.Get("_surfaceMaterial");
+                            float time = 0f;
+                            float spinRate = 20f * 2f * Mathf.PI;
+                            body.angularVelocity = Vector3.up * spinRate;
+                            List<Vector2> airborne = Observe(55);
+
+                            Quaternion groundPose = shape == "Sphere"
+                                ? Quaternion.identity
+                                : Quaternion.FromToRotation(Vector3.one.normalized, Vector3.up);
+                            object grabShape = bodyType.GetProperty("GrabShape", Instance)!.GetValue(toy)!;
+                            float extent = (float)grabPhysicsType.GetMethod("EvaluateSupportExtent", BindingFlags.Static | BindingFlags.NonPublic)!
+                                .Invoke(null, new[] { grabShape, groundPose, Vector3.down })!;
+                            body.position = Vector3.up * extent;
+                            body.rotation = groundPose;
+                            body.linearVelocity = Vector3.zero;
+                            body.angularVelocity = Vector3.up * spinRate;
+                            List<Vector2> grounded = Observe(115);
+                            if (airborne.Count != 0 || grounded.Count < 3 || grounded[0].x is < 3.7f or > 4.4f)
+                                failures.Add($"{shape}: expected a light wave every four grounded turns, got {grounded.Count} ground and {airborne.Count} air waves.");
+
+                            for (int i = 0; i < grounded.Count; i++)
+                            {
+                                float turns = grounded[i].x - (i > 0 ? grounded[i - 1].x : 0f);
+                                float height = grounded[i].y;
+                                string message = $"{shape}: wave after {turns:F2} turns, crest={height * 1000f:F2} mm";
+                                if (turns is < 3.7f or > 4.4f || height is < 0.0005f or > 0.002f)
+                                    failures.Add(message);
+                                else
+                                    Debug.Log($"[GroundSpinRippleValidation] {message}");
+                            }
+
+                            List<Vector2> Observe(int steps)
+                            {
+                                var pulses = new List<Vector2>();
+                                float turns = 0f;
+                                for (int i = 0; i < steps; i++)
+                                {
+                                    time += StepSeconds;
+                                    step.Invoke(world, new object[] { StepSeconds, StepSeconds, time });
+                                    turns += body.angularVelocity.magnitude * (StepSeconds / (2f * Mathf.PI));
+                                    fluid.Invoke("RecordFluidContact", takeImpact.Invoke(toy, null)!);
+                                    Vector3 spin = takeSpin?.Invoke(toy, null) is Vector3 pulse ? pulse : Vector3.zero;
+                                    if (spin != Vector3.zero)
+                                        fluid.Invoke("RecordGroundSpinRipple", spin);
+
+                                    fluid.Invoke("AdvancePrimitiveSimulation", StepSeconds);
+                                    if (spin != Vector3.zero)
+                                        pulses.Add(new Vector2(turns, surface.GetVector("_FluidRippleA").w));
+                                }
+
+                                return pulses;
+                            }
+                        }
+                        finally
+                        {
+                            Object.DestroyImmediate(root);
+                        }
+                    }
+
+                    AssertTrue(failures.Count == 0, string.Join(" | ", failures));
+                    Debug.Log("[GroundSpinRippleValidation] PASS: both shapes emit light ground spin ripples and stay quiet in midair.");
+                }
+                finally
+                {
+                    Object.DestroyImmediate(floor);
+                    Object.DestroyImmediate(material);
+                }
+            }
+        }
+
+        private static class RippleValidation
+        {
+            private static void RunRuntime()
+            {
+                var samples = new Vector2[81];
+                for (int i = 0; i < samples.Length; i++)
+                    samples[i] = new Vector2(((i % 9) + 0.5f) / 9f, ((i / 9) + 0.5f) / 9f);
+
+                var failures = new List<string>();
+                foreach (string shape in new[] { "RoundedCube", "Sphere" })
+                {
+                    object config = FerrofluidValidationRuntime.CreateConfig();
+                    using var fluid = new FerrofluidValidationRuntime(shape, config, spikesAllowed: false);
+                    var material = (Material)fluid.Get("_surfaceMaterial");
+                    var renderer = (MeshRenderer)fluid.Get("_renderer");
+                    renderer.transform.localScale = Vector3.one * 0.55f;
+                    Matrix4x4 objectToWorld = renderer.localToWorldMatrix;
+                    Color[] rest = FerrofluidSurfaceProbe.Sample(material, samples, 0, objectToWorld);
+                    Color[] normals = FerrofluidSurfaceProbe.Sample(material, samples, 1, objectToWorld);
+                    fluid.Invoke("SetPrimitiveMotion", Vector3.zero, Vector3.zero);
+                    fluid.Invoke("RecordPrimitivePhysicsImpulse", Vector3.right * 1.5f, Vector3.zero);
+                    fluid.Invoke("AdvancePrimitiveSimulation", 1f / 480f);
+                    float launchFront = material.GetVector("_FluidRippleFronts").x;
+                    float peak = ReadCrestHeights(fluid, config, material, objectToWorld, 1)[0];
+                    float oppositePeak = ReadCrestHeights(fluid, config, material, objectToWorld, 1, opposite: true)[0];
+                    string peakHeight = $"{shape}: first-frame crests={peak * 1000f:F2} mm at impact and {oppositePeak * 1000f:F2} mm opposite after a 1.5 m/s impact";
+                    if (Mathf.Abs(peak - 0.01f) > 0.001f || oppositePeak is < 0.007f or > 0.0115f)
+                        failures.Add(peakHeight);
+                    else
+                        Debug.Log($"[FerrofluidRippleValidation] {peakHeight}");
+
+                    Color[] firstFrame = FerrofluidSurfaceProbe.Sample(material, samples, 0, objectToWorld);
+                    int moved = 0;
+                    int distant = 0;
+                    float minimum = 0f;
+                    float maximum = 0f;
+                    for (int i = 0; i < rest.Length; i++)
+                    {
+                        Vector3 origin = (Vector4)rest[i];
+                        if (origin.normalized.x is < -0.94f or > 0.25f)
+                            continue;
+
+                        distant++;
+                        Vector3 normal = ((Vector4)normals[i]).normalized;
+                        float height = Vector3.Dot(((Vector4)firstFrame[i]) - (Vector4)rest[i], normal);
+                        if (Mathf.Abs(height) > 0.0002f)
+                            moved++;
+
+                        minimum = Mathf.Min(minimum, height);
+                        maximum = Mathf.Max(maximum, height);
+                    }
+
+                    string shudder = $"{shape}: immediate motion at {moved}/{distant} distant samples, {minimum * 1000f:F2} to {maximum * 1000f:F2} mm";
+                    if (moved * 2 < distant || minimum > -0.0004f || maximum < 0.0004f
+                        || minimum < -0.004f || maximum > 0.004f)
+                        failures.Add(shudder);
+                    else
+                        Debug.Log($"[FerrofluidRippleValidation] {shudder}");
+
+                    Advance(12);
+                    float travel = material.GetVector("_FluidRippleFronts").x - launchFront;
+                    float travelingCrest = ReadCrestHeights(fluid, config, material, objectToWorld, 1)[0];
+                    float oppositeCrest = ReadCrestHeights(fluid, config, material, objectToWorld, 1, opposite: true)[0];
+                    string progress = $"{shape}: wavefronts traveled {travel:P1} of the pole-to-pole arc in 100 ms with crests of {travelingCrest * 1000f:F2}/{oppositeCrest * 1000f:F2} mm";
+                    if (travel is < 0.100f or > 0.115f || travelingCrest < 0.005f || oppositeCrest < 0.003f)
+                        failures.Add(progress);
+                    else
+                        Debug.Log($"[FerrofluidRippleValidation] {progress}");
+
+                    Advance(28);
+                    CheckSpacing(opposite: false);
+                    CheckSpacing(opposite: true);
+
+                    float shoulder = ReadCrestHeights(fluid, config, material, objectToWorld, 1, arcOffset: -0.055f)[0];
+                    if (shoulder < 0.0005f)
+                        failures.Add($"{shape}: a spreading crest must move the surface 5.5 cm from its peak (motion={shoulder * 1000f:F2} mm).");
+
+                    Advance(116);
+                    CheckTravel(1.3f, 0.70f);
+                    Advance(96);
+                    CheckTravel(2.1f, 1.13f);
+                    Advance(96);
+                    CheckTravel(2.9f, 1.56f);
+                    Advance(6);
+                    CheckTravel(2.95f, 1.59f);
+
+                    Advance(12);
+                    float impactResidual = MaximumMotion(rest, FerrofluidSurfaceProbe.Sample(material, samples, 0, objectToWorld));
+                    if (impactResidual > 0.00002f)
+                        failures.Add($"{shape}: impact ripples must settle (residual={impactResidual * 1000f:F3} mm).");
+
+                    (float softPeak, float softShoulder) = ContactCrest(0.5f);
+                    (float hardPeak, float hardShoulder) = ContactCrest(2.5f);
+                    string contactProfile = $"{shape}: soft/hard contact crests={softPeak * 1000f:F2}/{hardPeak * 1000f:F2} mm with relative shoulders {softShoulder / softPeak:P1}/{hardShoulder / hardPeak:P1} at 5.5 cm";
+                    if (softPeak < 0.0008f || softPeak > hardPeak * 0.25f || hardPeak < 0.013f
+                        || softShoulder < softPeak * 0.055f || hardShoulder > hardPeak * 0.035f)
+                        failures.Add(contactProfile);
+                    else
+                        Debug.Log($"[FerrofluidRippleValidation] {contactProfile}");
+
+                    CheckInterference();
+                    CheckContactRetention();
+
+                    fluid.Invoke("SetPrimitiveMotion", Vector3.zero, Vector3.up * (20f * 2f * Mathf.PI));
+                    Advance(120);
+                    Color[] spun = FerrofluidSurfaceProbe.Sample(material, samples, 0, objectToWorld);
+                    Advance(8);
+                    float spinMotion = MaximumMotion(spun, FerrofluidSurfaceProbe.Sample(material, samples, 0, objectToWorld));
+                    if (spinMotion < 0.001f)
+                        failures.Add($"{shape}: steady 20 RPS must keep the height pattern moving (motion={spinMotion * 1000f:F2} mm).");
+
+                    fluid.Invoke("SetPrimitiveMotion", Vector3.zero, Vector3.zero);
+                    Advance(180);
+                    float spinResidual = MaximumMotion(rest, FerrofluidSurfaceProbe.Sample(material, samples, 0, objectToWorld));
+                    if (spinResidual > 0.00002f)
+                        failures.Add($"{shape}: the wake must settle after spin stops (residual={spinResidual * 1000f:F3} mm).");
+
+                    Debug.Log($"[FerrofluidRippleValidation] {shape}: spin motion={spinMotion * 1000f:F2} mm.");
+
+                    void Advance(int ticks)
+                    {
+                        for (int tick = 0; tick < ticks; tick++)
+                            fluid.Invoke("AdvancePrimitiveSimulation", 1f / 120f);
+                    }
+
+                    void CheckSpacing(bool opposite)
+                    {
+                        float[] crests = ReadCrestHeights(fluid, config, material, objectToWorld, 3, opposite: opposite);
+                        float lead = crests[0];
+                        float second = crests[1];
+                        float third = crests[2];
+                        string end = opposite ? "opposite" : "impact";
+                        string heights = $"{shape}: {end} crest heights={lead * 1000f:F2}, {second * 1000f:F2}, {third * 1000f:F2} mm at 15 cm arc spacing";
+                        if (lead < 0.0015f || Mathf.Abs(second - (lead * 0.5f)) > lead * 0.06f
+                            || Mathf.Abs(third - (lead * 0.25f)) > lead * 0.04f)
+                            failures.Add(heights);
+                        else
+                            Debug.Log($"[FerrofluidRippleValidation] {heights}");
+                    }
+
+                    void CheckTravel(float seconds, float expectedLaps)
+                    {
+                        float laps = (material.GetVector("_FluidRippleFronts").x - launchFront) * 0.5f;
+                        float impact = ReadCrestHeights(fluid, config, material, objectToWorld, 1)[0];
+                        float opposite = ReadCrestHeights(fluid, config, material, objectToWorld, 1, opposite: true)[0];
+                        float widthScale = 1f / material.GetVector("_FluidRippleWidths").x;
+                        float expectedWidth = 1f + (4f * laps / 1.625f);
+                        float maximumHeight = peak * (expectedLaps >= 1.5f ? 0.08f : 0.65f);
+                        string lap = $"{shape}: after {seconds:F2} s, at lap {laps:F2}, impact/opposite crests={impact * 1000f:F2}/{opposite * 1000f:F2} mm, width={9.6f * widthScale:F1} cm";
+                        if (Mathf.Abs(laps - expectedLaps) > 0.04f || Mathf.Abs(widthScale - expectedWidth) > 0.02f
+                            || impact > maximumHeight || opposite > maximumHeight)
+                            failures.Add(lap);
+                        else
+                            Debug.Log($"[FerrofluidRippleValidation] {lap}");
+                    }
+
+                    (float Peak, float Shoulder) ContactCrest(float speed)
+                    {
+                        fluid.Invoke("RecordPrimitivePhysicsImpulse", Vector3.right * 3f, Vector3.zero);
+                        fluid.Invoke("RecordFluidContact", Vector3.right * speed);
+                        Advance(1);
+                        float height = ReadCrestHeights(fluid, config, material, objectToWorld, 1)[0];
+                        float width = ReadCrestHeights(fluid, config, material, objectToWorld, 1, arcOffset: 0.055f)[0];
+                        fluid.Invoke("AdvancePrimitiveSimulation", 5f);
+                        return (height, width);
+                    }
+
+                    void CheckInterference()
+                    {
+                        Vector3 kick = Vector3.right * 1.5f;
+                        fluid.Invoke("RecordPrimitivePhysicsImpulse", kick, Vector3.zero);
+                        Advance(11);
+                        fluid.Invoke("RecordPrimitivePhysicsImpulse", kick, Vector3.zero);
+                        Advance(85);
+                        Vector4 fronts = material.GetVector("_FluidRippleFronts");
+                        Vector2[] probes = MapWaveAngles(fluid, config, new[]
+                        {
+                            (fronts.x + fronts.y) * 0.5f * Mathf.PI,
+                            Mathf.Lerp(fronts.x, fronts.y, 0.15f) * Mathf.PI,
+                        });
+                        Color[] combined = FerrofluidSurfaceProbe.Sample(material, probes, 0, objectToWorld);
+                        Vector4 newer = material.GetVector("_FluidRippleA");
+                        Vector4 older = material.GetVector("_FluidRippleB");
+                        material.SetVector("_FluidRippleA", Vector4.zero);
+                        Color[] earlier = FerrofluidSurfaceProbe.Sample(material, probes, 0, objectToWorld);
+                        material.SetVector("_FluidRippleB", Vector4.zero);
+                        Color[] baseline = FerrofluidSurfaceProbe.Sample(material, probes, 0, objectToWorld);
+                        material.SetVector("_FluidRippleA", newer);
+                        Color[] later = FerrofluidSurfaceProbe.Sample(material, probes, 0, objectToWorld);
+                        material.SetVector("_FluidRippleB", older);
+
+                        float reinforcement = 0f;
+                        float cancellation = 0f;
+                        for (int i = 0; i < probes.Length; i++)
+                        {
+                            Vector4 first = (Vector4)earlier[i] - (Vector4)baseline[i];
+                            Vector4 second = (Vector4)later[i] - (Vector4)baseline[i];
+                            Vector4 sum = (Vector4)combined[i] - (Vector4)baseline[i];
+                            if ((sum - first - second).magnitude > 0.00005f)
+                                failures.Add($"{shape}: ripple displacements must add at overlap sample {i}.");
+
+                            float larger = Mathf.Max(first.magnitude, second.magnitude);
+                            if (i == 0)
+                                reinforcement = sum.magnitude - larger;
+                            else
+                                cancellation = larger - sum.magnitude;
+                        }
+
+                        string interference = $"{shape}: overlapping ripples reinforce by {reinforcement * 1000f:F2} mm and cancel by {cancellation * 1000f:F2} mm";
+                        if (reinforcement < 0.0005f || cancellation < 0.0002f)
+                            failures.Add(interference);
+                        else
+                            Debug.Log($"[FerrofluidRippleValidation] {interference}");
+
+                        fluid.Invoke("AdvancePrimitiveSimulation", 5f);
+                    }
+
+                    void CheckContactRetention()
+                    {
+                        fluid.Invoke("RecordFluidContact", Vector3.right * 2.5f);
+                        Advance(15);
+                        fluid.Invoke("RecordFluidContact", Vector3.right * 0.5f);
+                        Advance(15);
+                        float firstAngle = material.GetVector("_FluidRippleFronts").y * Mathf.PI;
+                        Vector2[] probes = MapWaveAngles(fluid, config, new[] { firstAngle });
+                        Vector4 later = material.GetVector("_FluidRippleA");
+                        Vector4 first = material.GetVector("_FluidRippleB");
+                        material.SetVector("_FluidRippleA", Vector4.zero);
+                        Color before = FerrofluidSurfaceProbe.Sample(material, probes, 0, objectToWorld)[0];
+                        material.SetVector("_FluidRippleB", Vector4.zero);
+                        Color baseline = FerrofluidSurfaceProbe.Sample(material, probes, 0, objectToWorld)[0];
+                        material.SetVector("_FluidRippleA", later);
+                        material.SetVector("_FluidRippleB", first);
+
+                        fluid.Invoke("RecordFluidContact", Vector3.right * 0.4f);
+                        Advance(1);
+                        later = material.GetVector("_FluidRippleA");
+                        Vector4 second = material.GetVector("_FluidRippleB");
+                        material.SetVector("_FluidRippleA", Vector4.zero);
+                        material.SetVector("_FluidRippleB", Vector4.zero);
+                        Color after = FerrofluidSurfaceProbe.Sample(material, probes, 0, objectToWorld)[0];
+                        material.SetVector("_FluidRippleA", later);
+                        material.SetVector("_FluidRippleB", second);
+
+                        float beforeHeight = Vector4.Distance(before, baseline);
+                        float afterHeight = Vector4.Distance(after, baseline);
+                        string retention = $"{shape}: first contact crest before/after two weaker rebounds={beforeHeight * 1000f:F2}/{afterHeight * 1000f:F2} mm";
+                        if (beforeHeight < 0.006f || afterHeight < beforeHeight * 0.85f)
+                            failures.Add(retention);
+                        else
+                            Debug.Log($"[FerrofluidRippleValidation] {retention}");
+
+                        fluid.Invoke("AdvancePrimitiveSimulation", 5f);
+                    }
+                }
+
+                if (failures.Count > 0)
+                    throw new Exception(string.Join(" | ", failures));
+
+                Debug.Log("[FerrofluidRippleValidation] PASS: impact waves travel and settle, and steady spin animates both fluid surfaces.");
+            }
+
+            private static float[] ReadCrestHeights(
+                FerrofluidValidationRuntime fluid, object config, Material material, Matrix4x4 objectToWorld, int count,
+                float arcOffset = 0f, bool opposite = false)
+            {
+                float radius = 0.5f * objectToWorld.lossyScale.x;
+                float front = material.GetVector("_FluidRippleFronts").x * Mathf.PI;
+                var angles = new float[count];
+                for (int i = 0; i < angles.Length; i++)
+                    angles[i] = front + ((arcOffset - (i * 0.15f)) / radius);
+
+                Vector2[] crests = MapWaveAngles(fluid, config, angles, opposite);
+                Color[] raised = FerrofluidSurfaceProbe.Sample(material, crests, 0, objectToWorld);
+                Vector4 ripple = material.GetVector("_FluidRippleA");
+                material.SetVector("_FluidRippleA", Vector4.zero);
+                Color[] rest = FerrofluidSurfaceProbe.Sample(material, crests, 0, objectToWorld);
+                material.SetVector("_FluidRippleA", ripple);
+
+                var heights = new float[count];
+                for (int i = 0; i < heights.Length; i++)
+                    heights[i] = Vector4.Distance(raised[i], rest[i]);
+
+                return heights;
+            }
+
+            private static Vector2[] MapWaveAngles(FerrofluidValidationRuntime fluid, object config, float[] angles, bool opposite = false)
+            {
+                const BindingFlags flags = BindingFlags.Static | BindingFlags.NonPublic;
+                Type environment = config.GetType().Assembly.GetType("ChromaGLS.Settings.FerrofluidEnvironmentObjects", true)!;
+                MethodInfo map = environment.GetMethod("EvaluateSurfaceUv", flags)!;
+                float yaw = (float)environment.GetMethod("EvaluateChartYawDegrees", flags)!.Invoke(null, new[] { fluid.Get("_shape"), config });
+                var samples = new Vector2[angles.Length];
+                for (int i = 0; i < samples.Length; i++)
+                {
+                    float angle = angles[i];
+                    var direction = new Vector3(Mathf.Cos(angle) * (opposite ? -1f : 1f), Mathf.Sin(angle), 0f);
+                    samples[i] = (Vector2)map.Invoke(null, new object[] { direction, yaw });
+                }
+
+                return samples;
+            }
+
+            private static float MaximumMotion(Color[] before, Color[] after)
+            {
+                float maximum = 0f;
+                for (int i = 0; i < before.Length; i++)
+                    maximum = Mathf.Max(maximum, Vector4.Distance(before[i], after[i]));
+                return maximum;
+            }
+        }
+
         private static IEnumerator RunRuntime()
         {
             object config = FerrofluidValidationRuntime.CreateConfig();
