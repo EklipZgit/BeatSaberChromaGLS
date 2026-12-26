@@ -36,7 +36,7 @@ namespace ChromaGLS.MainMenuReflectionMaps
 
             string projectRoot = Directory.GetParent(Application.dataPath).FullName;
             string repositoryRoot = Directory.GetParent(projectRoot).FullName;
-            Directory.CreateDirectory(GeneratedAssetDirectory);
+            Directory.CreateDirectory(Path.Combine(projectRoot, GeneratedAssetDirectory));
             string lowSourceDirectory = Path.Combine(projectRoot, "SourceTextures", "RoomReflections");
             string highSourceDirectory = Path.Combine(projectRoot, "SourceTextures", "RoomReflectionsHigh");
             FloorBakeInfo floorBake = BakeSharedFloor(highSourceDirectory, "Assets/Generated/RoomReflectionsHigh", FloorFeetAssetPath, FloorSize);
@@ -98,7 +98,7 @@ namespace ChromaGLS.MainMenuReflectionMaps
             string onAssetPath,
             string offAssetPath)
         {
-            Directory.CreateDirectory(importDirectory);
+            Directory.CreateDirectory(Path.GetFullPath(Path.Combine(Application.dataPath, "..", importDirectory)));
             BakeRoom(sourceDirectory, importDirectory, "on", onAssetPath, roomSize);
             BakeRoom(sourceDirectory, importDirectory, "off", offAssetPath, roomSize);
         }
@@ -110,9 +110,11 @@ namespace ChromaGLS.MainMenuReflectionMaps
                 throw new InvalidOperationException($"Required capture source missing at {sourcePath}; run the NativeMenuReflectionCapture helper first.");
 
             string importPath = $"{importDirectory}/{fileName}";
+            string destinationPath = Path.GetFullPath(Path.Combine(Application.dataPath, "..", importPath));
+            Directory.CreateDirectory(Path.GetDirectoryName(destinationPath));
             File.Copy(
                 sourcePath,
-                Path.GetFullPath(Path.Combine(Application.dataPath, "..", importPath)),
+                destinationPath,
                 overwrite: true);
             AssetDatabase.ImportAsset(importPath, ImportAssetOptions.ForceUpdate);
             TextureImporter importer = (TextureImporter)AssetImporter.GetAtPath(importPath);
@@ -298,6 +300,7 @@ namespace ChromaGLS.MainMenuReflectionMaps
             metadata = ReplaceFirstJsonNumber(metadata, "faceSize", roomSize.ToString(CultureInfo.InvariantCulture));
             metadata = ReplaceFloorReflectionNumbers(metadata, floorBake);
             string destination = Path.GetFullPath(Path.Combine(Application.dataPath, "..", metadataPath));
+            Directory.CreateDirectory(Path.GetDirectoryName(destination));
             File.WriteAllText(destination, metadata);
             AssetDatabase.ImportAsset(metadataPath, ImportAssetOptions.ForceUpdate);
         }
