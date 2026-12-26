@@ -52,7 +52,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: Ferrofluid.Unity/Library
-          key: ferrofluid-windows-${{ runner.os }}-${{ hashFiles('Ferrofluid.Unity/Assets/**', 'Ferrofluid.Unity/SourceTextures/**', 'Ferrofluid.Unity/Packages/**', 'Ferrofluid.Unity/ProjectSettings/ProjectVersion.txt') }}
+          key: ferrofluid-windows-${{ runner.os }}-${{ hashFiles('Ferrofluid.Unity/Assets/**', 'Ferrofluid.Unity/SourceTextures/**', 'Ferrofluid.Unity/Packages/**', 'Ferrofluid.Unity/ProjectSettings/ProjectVersion.txt', 'Ferrofluid.Unity/ProjectSettings/ProjectSettings.asset') }}
           restore-keys: ferrofluid-windows-${{ runner.os }}-
       - name: Compile ferrofluid shaders and textures
         uses: game-ci/unity-builder@v6.0.0

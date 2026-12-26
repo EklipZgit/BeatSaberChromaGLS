@@ -280,6 +280,7 @@ Ferrofluid.Unity/*.csproj
 Ferrofluid.Unity/*.sln
 Ferrofluid.Unity/ProjectSettings/*
 !Ferrofluid.Unity/ProjectSettings/ProjectVersion.txt
+!Ferrofluid.Unity/ProjectSettings/ProjectSettings.asset
 # Keep Unity's package definitions despite the NuGet packages ignore above.
 !Ferrofluid.Unity/Packages/
 !Ferrofluid.Unity/Packages/manifest.json
